@@ -33,7 +33,7 @@ function backtestData(candles: Candle[], index: number): AdvancedMarketData {
     symbol: 'BACKTEST',
     fetchedAt: new Date(candles[index]?.openTime ?? Date.now()).toISOString(),
     spot: { price, candles: history, orderBook: { bids: [], asks: [], lastUpdateId: null }, trades: [] },
-    futures: { price, candles: history, fundingRate: null, fundingTime: null, openInterest: null, openInterestTime: null, liquidations: [] },
+    futures: { price, candles: history, orderBook: { bids: [], asks: [], lastUpdateId: null }, trades: [], fundingRate: null, fundingTime: null, openInterest: null, openInterestTime: null, liquidations: [] },
     microstructure: { spreadPct: null, orderBookImbalance: null, buyNotional: 0, sellNotional: 0, deltaNotional: 0, tradeCount: 0, liquidationBuyNotional: 0, liquidationSellNotional: 0, liquidationNetNotional: 0 },
     derivatives: { basisPct: null },
     sourceHealth: {},
