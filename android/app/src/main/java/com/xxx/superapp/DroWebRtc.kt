@@ -117,7 +117,7 @@ class DroWebRtc(
         videoSource?.dispose(); videoSource = null
         peer?.close(); peer = null
         synchronized(pendingRemoteCandidates) { pendingRemoteCandidates.clear() }
-        seenSignals.clear()
+        synchronized(seenSignals) { seenSignals.clear() }
         onState("SESSION_RESTARTING")
     }
 
@@ -214,7 +214,7 @@ class DroWebRtc(
         videoSource?.dispose(); videoSource = null
         peer?.close(); peer = null
         synchronized(pendingRemoteCandidates) { pendingRemoteCandidates.clear() }
-        seenSignals.clear()
+        synchronized(seenSignals) { seenSignals.clear() }
         restartCount = 0
         onState("RECONNECTING")
         io.schedule({ createPeer() }, 2, TimeUnit.SECONDS)
