@@ -91,7 +91,8 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   await initializePersistentMemory();
   const [market, advanced, news, multiTimeFrame] = await Promise.all([getMarkets(), getAdvancedMarketData(safeSymbol, safeInterval, 200), loadNews(), analyzeMultiTimeframe(safeSymbol, safeInterval)]);
   const candles = advanced.futures.candles.length >= 20 ? advanced.futures.candles : advanced.spot.candles;
-  const technical = analyzeTechnical(candles, advanced.spot.orderBook.bids, advanced.spot.orderBook.asks);
+  const activeOrderBook = advanced.futures.orderBook.bids.length && advanced.futures.orderBook.asks.length ? advanced.futures.orderBook : advanced.spot.orderBook;
+  const technical = analyzeTechnical(candles, activeOrderBook.bids, activeOrderBook.asks);
   const chartPatterns = analyzeChartPatterns(candles);
   const signal = applyChartVision(buildSignal(advanced, technical), chartVision);
   const forecast = buildForecast(advanced, technical);
