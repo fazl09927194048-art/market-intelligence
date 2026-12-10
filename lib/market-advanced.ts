@@ -85,7 +85,7 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
     safe('Binance Futures OHLCV', async () => (await getJson(`${futuresBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`)).map(candle).filter(Boolean) as Candle[], [], warnings, sourceHealth),
     safe<{ rate: number | null; time: number | null }>('Binance Futures Funding', async () => { const r = await getJson(`${futuresBase}/premiumIndex?symbol=${symbol}`); return { rate: n(r?.lastFundingRate), time: n(r?.nextFundingTime) }; }, { rate: null, time: null }, warnings, sourceHealth),
     safe<{ value: number | null; time: number | null }>('Binance Futures Open Interest', async () => { const r = await getJson(`${futuresBase}/openInterest?symbol=${symbol}`); return { value: positive(r?.openInterest), time: Date.now() }; }, { value: null, time: null }, warnings, sourceHealth),
-    safe('Binance Futures Liquidations', async () => { throw new Error('Authenticated USER_DATA endpoint is not a public liquidation feed; live force-order stream is not connected.'); }, [], warnings, sourceHealth),
+    safe<Liquidation[]>('Binance Futures Liquidations', async () => { throw new Error('Authenticated USER_DATA endpoint is not a public liquidation feed; live force-order stream is not connected.'); }, [], warnings, sourceHealth),
   ]);
 
   const bidTop = orderBook.bids[0]?.price ?? null, askTop = orderBook.asks[0]?.price ?? null;
