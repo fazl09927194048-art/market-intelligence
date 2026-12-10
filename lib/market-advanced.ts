@@ -110,7 +110,7 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
     symbol,
     spot: { price: spotPrice, candles: spotCandles, orderBook, trades },
     futures: { price: futuresPrice, candles: futuresCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
-    microstructure: { spreadPct, orderBookImbalance, buyNotional, sellNotional, deltaNotional: buyNotional - sellNotional, tradeCount: trades.length, liquidationBuyNotional, liquidationSellNotional, liquidationNetNotional: liquidationBuyNotional - liquidationSellNotional },
+    microstructure: { spreadPct, orderBookImbalance, buyNotional, sellNotional, deltaNotional: buyNotional - sellNotional, tradeCount: activeTrades.length, liquidationBuyNotional, liquidationSellNotional, liquidationNetNotional: liquidationBuyNotional - liquidationSellNotional },
     derivatives: { basisPct: derivativesBasis },
     sourceHealth,
     warnings,
