@@ -112,14 +112,30 @@ export async function getPhoneOverview(userId:string){
  return {configured:Boolean(device),device:device?{...device,id:String(device.id),lastSeenAt:device.last_seen_at?.toISOString()||null}:null,session:s.rows[0]||null};
 }
 export async function createPhoneSession(userId:string,mode:string='ASSIST'){
+ const normalizedMode=String(mode).toUpperCase();
+ if(!['OBSERVE','ASSIST','AUTONOMOUS'].includes(normalizedMode)) throw new Error('INVALID_PHONE_CONTROL_MODE');
  const d=db(); if(!d) throw new Error('Database is not configured'); await schema(d);
  const dev=(await d.query(`SELECT id FROM devices WHERE user_id=$1 AND trusted=TRUE AND revoked=FALSE ORDER BY created_at DESC LIMIT 1`,[userId])).rows[0];
  if(!dev) throw new Error('NO_TRUSTED_DEVICE');
  const sid=randomBytes(18).toString('base64url');
- const r=await d.query(`INSERT INTO dro_phone_sessions(user_id,device_id,session_id,mode,status) VALUES($1,$2,$3,$4,'CONNECTING') RETURNING id,session_id,mode,status`,[userId,dev.id,sid,mode]);
+ const r=await d.query(`INSERT INTO dro_phone_sessions(user_id,device_id,session_id,mode,status) VALUES($1,$2,$3,$4,'CONNECTING') RETURNING id,session_id,mode,status`,[userId,dev.id,sid,normalizedMode]);
  await d.query(`INSERT INTO remote_control_audit_logs(user_id,device_id,session_id,event,metadata) VALUES($1,$2,$3,'PHONE_SESSION_CREATED',$4)`,[userId,dev.id,r.rows[0].id,JSON.stringify({mode})]);
  return {...r.rows[0],deviceId:String(dev.id)};
 }
+export async function updatePhoneSessionMode(userId:string,mode:string){
+ const normalizedMode=String(mode).toUpperCase();
+ if(!['OBSERVE','ASSIST','AUTONOMOUS'].includes(normalizedMode)) throw new Error('INVALID_PHONE_CONTROL_MODE');
+ const d=db(); if(!d) throw new Error('Database is not configured'); await schema(d);
+ const r=await d.query(`UPDATE dro_phone_sessions SET mode=$2 WHERE user_id=$1 AND ended_at IS NULL AND emergency_stopped=FALSE RETURNING id,session_id,mode,status`,[userId,normalizedMode]);
+ const session=r.rows[0];
+ if(!session) throw new Error('PHONE_SESSION_NOT_ACTIVE');
+ if(normalizedMode==='OBSERVE'){
+  await d.query(`UPDATE remote_actions SET state='CANCELLED',updated_at=NOW() WHERE user_id=$1 AND phone_session_id=$2 AND state IN ('REQUESTED','EXECUTING','VERIFYING')`,[userId,session.id]);
+ }
+ await d.query(`INSERT INTO remote_control_audit_logs(user_id,session_id,event,metadata) VALUES($1,$2,'PHONE_SESSION_MODE_CHANGED',$3)`,[userId,session.id,JSON.stringify({mode:normalizedMode})]);
+ return session;
+}
+
 export async function createAction(userId:string,sessionId:string,actionType:string,payload:any,idempotencyKey?:string){
  const d=db(); if(!d) throw new Error('Database is not configured'); await schema(d);
  // Resolve the public session token to the internal UUID and enforce ownership/state in the database.
