@@ -81,7 +81,8 @@ export function buildSignal(data: AdvancedMarketData, technical: TechnicalAnalys
   const oi = data.futures.openInterest;
   const freshnessState = freshness(data);
   const sourceDown = Object.values(data.sourceHealth).filter(v => v === 'down').length;
-  const usable = finite(price) && finite(atr) && technical.confidence >= 75 && data.spot.candles.length >= 20 && freshnessState.fresh;
+  const candleCount = data.futures.candles.length >= 20 ? data.futures.candles.length : data.spot.candles.length;
+  const usable = finite(price) && finite(atr) && technical.confidence >= 75 && candleCount >= 20 && freshnessState.fresh;
   const evidence: string[] = [];
   const conflicts: string[] = [];
 
