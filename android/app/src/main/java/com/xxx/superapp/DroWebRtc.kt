@@ -253,8 +253,9 @@ class DroWebRtc(
                 for (i in 0 until signals.length()) {
                     val signal = signals.getJSONObject(i)
                     val signalId = signal.optString("id")
-                    if (signalId.isNotBlank() && !seenSignals.add(signalId)) continue
-                    if (seenSignals.size > 500) seenSignals.clear()
+                    val isNewSignal = synchronized(seenSignals) { signalId.isBlank() || seenSignals.add(signalId) }
+                    if (!isNewSignal) continue
+                    synchronized(seenSignals) { if (seenSignals.size > 500) seenSignals.clear() }
                     val payload = signal.optJSONObject("payload") ?: continue
                     val sdp = payload.optJSONObject("sdp")
                     if (sdp != null && sdp.optString("type") == "answer") {
