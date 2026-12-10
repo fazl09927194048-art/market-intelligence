@@ -122,8 +122,12 @@ export async function createPhoneSession(userId:string,mode:string='ASSIST'){
 }
 export async function createAction(userId:string,sessionId:string,actionType:string,payload:any,idempotencyKey?:string){
  const d=db(); if(!d) throw new Error('Database is not configured'); await schema(d);
- const q=await d.query(`INSERT INTO remote_actions(user_id,phone_session_id,action_type,payload,idempotency_key) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO UPDATE SET updated_at=NOW() RETURNING id,action_type,state,created_at`,[userId,sessionId,actionType,JSON.stringify(payload||{}),idempotencyKey||null]);
- await d.query(`INSERT INTO remote_control_audit_logs(user_id,session_id,event,metadata) VALUES($1,(SELECT id FROM dro_phone_sessions WHERE session_id=$2),'REMOTE_ACTION_REQUESTED',$3)`,[userId,sessionId,JSON.stringify({actionType})]);
+ // Resolve the public session token to the internal UUID and enforce ownership/state in the database.
+ const session=await d.query(`SELECT id,mode FROM dro_phone_sessions WHERE session_id=$1 AND user_id=$2 AND ended_at IS NULL AND emergency_stopped=FALSE ORDER BY created_at DESC LIMIT 1`,[sessionId,userId]);
+ if(!session.rows[0]) throw new Error('PHONE_SESSION_NOT_ACTIVE');
+ if(String(session.rows[0].mode).toUpperCase()==='OBSERVE') throw new Error('OBSERVE_MODE_READ_ONLY');
+ const q=await d.query(`INSERT INTO remote_actions(user_id,phone_session_id,action_type,payload,idempotency_key) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO UPDATE SET updated_at=NOW() RETURNING id,action_type,state,created_at`,[userId,session.rows[0].id,actionType,JSON.stringify(payload||{}),idempotencyKey||null]);
+ await d.query(`INSERT INTO remote_control_audit_logs(user_id,session_id,event,metadata) VALUES($1,$2,'REMOTE_ACTION_REQUESTED',$3)`,[userId,session.rows[0].id,JSON.stringify({actionType})]);
  return q.rows[0];
 }
 export async function emergencyStop(userId:string){
