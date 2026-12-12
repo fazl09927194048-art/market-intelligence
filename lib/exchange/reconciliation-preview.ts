@@ -1,3 +1,4 @@
+import {compareFuturesPositions} from './reconciliation-compare';
 import {db,ensureExchangeSchema,getExchange} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 
@@ -6,59 +7,6 @@ type RemotePosition={symbol?:string;positionAmt?:unknown;positionSide?:string;en
 const n=(v:unknown)=>{const x=Number(v);return Number.isFinite(x)?x:0;};
 const sideOf=(v:unknown)=>{const s=String(v||'').toUpperCase();return s==='BUY'||s==='LONG'?'LONG':s==='SELL'||s==='SHORT'?'SHORT':null;};
 const keyOf=(symbol:string,side:string)=>symbol.toUpperCase()+':'+side;
-
-export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions:RemotePosition[],openOrders:any[]=[]){
- const local=new Map<string,{symbol:string;side:string;quantity:number;tradeIds:string[];trades:LocalTrade[]}>();
- for(const t of localTrades){
-  const side=sideOf(t.side);if(!side)continue;
-  const filled=Math.max(0,n(t.filled_quantity));const closed=Math.max(0,n(t.closed_quantity));
-  const remaining=Math.max(0,n(t.remaining_quantity));
-  const fallback=Math.max(0,filled-closed);
-  const qty=remaining>0?remaining:fallback;
-  if(qty<=1e-12)continue;
-  const k=keyOf(t.symbol,side);const prior=local.get(k)||{symbol:t.symbol.toUpperCase(),side,quantity:0,tradeIds:[],trades:[]};
-  prior.quantity+=qty;prior.tradeIds.push(t.id);prior.trades.push(t);local.set(k,prior);
- }
- const remote=new Map<string,{symbol:string;side:string;quantity:number;entryPrice:number|null;markPrice:number|null;unrealizedPnl:number|null}>();
- for(const p of remotePositions){
-  const symbol=String(p.symbol||'').toUpperCase();const amount=n(p.positionAmt);if(!symbol||Math.abs(amount)<=1e-12)continue;
-  const rawSide=String(p.positionSide||'BOTH').toUpperCase();
-  const side=rawSide==='LONG'?'LONG':rawSide==='SHORT'?'SHORT':amount>0?'LONG':'SHORT';
-  const k=keyOf(symbol,side);const prior=remote.get(k)||{symbol,side,quantity:0,entryPrice:null,markPrice:null,unrealizedPnl:null};
-  prior.quantity+=Math.abs(amount);
-  prior.entryPrice=n(p.entryPrice)>0?n(p.entryPrice):prior.entryPrice;
-  prior.markPrice=n(p.markPrice)>0?n(p.markPrice):prior.markPrice;
-  prior.unrealizedPnl=Number.isFinite(Number(p.unRealizedProfit))?n(p.unRealizedProfit):prior.unrealizedPnl;
-  remote.set(k,prior);
- }
- const keys=new Set([...local.keys(),...remote.keys()]);
- const positions:any[]=[];
- for(const k of keys){
-  const l=local.get(k),r=remote.get(k);const expected=l?.quantity||0,actual=r?.quantity||0;
-  const tolerance=Math.max(1e-8,Math.max(expected,actual)*1e-6);
-  const status=!l?'EXCHANGE_ONLY':!r?'DRO_ONLY':Math.abs(expected-actual)>tolerance?'QUANTITY_MISMATCH':'MATCHED';
-  positions.push({symbol:(l||r)!.symbol,side:(l||r)!.side,localQuantity:expected,exchangeQuantity:actual,difference:actual-expected,tolerance,status,tradeIds:l?.tradeIds||[],entryPrice:r?.entryPrice??null,markPrice:r?.markPrice??null,unrealizedPnl:r?.unrealizedPnl??null});
- }
- const orderIds=new Set(openOrders.map(o=>String(o.orderId??o.id??'')).filter(Boolean));
- const isProtective=(o:any)=>{const type=String(o.type||'').toUpperCase();return o.reduceOnly===true||o.closePosition===true||['STOP','STOP_MARKET','STOP_LOSS','STOP_LOSS_LIMIT','TAKE_PROFIT','TAKE_PROFIT_MARKET','TAKE_PROFIT_LIMIT','TRAILING_STOP_MARKET'].includes(type);};
- const protectiveOrders=openOrders.filter(isProtective);
- const expectedProtection:string[]=[];const protectionIssues:any[]=[];
- for(const t of localTrades){
-  const qty=Math.max(0,n(t.remaining_quantity)||Math.max(0,n(t.filled_quantity)-n(t.closed_quantity)));
-  if(qty<=1e-12)continue;
-  if(String(t.protection_status||'').toUpperCase()!=='PROTECTED')continue;
-  const missing:string[]=[];
-  if(!t.stop_order_id||!orderIds.has(String(t.stop_order_id)))missing.push('STOP');
-  else expectedProtection.push(String(t.stop_order_id));
-  if(!t.take_profit_order_id||!orderIds.has(String(t.take_profit_order_id)))missing.push('TAKE_PROFIT');
-  else expectedProtection.push(String(t.take_profit_order_id));
-  if(missing.length)protectionIssues.push({tradeId:t.id,symbol:t.symbol,missing,status:'PROTECTION_ORDER_MISSING'});
- }
- const expectedIds=new Set(expectedProtection);
- const untrackedProtectiveOrders=protectiveOrders.filter(o=>!expectedIds.has(String(o.orderId??o.id??''))).map(o=>({symbol:o.symbol,orderId:String(o.orderId??o.id??''),type:o.type,side:o.side,positionSide:o.positionSide||null}));
- const issues=[...positions.filter(p=>p.status!=='MATCHED').map(p=>({type:p.status,symbol:p.symbol,side:p.side,localQuantity:p.localQuantity,exchangeQuantity:p.exchangeQuantity,difference:p.difference})),...protectionIssues,...untrackedProtectiveOrders.map(o=>({type:'UNTRACKED_PROTECTIVE_ORDER',...o}))];
- return {accountType:'FUTURES',readOnly:true,positions,protection:{checked:localTrades.filter(t=>String(t.protection_status||'').toUpperCase()==='PROTECTED').length,issues:protectionIssues,untrackedOrders:untrackedProtectiveOrders},summary:{localPositions:local.size,exchangePositions:remote.size,matched:positions.filter(p=>p.status==='MATCHED').length,issues:issues.length},issues};
-}
 
 export async function buildExchangeReconciliationPreview(userId:string,exchangeId:string,symbol?:string){
  await ensureExchangeSchema();
