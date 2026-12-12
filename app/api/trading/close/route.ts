@@ -100,7 +100,17 @@ export async function POST(req:NextRequest){
   }
   reservedCommandId=String(reservation.rows[0].id);
   const clientOrderId='FLI_CLOSE_'+crypto.randomBytes(12).toString('hex');
-  const result=await exchangeManager.createOrder(x.record.name,x.credentials,{symbol,side:orderSide,type:'MARKET',quantity:quantity.toString(),...(accountType==='FUTURES'?{reduceOnly:true}:{}),newOrderRespType:'FULL',clientOrderId});
+  await db().query("UPDATE trade_commands SET payload=payload || $1::jsonb,updated_at=now() WHERE id=$2 AND user_id=$3 AND status='SUBMITTING'",[JSON.stringify({clientOrderId,symbol,side:orderSide,quantity,exchangeId}),reservedCommandId,userId]);
+  let result:any;
+  try{
+   result=await exchangeManager.createOrder(x.record.name,x.credentials,{symbol,side:orderSide,type:'MARKET',quantity:quantity.toString(),...(accountType==='FUTURES'?{reduceOnly:true}:{}),newOrderRespType:'FULL',clientOrderId});
+  }catch(error){
+   try{
+    const recovered=await exchangeManager.status(x.record.name,x.credentials,symbol,undefined,clientOrderId);
+    if(recovered&&String(recovered.status||recovered.orderStatus||'').length) result=recovered;
+    else throw new Error('Order not found by client ID.');
+   }catch{throw error;}
+  }
   const status=String(result.status||'ACKNOWLEDGED').toUpperCase();
   if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(status)){
    await db().query("UPDATE trade_commands SET status='REJECTED',updated_at=now() WHERE id=$1",[reservedCommandId]);
