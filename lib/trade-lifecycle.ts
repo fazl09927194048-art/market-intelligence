@@ -89,10 +89,12 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    const nextRaw={...(remote&&typeof remote==='object'?remote:{}),fills,feeQuoteTotal,feeAccounting};
    const executed=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
    const requested=num(row.quantity)??0;
+   if(executed>0&&fills.length===0) feeAccounting={...feeAccounting,complete:false,unresolvedAssets:['FILLS_NOT_RETURNED']};
    const nextOrder=remoteStatus;
    const currentOrder=String(row.status||'UNKNOWN').toUpperCase();
+   await db().query('UPDATE orders SET raw=$1,updated_at=now() WHERE id=$2',[nextRaw,row.id]);
    if(nextOrder!==currentOrder){
-    await db().query('UPDATE orders SET status=$1,raw=$2,updated_at=now() WHERE id=$3',[nextOrder,nextRaw,row.id]);
+    await db().query('UPDATE orders SET status=$1,updated_at=now() WHERE id=$2',[nextOrder,row.id]);
     await db().query('INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)',[row.id,currentOrder,nextOrder,'LIFECYCLE_RECONCILIATION',remote]);
     updated++;events++;
    }
@@ -119,7 +121,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
      const priorFilled=num(row.filled_quantity)??0;
      const deltaFilled=Math.max(0,executed-priorFilled);
      if(deltaFilled>0){
-      const parent=await db().query("SELECT id,state,side,average_fill_price,realized_pnl,filled_quantity,closed_quantity,original_quantity,stop_price,take_profit_price FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[row.parent_trade_id,userId]);
+      const parent=await db().query("SELECT id,state,side,average_fill_price,realized_pnl,filled_quantity,closed_quantity,original_quantity,stop_price,take_profit_price,fees,fees_allocated,fees_complete FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[row.parent_trade_id,userId]);
       const p=parent.rows[0];
       if(p){
        const previousParentState=String(p.state||'UNKNOWN').toUpperCase();
