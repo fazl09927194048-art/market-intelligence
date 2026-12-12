@@ -2,7 +2,7 @@ import type { AdvancedMarketData } from './market-advanced';
 import type { TechnicalAnalysis } from './technical';
 import type { NewsItem } from './news-intelligence';
 import { ANALYSTS } from './analysts';
-import { buildMemoryContext, initializePersistentMemory, rememberAnalystOpinions, getAdaptiveAnalystWeight } from './analyst-memory';
+import { buildMemoryContext, initializePersistentMemory, getAdaptiveAnalystWeight } from './analyst-memory';
 import { detectMarketRegime } from './market-regime';
 import type { ChartVisionContext } from './signal';
 
@@ -87,7 +87,8 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
     const confidence=clamp(Math.round(45+Math.abs(s)*0.55+(t.confidence-75)*0.25-conflicts.length*5),0,96);
     return {id:a.id,name:a.name,thesis:`Independent ${a.specialty} view using ${method}. Adaptive weight ${effectiveWeight.toFixed(3)}.`,direction:dir(s),score:Math.round(clamp(s,-100,100)),confidence,evidence,conflicts,independentMethod:method,memory:{observations:memory.profile.observations,evaluatedPredictions:memory.profile.evaluatedPredictions,winRate:memory.profile.winRate,averageReturnPct:memory.profile.averageReturnPct,currentWeight:effectiveWeight,recentLessons:memory.profile.recentLessons}};
   });
-  rememberAnalystOpinions(data.symbol, regime, opinions);
+  // Prediction persistence is centralized in intelligence-loop after the execution price is known.
+  // Saving here first would create an entry without entryPrice and block the later evaluable record.
   return opinions;
 }
 
