@@ -178,7 +178,7 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
    await db().query("UPDATE trade_commands SET status='SIMULATED',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='RECEIVED' AND intent=$3",[tradeId,userId,intent]);
    return {mode,simulated:true,action:intent,intent:intentData,verified:true};
  }
- if(mode==='CONFIRM') return {mode,requiresConfirmation:true,action:intent,intent:intentData,verified:false};
+ if(mode==='CONFIRM') return {mode,previewOnly:true,executionStatus:'NOT_SUBMITTED',action:intent,intent:intentData,verified:false};
  if(mode!=='AUTONOMOUS') throw new Error('Invalid execution mode.');
  if(!risk.autonomous_enabled) throw new Error('AUTONOMOUS mode is disabled in risk settings.');
  if(process.env.FLI_LIVE_TRADING_ENABLED!=='true') throw new Error('Live execution is locked by the server.');
