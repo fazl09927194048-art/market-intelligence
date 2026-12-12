@@ -1,0 +1,34 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {convertFillsToQuoteFees,splitTradingSymbol} from '../lib/trade-fees';
+
+test('splits common Binance quote assets without guessing unsupported pairs',()=>{
+ assert.deepEqual(splitTradingSymbol('BTCUSDT'),{baseAsset:'BTC',quoteAsset:'USDT'});
+ assert.deepEqual(splitTradingSymbol('ETHBTC'),{baseAsset:'ETH',quoteAsset:'BTC'});
+ assert.equal(splitTradingSymbol('UNKNOWNPAIR'),null);
+});
+
+test('converts quote and base-asset commissions into quote currency',()=>{
+ const result=convertFillsToQuoteFees([
+  {commission:'0.2',commissionAsset:'USDT',price:'65000'},
+  {commission:'0.00001',commissionAsset:'BTC',price:'65000'}
+ ],'BTCUSDT');
+ assert.equal(result.complete,true);
+ assert.equal(result.quoteFees,0.85);
+ assert.equal(result.quoteAsset,'USDT');
+});
+
+test('converts third-asset commission only with an explicit market price',()=>{
+ const incomplete=convertFillsToQuoteFees([{commission:'0.01',commissionAsset:'BNB',price:'65000'}],'BTCUSDT');
+ assert.equal(incomplete.complete,false);
+ assert.deepEqual(incomplete.unresolvedAssets,['BNB']);
+ const complete=convertFillsToQuoteFees([{commission:'0.01',commissionAsset:'BNB'}],'BTCUSDT',{BNB:600});
+ assert.equal(complete.complete,true);
+ assert.equal(complete.quoteFees,6);
+});
+
+test('does not silently treat malformed fee data as zero',()=>{
+ const result=convertFillsToQuoteFees([{commission:'not-a-number',commissionAsset:'USDT'}],'BTCUSDT');
+ assert.equal(result.complete,false);
+ assert.deepEqual(result.unresolvedAssets,['USDT']);
+});
