@@ -55,7 +55,7 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
       case 'forecast': s=base+(r-50)*0.5; method='scenario probability synthesis'; break;
       case 'critic': s=0; conflicts.push('Critic does not generate a directional bias; it searches for disagreement.'); method='adversarial contradiction search'; break;
       case 'verifier': s=0; conflicts.push(`Data coverage ${t.confidence}% and ${candles.length} candles verified.`); method='data integrity verification'; break;
-      case 'consensus': s=base; method='final weighted consensus layer'; break;
+      case 'consensus': s=0; conflicts.push('Consensus is a meta-role; final direction is calculated by synthesizeOpinions and this role is excluded from voting.'); method='non-voting consensus meta-role'; break;
     }
     const rawScoreBeforeVision=s;
     const visionDirection=vision?.direction==='BULLISH'?'LONG':vision?.direction==='BEARISH'?'SHORT':'NEUTRAL';
