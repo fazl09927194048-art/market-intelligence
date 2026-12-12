@@ -32,7 +32,7 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
       case 'structure': s=(t.structure.higherHighs?30:0)+(t.structure.higherLows?30:0)-(t.structure.trend==='DOWN'?60:0); method='swing high/low structure'; break;
       case 'breakout': if(last&&t.indicators.bollingerUpper!==null&&t.indicators.bollingerLower!==null&&volRatio!==null){s=last.close>t.indicators.bollingerUpper&&volRatio>1.2?55:last.close<t.indicators.bollingerLower&&volRatio>1.2?-55:0;}else{conflicts.push('Breakout confirmation lacks validated Bollinger or volume history.');} method='range escape + volume confirmation'; break;
       case 'mean-reversion': s=r>70?-45:r<30?45:0; method='extreme oscillator reversion'; break;
-      case 'scalp': s=imb*70+(r-50)*0.8; method='microstructure momentum'; break;
+      case 'scalp': s=(imb??0)*70+(r-50)*0.8; if(imb===null)conflicts.push('Order-book imbalance is unavailable for the scalp view.'); method='microstructure momentum'; break;
       case 'swing': s=base+(t.structure.trend==='UP'?25:t.structure.trend==='DOWN'?-25:0); method='multi-horizon trend confluence'; break;
       case 'risk': s=Math.abs(imb)>0.25||t.volatility.regime==='HIGH'?0:base*0.6; method='risk-adjusted opportunity filter'; break;
       case 'sentiment': s=clamp(newsScore*12,-70,70); method='weighted news sentiment'; break;
@@ -40,8 +40,8 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
       case 'event': s=clamp(news.filter(n=>n.impact==='BREAKING').reduce((x,n)=>x+(n.sentiment==='BULLISH'?1:n.sentiment==='BEARISH'?-1:0)*n.credibility,0)*35,-80,80); method='breaking-event transmission'; break;
       case 'macro': s=news.some(n=>/rate|fed|inflation|recession|sanction/i.test(n.title))?newsScore*10:0; method='macro headline sensitivity'; break;
       case 'correlation': s=0; conflicts.push('Cross-asset correlation and market-breadth inputs are not connected; no proxy vote is generated.'); method='cross-asset correlation unavailable'; break;
-      case 'btc': s=data.symbol.startsWith('BTC')?base+imb*30:0; method='BTC-specific regime'; break;
-      case 'eth': s=data.symbol.startsWith('ETH')?base+imb*30:0; method='ETH-specific regime'; break;
+      case 'btc': s=data.symbol.startsWith('BTC')?base+(imb??0)*30:0; if(data.symbol.startsWith('BTC')&&imb===null)conflicts.push('BTC order-book imbalance is unavailable.'); method='BTC-specific price structure'; break;
+      case 'eth': s=data.symbol.startsWith('ETH')?base+(imb??0)*30:0; if(data.symbol.startsWith('ETH')&&imb===null)conflicts.push('ETH order-book imbalance is unavailable.'); method='ETH-specific price structure'; break;
       case 'altcoin': s=0; if(!/^(BTC|ETH)/.test(data.symbol))conflicts.push('Relative altcoin strength and breadth data are not connected.'); method='relative altcoin strength unavailable'; break;
       case 'onchain': s=0; method='on-chain evidence gate; unavailable data produces no invented opinion'; break;
       case 'funding': if(funding===null){conflicts.push('Funding-rate history is unavailable.');}else{s=clamp(-funding*50000,-70,70);} method='funding contrarian snapshot model'; break;
