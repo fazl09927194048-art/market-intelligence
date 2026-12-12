@@ -32,3 +32,11 @@ test('does not silently treat malformed fee data as zero',()=>{
  assert.equal(result.complete,false);
  assert.deepEqual(result.unresolvedAssets,['USDT']);
 });
+
+test('marks unknown quote assets and unresolved fee currencies as incomplete',()=>{
+ const unknownPair=convertFillsToQuoteFees([{commission:'0.01',commissionAsset:'BNB'}],'ODDPAIR');
+ assert.equal(unknownPair.complete,false);
+ const zeroFee=convertFillsToQuoteFees([{commission:'0',commissionAsset:'BNB'}],'BTCUSDT');
+ assert.equal(zeroFee.complete,true);
+ assert.equal(zeroFee.quoteFees,0);
+});
