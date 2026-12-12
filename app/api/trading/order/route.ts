@@ -3,9 +3,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
 import {getExchange,ensureExchangeSchema,db,audit,getTradingRisk} from '@/lib/exchange/db';
-import {exchangeManager} from '@/lib/exchange/manager';
 import {runIntelligenceCycle} from '@/lib/intelligence-loop';
-import {createTradeForOrder} from '@/lib/trade-lifecycle';
 import {calculateDynamicRisk} from '@/lib/dynamic-risk-engine';
 export const dynamic='force-dynamic';
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
