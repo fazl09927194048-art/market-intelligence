@@ -1,5 +1,6 @@
 import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
+import {convertFillsToQuoteFees,splitTradingSymbol} from '@/lib/trade-fees';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
 const STATE_RANK:Record<string,number>={CREATED:0,VALIDATING:1,APPROVED:2,SUBMITTING:3,ACKNOWLEDGED:4,PARTIALLY_FILLED:5,FILLED:6,PROTECTION_PENDING:7,PROTECTED:8,MONITORING:9,ADJUSTING:10,CLOSING:11,CLOSED:12,REJECTED:99,CANCELLED:99,CANCELED:99,EXPIRED:99,FAILED:99,UNKNOWN:98,RECONCILIATION_REQUIRED:97,EMERGENCY_CLOSED:99};
@@ -59,16 +60,44 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
     }else throw firstError;
    }
    const remoteStatus=normalizeRemoteStatus(remote?.status||remote?.orderStatus,row.status);
+   let feeAccounting:any={complete:false,quoteFees:0,unresolvedAssets:['FILLS_NOT_CHECKED']};
+   let fills:any[]=[];
+   if(row.exchange_order_id){
+    try{
+     const fillResponse=await exchangeManager.fills(x.record.name,x.credentials,row.symbol,String(row.exchange_order_id));
+     fills=Array.isArray(fillResponse)?fillResponse.filter((fill:any)=>String(fill?.orderId||row.exchange_order_id)===String(row.exchange_order_id)):[];
+     const pair=splitTradingSymbol(row.symbol);
+     const thirdAssetPrices:Record<string,number>={};
+     if(pair){
+      const initial=convertFillsToQuoteFees(fills,row.symbol);
+      for(const asset of initial.unresolvedAssets){
+       if(asset==='UNKNOWN'||asset==='UNKNOWN_QUOTE_ASSET')continue;
+       try{
+        const ticker=await exchangeManager.ticker(x.record.name,x.credentials,asset+pair.quoteAsset);
+        const price=num(ticker?.lastPrice??ticker?.price??ticker?.last);
+        if(price!==undefined&&price>0)thirdAssetPrices[asset]=price;
+       }catch{}
+      }
+      feeAccounting=convertFillsToQuoteFees(fills,row.symbol,thirdAssetPrices);
+     }
+    }catch(error){feeAccounting={complete:false,quoteFees:0,unresolvedAssets:['FILL_LOOKUP_FAILED']};}
+   }
+   const priorRaw=row.order_raw&&typeof row.order_raw==='object'?row.order_raw:{};
+   const priorFeeTotal=num((priorRaw as any).feeQuoteTotal)??0;
+   const feeDelta=Math.max(0,Number(feeAccounting.quoteFees||0)-priorFeeTotal);
+   const feeQuoteTotal=Number(feeAccounting.quoteFees||0);
+   const nextRaw={...(remote&&typeof remote==='object'?remote:{}),fills,feeQuoteTotal,feeAccounting};
    const executed=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
    const requested=num(row.quantity)??0;
    const nextOrder=remoteStatus;
    const currentOrder=String(row.status||'UNKNOWN').toUpperCase();
    if(nextOrder!==currentOrder){
-    await db().query('UPDATE orders SET status=$1,raw=$2,updated_at=now() WHERE id=$3',[nextOrder,remote,row.id]);
+    await db().query('UPDATE orders SET status=$1,raw=$2,updated_at=now() WHERE id=$3',[nextOrder,nextRaw,row.id]);
     await db().query('INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)',[row.id,currentOrder,nextOrder,'LIFECYCLE_RECONCILIATION',remote]);
     updated++;events++;
    }
    if(row.trade_id){
+    await db().query("UPDATE trades SET fees=CASE WHEN $2 THEN $3 ELSE fees END,fees_complete=$2,updated_at=now() WHERE id=$1",[row.trade_id,Boolean(feeAccounting.complete),feeQuoteTotal]);
     const tradeState=String(row.trade_state||'UNKNOWN').toUpperCase();
     let nextTrade=lifecycleState(nextOrder,tradeState,executed,requested);
     if(!validTransition(tradeState,nextTrade)) nextTrade='RECONCILIATION_REQUIRED';
@@ -117,11 +146,15 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
         (cumulativeQuoteDelta!==undefined&&deltaFilled>0&&cumulativeQuoteDelta>0?cumulativeQuoteDelta/deltaFilled:num(remote?.lastFillPrice));
        const priorRealized=num(p.realized_pnl)??0;
        const side=String(p.side||'BUY').toUpperCase();
-       const realizedDelta=entryPrice!==undefined&&incrementalExitPrice!==undefined
+       const grossRealizedDelta=entryPrice!==undefined&&incrementalExitPrice!==undefined
         ? (side==='SELL'?(entryPrice-incrementalExitPrice):(incrementalExitPrice-entryPrice))*deltaFilled
         : 0;
-       const nextRealized=priorRealized+realizedDelta;
-       await db().query("UPDATE trades SET filled_quantity=GREATEST(COALESCE(filled_quantity,0),$1),closed_quantity=$2,remaining_quantity=$3,realized_pnl=$4,unrealized_pnl=CASE WHEN $5<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$6,closed_at=CASE WHEN $6='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$7",[positionBasis,nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id]);
+       const entryFeeTotal=num(p.fees)??0;
+       const priorEntryFeesAllocated=num(p.fees_allocated)??0;
+       const entryFeeAllocation=originalQty>0?Math.min(Math.max(0,entryFeeTotal-priorEntryFeesAllocated),entryFeeTotal*deltaFilled/originalQty):0;
+       const netRealizedDelta=grossRealizedDelta-entryFeeAllocation-feeDelta;
+       const nextRealized=priorRealized+netRealizedDelta;
+       await db().query("UPDATE trades SET filled_quantity=GREATEST(COALESCE(filled_quantity,0),$1),closed_quantity=$2,remaining_quantity=$3,realized_pnl=$4,fees_allocated=COALESCE(fees_allocated,0)+$8,fees_complete=fees_complete AND $9,unrealized_pnl=CASE WHEN $5<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$6,closed_at=CASE WHEN $6='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$7",[positionBasis,nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id,entryFeeAllocation,Boolean(feeAccounting.complete)]);
        if(nextParentState!==previousParentState||deltaFilled>0){
         await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason) VALUES($1,$2,$3,$4,$5,$6)",[row.parent_trade_id,previousParentState,nextParentState,'POSITION_CLOSE_RECONCILED','system',fullyClosed?'Closing order fully filled on exchange':'Closing order partially filled on exchange']);
         events++;
