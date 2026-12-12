@@ -109,7 +109,7 @@ export async function executeStopAdjustmentCommand(userId:string,tradeId:string,
  if(String(x.record.account_type||'SPOT').toUpperCase()==='FUTURES') throw new Error('Futures stop adjustment is blocked until positionSide-aware reduceOnly replacement orders are implemented and verified. Existing protection was not changed.');
  const mode=String(risk.execution_mode||'PAPER').toUpperCase();
  if(mode==='PAPER') return {mode,simulated:true,stopPrice:stop,verified:true};
- if(mode==='CONFIRM') return {mode,requiresConfirmation:true,stopPrice:stop,verified:false};
+ if(mode==='CONFIRM') return {mode,previewOnly:true,executionStatus:'NOT_SUBMITTED',stopPrice:stop,verified:false};
  if(mode!=='AUTONOMOUS'||!risk.autonomous_enabled||process.env.FLI_LIVE_TRADING_ENABLED!=='true') throw new Error('Live protection adjustment is not enabled.');
  const p=await db().query("SELECT * FROM trade_protection WHERE trade_id=$1 LIMIT 1",[tradeId]);
  const protection=p.rows[0];
