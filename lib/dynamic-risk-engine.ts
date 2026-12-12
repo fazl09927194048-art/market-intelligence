@@ -38,7 +38,7 @@ export function calculateDynamicRisk(i:DynamicRiskInput):DynamicRiskResult{
  const volatility=String(i.technical?.volatility?.regime||'UNKNOWN').toUpperCase();
  const spread=Number(i.advanced?.microstructure?.spreadPct||0);
  const imbalance=Math.abs(Number(i.advanced?.microstructure?.orderBookImbalance||0));
- const sourceDown=Object.values(i.advanced?.sourceHealth||{}).filter(v=>v==='down').length;
+ const criticalSources=['Binance Futures Price','Binance Futures OHLCV']; const sourceDown=criticalSources.filter(name=>i.advanced?.sourceHealth?.[name]==='down').length; const optionalSourceDown=Object.entries(i.advanced?.sourceHealth||{}).filter(([name,status])=>status==='down'&&!criticalSources.includes(name)).length;
  const liquidityConfidence=analyzeLiquidityBrain(i.advanced).confidence;
  const rawFetchedAt=(i.advanced as any)?.fetchedAt; const staleAt=typeof rawFetchedAt==='number'?rawFetchedAt:Date.parse(String(rawFetchedAt||'')); const dataAgeMs=Number.isFinite(staleAt)&&staleAt>0?Math.max(0,Date.now()-staleAt):Infinity;
  const confidence=clamp(Number(i.confidence)||0,0,100);
@@ -52,7 +52,7 @@ export function calculateDynamicRisk(i:DynamicRiskInput):DynamicRiskResult{
  const remainingDaily=Math.max(0,maxDaily-dailyLoss);
  if(!finite(entry)||entry<=0||!finite(stop)||stop<=0||stopDistancePct<=0) blocks.push('Invalid entry/stop distance.');
  if(stopDistancePct>20) blocks.push('Stop distance is too wide for controlled position sizing.');
- if(sourceDown>0) blocks.push('One or more market sources are unavailable.');
+ if(sourceDown>0) blocks.push('A critical Futures price or candle source is unavailable.'); if(optionalSourceDown>0) reasons.push(`${optionalSourceDown} optional market source(s) are unavailable; their evidence is excluded.`);
  if(Number.isFinite(liquidityConfidence)&&liquidityConfidence<35) blocks.push('Liquidity confidence is too low for controlled execution.');
  if(dataAgeMs>90000) blocks.push('Market data is stale for risk-controlled execution.');
  if(String(i.advanced?.sourceHealth?.spot||'').toLowerCase()==='down'||String(i.advanced?.sourceHealth?.futures||'').toLowerCase()==='down') blocks.push('Critical spot/futures market data is unavailable.');
