@@ -25,7 +25,7 @@ export async function POST(req:NextRequest){
    return NextResponse.json({ok:false,error:'Provide a positive quantity to close, or set closeAll=true explicitly to close the entire available spot balance.'},{status:400});
   }
   const risk=await getTradingRisk(userId);
-  if(risk.emergency_stop) return NextResponse.json({ok:false,error:'Emergency stop is active.'},{status:423});
+  // Emergency stop blocks new exposure, never risk-reducing closes.
   if(!exchangeId){
    const xs=await listExchanges(userId);
    if(xs.length!==1) return NextResponse.json({ok:false,error:'Select the exchange to close; multiple exchanges are connected.'},{status:409});
