@@ -5,11 +5,21 @@ import { db, ensureExchangeSchema } from './db';
 
 const ANONYMOUS_COOKIE = 'fli_exchange_session';
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+let migrationSchemaReady: Promise<void> | null = null;
 
 async function migrateLegacySession(databaseUserId: string, legacyCookieValue: string) {
   if (!legacyCookieValue || legacyCookieValue === databaseUserId) return;
   await ensureExchangeSchema();
   const pool = db();
+  migrationSchemaReady ||= pool.query(`CREATE TABLE IF NOT EXISTS exchange_identity_migrations (
+    legacy_cookie_hash TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    migrated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`).then(() => undefined).catch((error) => { migrationSchemaReady = null; throw error; });
+  await migrationSchemaReady;
+  const legacyHash = crypto.createHash('sha256').update(legacyCookieValue).digest('hex');
+  const existing = await pool.query('SELECT user_id FROM exchange_identity_migrations WHERE legacy_cookie_hash=$1 LIMIT 1', [legacyHash]);
+  if (existing.rows[0]?.user_id === databaseUserId) return;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -18,6 +28,7 @@ async function migrateLegacySession(databaseUserId: string, legacyCookieValue: s
     for (const table of ['exchanges','orders','trades','trade_commands','trade_alerts','risk_settings','trading_profiles','audit_logs']) {
       await client.query(`UPDATE ${table} SET user_id=$1 WHERE user_id=$2`, [databaseUserId, legacyCookieValue]);
     }
+    await client.query('INSERT INTO exchange_identity_migrations(legacy_cookie_hash,user_id) VALUES($1,$2) ON CONFLICT(legacy_cookie_hash) DO UPDATE SET user_id=EXCLUDED.user_id,migrated_at=NOW()', [legacyHash, databaseUserId]);
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
