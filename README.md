@@ -51,6 +51,7 @@ Configure the following environment variables in Render:
 | `DRO_VISION_API_KEY` | Optional | Server-side chart-image vision provider key. Core market analysis does not require this key. |
 | `DRO_VISION_ENDPOINT` | Optional | Compatible vision endpoint; defaults to the OpenAI Chat Completions endpoint. |
 | `DRO_VISION_MODEL` | Optional | Vision model name; defaults to `gpt-4o-mini`. |
+| `DRO_LEARNING_TOKEN` | Optional but required for production learning writes unless `CRON_SECRET` or `FORECAST_EVALUATION_TOKEN` is already configured | Protects analyst-memory writes, learning cycles, backtest submissions and strategy-candidate changes. Never expose it to browser code. |
 
 Never commit credentials or paste them into source files. Set secrets in Render's environment settings. Verify existing values before syncing a Blueprint, especially `DATABASE_URL` and `EXCHANGE_CREDENTIALS_KEY`.
 
