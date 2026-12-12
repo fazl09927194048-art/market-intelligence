@@ -25,9 +25,21 @@ async function migrateLegacySession(databaseUserId: string, legacyCookieValue: s
     await client.query('BEGIN');
     // Older releases stored the complete fli_session cookie value as user_id.
     // Once that signed cookie is validated, safely transfer its records to the real account UUID.
-    for (const table of ['exchanges','orders','trades','trade_commands','trade_alerts','risk_settings','trading_profiles','audit_logs']) {
-      await client.query(`UPDATE ${table} SET user_id=$1 WHERE user_id=$2`, [databaseUserId, legacyCookieValue]);
-    }
+    await client.query(`UPDATE exchanges old SET user_id=$1
+      WHERE old.user_id=$2 AND NOT EXISTS (
+        SELECT 1 FROM exchanges current WHERE current.user_id=$1
+        AND current.name=old.name AND current.environment=old.environment AND current.account_type=old.account_type
+      )`, [databaseUserId, legacyCookieValue]);
+    await client.query('UPDATE orders SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
+    await client.query('UPDATE trades SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
+    await client.query(`UPDATE trade_commands old SET user_id=$1 WHERE old.user_id=$2
+      AND NOT EXISTS (SELECT 1 FROM trade_commands current WHERE current.user_id=$1 AND current.idempotency_key=old.idempotency_key)`, [databaseUserId, legacyCookieValue]);
+    await client.query(`UPDATE trade_alerts old SET user_id=$1 WHERE old.user_id=$2
+      AND NOT EXISTS (SELECT 1 FROM trade_alerts current WHERE current.user_id=$1 AND current.dedupe_key=old.dedupe_key)`, [databaseUserId, legacyCookieValue]);
+    await client.query(`UPDATE risk_settings old SET user_id=$1 WHERE old.user_id=$2
+      AND NOT EXISTS (SELECT 1 FROM risk_settings current WHERE current.user_id=$1)`, [databaseUserId, legacyCookieValue]);
+    await client.query('UPDATE trading_profiles SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
+    await client.query('UPDATE audit_logs SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
     await client.query('INSERT INTO exchange_identity_migrations(legacy_cookie_hash,user_id) VALUES($1,$2) ON CONFLICT(legacy_cookie_hash) DO UPDATE SET user_id=EXCLUDED.user_id,migrated_at=NOW()', [legacyHash, databaseUserId]);
     await client.query('COMMIT');
   } catch (error) {
