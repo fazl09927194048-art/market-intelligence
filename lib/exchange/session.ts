@@ -10,7 +10,7 @@ async function migrateLegacySession(databaseUserId: string, legacyCookieValue: s
   if (!legacyCookieValue || legacyCookieValue === databaseUserId) return;
   await ensureExchangeSchema();
   const pool = db();
-  const client = await pool().connect();
+  const client = await pool.connect();
   try {
     await client.query('BEGIN');
     // Older releases stored the complete fli_session cookie value as user_id.
