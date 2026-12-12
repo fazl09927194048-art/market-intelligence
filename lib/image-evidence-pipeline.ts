@@ -19,8 +19,9 @@ export async function runImageEvidencePipeline(input: { imageData: string; symbo
   const requestId = id();
   const receivedAt = new Date().toISOString();
   const imageData = input.imageData || '';
-  const validPrefix = imageData.startsWith('data:image/png;base64,') || imageData.startsWith('data:image/jpeg;base64,') || imageData.startsWith('data:image/jpg;base64,') || imageData.startsWith('data:image/webp;base64,') || imageData.startsWith('data:image/gif;base64,');
-  if (!validPrefix) throw new Error('IMAGE_DATA_URL_REQUIRED');
+  const validDataUrl = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(imageData);
+  if (!validDataUrl) throw new Error('SUPPORTED_IMAGE_DATA_URL_REQUIRED');
+  if (imageData.length > 14_000_000) throw new Error('IMAGE_TOO_LARGE');
 
   const vision = await analyzeChartImage(imageData, {
     symbol: input.symbol ?? null,

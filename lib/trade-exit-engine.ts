@@ -1,9 +1,9 @@
 import { db, ensureExchangeSchema } from '@/lib/exchange/db';
 
-type ExitDecision={tradeId:string;action:'HOLD'|'REVIEW'|'CLOSE'|'PROTECT';reason:string;confidence:number;context:any};
+type ExitDecision={tradeId:string;action:'HOLD'|'REVIEW'|'CLOSE'|'PROTECT';executionStatus:'NOT_EXECUTED';reason:string;confidence:number;context:any};
 const n=(v:unknown)=>{const x=Number(v);return Number.isFinite(x)?x:undefined};
 
-export async function evaluateTradeExits(userId:string,exchangeId:string,symbol?:string):Promise<{checked:number;decisions:ExitDecision[]}>{
+export async function evaluateTradeExits(userId:string,exchangeId:string,symbol?:string):Promise<{checked:number;executionMode:'ADVISORY_ONLY';decisions:ExitDecision[]}>{
  await ensureExchangeSchema();
  const args:any[]=[userId,exchangeId];
  let where="user_id=$1 AND exchange_id=$2 AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')";
@@ -28,11 +28,11 @@ export async function evaluateTradeExits(userId:string,exchangeId:string,symbol?
   else if(horizon&&ageMin>horizon*1.5){action='REVIEW';reason='Trade exceeded its planned horizon; reassess regime, liquidity and thesis.';confidence=82}
   else if(pct<=-3){action='REVIEW';reason='Material drawdown requires a fresh thesis, liquidity and protection review; no blind exit is forced.';confidence=88}
   else if(pct>=3&&t.take_profit_price==null){action='PROTECT';reason='Profitable trade has no recorded take-profit; review protection instead of assuming an exit.';confidence=80}
-  decisions.push({tradeId:String(t.id),action,reason,confidence,context:{pnlPct:pct,ageMin,thesis:t.thesis_status,risk:t.risk_level}});
+  decisions.push({tradeId:String(t.id),action,executionStatus:'NOT_EXECUTED',reason,confidence,context:{pnlPct:pct,ageMin,thesis:t.thesis_status,risk:t.risk_level}});
   if(action!=='HOLD'){
    const dedupe=`EXIT_ENGINE:${t.id}:${action}:${Math.floor(pct)}`;
    await db().query("INSERT INTO trade_alerts(trade_id,user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(user_id,dedupe_key) DO NOTHING",[t.id,userId,'EXIT_ENGINE',confidence>=90?'CRITICAL':'WARNING',reason,dedupe]);
   }
  }
- return {checked:r.rows.length,decisions};
+ return {checked:r.rows.length,executionMode:'ADVISORY_ONLY',decisions};
 }

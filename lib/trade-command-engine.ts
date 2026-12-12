@@ -52,13 +52,14 @@ export async function executeProtectionCommand(userId:string,tradeId:string,stop
  const x=await getExchange(userId,String(trade.exchange_id));
  if(String(x.record.name).toLowerCase()!=='binance') throw new Error('Protection execution currently supports Binance.');
  if(!x.record.permissions?.trading) throw new Error('Trading permission is disabled on this API key.');
+ if(String(x.record.account_type||'SPOT').toUpperCase()==='FUTURES') throw new Error('Futures protection is blocked until positionSide-aware reduceOnly stop and take-profit orders are implemented and verified. No protection order was submitted.');
  if(String(trade.side).toUpperCase()!=='BUY') throw new Error('Spot protection currently requires a long BUY position.');
  const qty=openPositionQuantity(trade);
  if(!Number.isFinite(qty)||qty<=0) throw new Error('No protected position quantity is available.');
  const mode=String(risk.execution_mode||'PAPER').toUpperCase();
  const payload={tradeId,symbol:trade.symbol,quantity:qty,stopPrice,takeProfitPrice};
  if(mode==='PAPER') return {mode,simulated:true,verified:true,payload};
- if(mode==='CONFIRM') return {mode,requiresConfirmation:true,verified:false,payload};
+ if(mode==='CONFIRM') return {mode,previewOnly:true,executionStatus:'NOT_SUBMITTED',verified:false,payload};
  if(mode!=='AUTONOMOUS'||!risk.autonomous_enabled||process.env.FLI_LIVE_TRADING_ENABLED!=='true') throw new Error('Live protection is not enabled by the current execution policy.');
  const stopClient='FLI_SL_'+crypto.randomBytes(10).toString('hex'), tpClient='FLI_TP_'+crypto.randomBytes(10).toString('hex');
  let stop:any;
@@ -105,9 +106,10 @@ export async function executeStopAdjustmentCommand(userId:string,tradeId:string,
  if(stop>=current&&Number.isFinite(current)) throw new Error('Stop must remain below current price.');
  const x=await getExchange(userId,String(trade.exchange_id));
  if(String(x.record.name).toLowerCase()!=='binance'||!x.record.permissions?.trading) throw new Error('Binance trading permission is required.');
+ if(String(x.record.account_type||'SPOT').toUpperCase()==='FUTURES') throw new Error('Futures stop adjustment is blocked until positionSide-aware reduceOnly replacement orders are implemented and verified. Existing protection was not changed.');
  const mode=String(risk.execution_mode||'PAPER').toUpperCase();
  if(mode==='PAPER') return {mode,simulated:true,stopPrice:stop,verified:true};
- if(mode==='CONFIRM') return {mode,requiresConfirmation:true,stopPrice:stop,verified:false};
+ if(mode==='CONFIRM') return {mode,previewOnly:true,executionStatus:'NOT_SUBMITTED',stopPrice:stop,verified:false};
  if(mode!=='AUTONOMOUS'||!risk.autonomous_enabled||process.env.FLI_LIVE_TRADING_ENABLED!=='true') throw new Error('Live protection adjustment is not enabled.');
  const p=await db().query("SELECT * FROM trade_protection WHERE trade_id=$1 LIMIT 1",[tradeId]);
  const protection=p.rows[0];
@@ -161,6 +163,7 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
  const x=await getExchange(userId,String(trade.exchange_id));
  if(String(x.record.name).toLowerCase()!=='binance') throw new Error('Command execution currently supports Binance.');
  if(!x.record.permissions?.trading) throw new Error('Trading permission is disabled on this API key.');
+ if(String(x.record.account_type||'SPOT').toUpperCase()==='FUTURES') throw new Error('Natural-language close executor is Spot-only. Use the dedicated Futures close endpoint, which validates the exchange position and submits a reduceOnly close order.');
  const base=String(trade.symbol).replace(/USDT$|USDC$|BUSD$|FDUSD$/,'');
  if(!base||base===trade.symbol) throw new Error('Unsupported quote asset for automatic spot close.');
  const balances=await exchangeManager.balance(x.record.name,x.credentials);
@@ -175,7 +178,7 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
    await db().query("UPDATE trade_commands SET status='SIMULATED',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='RECEIVED' AND intent=$3",[tradeId,userId,intent]);
    return {mode,simulated:true,action:intent,intent:intentData,verified:true};
  }
- if(mode==='CONFIRM') return {mode,requiresConfirmation:true,action:intent,intent:intentData,verified:false};
+ if(mode==='CONFIRM') return {mode,previewOnly:true,executionStatus:'NOT_SUBMITTED',action:intent,intent:intentData,verified:false};
  if(mode!=='AUTONOMOUS') throw new Error('Invalid execution mode.');
  if(!risk.autonomous_enabled) throw new Error('AUTONOMOUS mode is disabled in risk settings.');
  if(process.env.FLI_LIVE_TRADING_ENABLED!=='true') throw new Error('Live execution is locked by the server.');

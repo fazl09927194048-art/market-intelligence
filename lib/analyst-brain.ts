@@ -2,7 +2,7 @@ import type { AdvancedMarketData } from './market-advanced';
 import type { TechnicalAnalysis } from './technical';
 import type { NewsItem } from './news-intelligence';
 import { ANALYSTS } from './analysts';
-import { buildMemoryContext, initializePersistentMemory, rememberAnalystOpinions, getAdaptiveAnalystWeight } from './analyst-memory';
+import { buildMemoryContext, initializePersistentMemory, getAdaptiveAnalystWeight } from './analyst-memory';
 import { detectMarketRegime } from './market-regime';
 import type { ChartVisionContext } from './signal';
 
@@ -46,8 +46,8 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
       case 'onchain': s=0; method='on-chain evidence gate; unavailable data produces no invented opinion'; break;
       case 'funding': s=clamp(-funding*50000,-70,70); method='funding contrarian model'; break;
       case 'oi': s=data.futures.openInterest===null?0:base; method='open-interest confirmation gate'; break;
-      case 'liquidation': { const buy=data.futures.liquidations.filter(x=>x.side==='BUY').reduce((a,x)=>a+x.price*x.quantity,0), sell=data.futures.liquidations.filter(x=>x.side==='SELL').reduce((a,x)=>a+x.price*x.quantity,0); s=(sell-buy)/(sell+buy||1)*80; method='liquidation pressure balance'; break; }
-      case 'orderflow': { const buys=data.spot.trades.filter(x=>!x.isBuyerMaker).reduce((a,x)=>a+x.price*x.quantity,0), sells=data.spot.trades.filter(x=>x.isBuyerMaker).reduce((a,x)=>a+x.price*x.quantity,0); s=(buys-sells)/(buys+sells||1)*80; method='aggressive trade-flow balance'; break; }
+      case 'liquidation': { const feedHealth=data.sourceHealth['Binance Futures Liquidations']; if(feedHealth!=='healthy'){s=0;conflicts.push('Live liquidation stream is unavailable; no liquidation-based directional score is claimed.');method='liquidation feed unavailable — neutral/no-data';}else{const buy=data.futures.liquidations.filter(x=>x.side==='BUY').reduce((a,x)=>a+x.price*x.quantity,0), sell=data.futures.liquidations.filter(x=>x.side==='SELL').reduce((a,x)=>a+x.price*x.quantity,0); s=(sell-buy)/(sell+buy||1)*80; method='liquidation pressure balance';} break; }
+      case 'orderflow': { const flowTrades=data.futures.trades.length?data.futures.trades:data.spot.trades; const buys=flowTrades.filter(x=>!x.isBuyerMaker).reduce((a,x)=>a+x.price*x.quantity,0), sells=flowTrades.filter(x=>x.isBuyerMaker).reduce((a,x)=>a+x.price*x.quantity,0); s=(buys-sells)/(buys+sells||1)*80; method='aggressive trade-flow balance'; break; }
       case 'pattern': { const body=last?last.close-last.open:0; const range=last?last.high-last.low:0; s=range?body/range*60:0; method='candle anatomy and rejection'; break; }
       case 'fibonacci': { const hi=Math.max(...candles.slice(-50).map(x=>x.high),0), lo=Math.min(...candles.slice(-50).map(x=>x.low),Infinity), p=data.futures.price??data.spot.price??0; const mid=hi-(hi-lo)*0.618; s=p>mid?20:-20; method='swing-range retracement model'; break; }
       case 'support': { const p=data.futures.price??data.spot.price??0; s=t.structure.support!==null&&p<=t.structure.support*1.01?25:0; method='support proximity and reaction'; break; }
@@ -87,7 +87,8 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
     const confidence=clamp(Math.round(45+Math.abs(s)*0.55+(t.confidence-75)*0.25-conflicts.length*5),0,96);
     return {id:a.id,name:a.name,thesis:`Independent ${a.specialty} view using ${method}. Adaptive weight ${effectiveWeight.toFixed(3)}.`,direction:dir(s),score:Math.round(clamp(s,-100,100)),confidence,evidence,conflicts,independentMethod:method,memory:{observations:memory.profile.observations,evaluatedPredictions:memory.profile.evaluatedPredictions,winRate:memory.profile.winRate,averageReturnPct:memory.profile.averageReturnPct,currentWeight:effectiveWeight,recentLessons:memory.profile.recentLessons}};
   });
-  rememberAnalystOpinions(data.symbol, regime, opinions);
+  // Prediction persistence is centralized in intelligence-loop after the execution price is known.
+  // Saving here first would create an entry without entryPrice and block the later evaluable record.
   return opinions;
 }
 

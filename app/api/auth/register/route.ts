@@ -1,7 +1,10 @@
 import { NextResponse } from 'next/server';
 import { registerUser } from '@/lib/auth';
+import { consumeRateLimit } from '@/lib/request-guard';
 
 export async function POST(request: Request) {
+  const rate = consumeRateLimit(request, 'auth-register', 5);
+  if (!rate.allowed) return NextResponse.json({ ok:false, error:'تعداد درخواست‌ها بیش از حد مجاز است. کمی بعد دوباره تلاش کن.' }, { status:429, headers:{'Retry-After':String(rate.retryAfter), 'Cache-Control':'no-store'} });
   try {
     const body = await request.json();
     const user = await registerUser({

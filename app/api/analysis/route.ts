@@ -8,18 +8,21 @@ export async function GET(request: NextRequest) {
   try {
     const q = new URL(request.url).searchParams;
     const data = await getAdvancedMarketData(q.get('symbol') ?? 'BTCUSDT', q.get('interval') ?? '15m', q.get('limit') ?? '200');
-    const usingSpot = data.spot.candles.length >= 20;
-    const candles = usingSpot ? data.spot.candles : data.futures.candles;
-    const bids = usingSpot ? data.spot.orderBook.bids : [];
-    const asks = usingSpot ? data.spot.orderBook.asks : [];
-    const technical = analyzeTechnical(candles, bids, asks);
+    const usingFutures = data.futures.candles.length >= 20;
+    const candles = usingFutures ? data.futures.candles : data.spot.candles;
+    const activeBook = usingFutures && data.futures.orderBook.bids.length && data.futures.orderBook.asks.length
+      ? data.futures.orderBook
+      : data.spot.orderBook;
+    const technical = analyzeTechnical(candles, activeBook.bids, activeBook.asks);
     const usable = candles.length >= 20;
+    const marketWarnings = usingFutures ? [] : ['Futures candles unavailable or insufficient; Spot candles used as fallback.'];
+    if (usingFutures && activeBook === data.spot.orderBook) marketWarnings.push('Futures order book unavailable; Spot depth used as fallback.');
     return NextResponse.json({
       symbol: data.symbol,
       technical,
       market: { spotPrice:data.spot.price, futuresPrice:data.futures.price, fundingRate:data.futures.fundingRate, openInterest:data.futures.openInterest },
       sourceHealth:data.sourceHealth,
-      warnings:[...data.warnings,...technical.warnings],
+      warnings:[...marketWarnings,...data.warnings,...technical.warnings],
       dataValid:usable,
       fetchedAt:data.fetchedAt
     }, { status:usable ? 200 : 503, headers:{'Cache-Control':'no-store','Access-Control-Allow-Origin':'*'} });

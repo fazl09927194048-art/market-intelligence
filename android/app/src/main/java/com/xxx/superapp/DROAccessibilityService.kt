@@ -3,6 +3,7 @@ package com.xxx.superapp
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONArray
@@ -57,7 +58,7 @@ class DROAccessibilityService : AccessibilityService() {
                 "RECENT" -> if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) throw IllegalStateException("RECENT_REJECTED")
                 "TAP" -> { asyncGesture = true; gesture(60, p.optDouble("x").toFloat(), p.optDouble("y").toFloat(), p.optDouble("x").toFloat(), p.optDouble("y").toFloat(), id) }
                 "LONG_PRESS" -> { asyncGesture = true; gesture(700, p.optDouble("x").toFloat(), p.optDouble("y").toFloat(), p.optDouble("x").toFloat(), p.optDouble("y").toFloat(), id) }
-                "SWIPE", "SCROLL" -> {
+                "SWIPE" -> {
                     val x1 = p.optDouble("x1", p.optDouble("x")).toFloat()
                     val y1 = p.optDouble("y1", p.optDouble("y")).toFloat()
                     asyncGesture = true
@@ -68,6 +69,16 @@ class DROAccessibilityService : AccessibilityService() {
                         p.optDouble("y2", y1.toDouble()).toFloat(),
                         id
                     )
+                }
+                "SCROLL" -> {
+                    val metrics = resources.displayMetrics
+                    val centerX = metrics.widthPixels / 2f
+                    val down = p.optString("direction", "down") != "up"
+                    val amount = p.optDouble("amount", 0.7).coerceIn(0.1, 0.9).toFloat()
+                    val startY = if (down) metrics.heightPixels * 0.78f else metrics.heightPixels * 0.22f
+                    val endY = if (down) metrics.heightPixels * (0.78f - amount * 0.55f) else metrics.heightPixels * (0.22f + amount * 0.55f)
+                    asyncGesture = true
+                    gesture(p.optLong("durationMs", 450), centerX, startY, centerX, endY, id)
                 }
                 "TYPE_TEXT" -> typeText(p.optString("text"))
                 else -> throw IllegalArgumentException("UNSUPPORTED_ACTION")
@@ -123,7 +134,8 @@ class DROAccessibilityService : AccessibilityService() {
     }
 
     private fun walk(n: AccessibilityNodeInfo, a: JSONArray) {
-        val b = n.boundsInScreen
+        val b = Rect()
+        n.getBoundsInScreen(b)
         a.put(JSONObject()
             .put("text", n.text?.toString())
             .put("contentDescription", n.contentDescription?.toString())
@@ -133,7 +145,12 @@ class DROAccessibilityService : AccessibilityService() {
             .put("enabled", n.isEnabled)
             .put("selected", n.isSelected)
             .put("editable", n.isEditable)
-            .put("bounds", JSONArray().put(b.left).put(b.top).put(b.right).put(b.bottom)))
+            .put("bounds", JSONArray().apply {
+                put(b.left)
+                put(b.top)
+                put(b.right)
+                put(b.bottom)
+            }))
         for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, a) }
     }
 

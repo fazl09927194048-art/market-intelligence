@@ -7,7 +7,7 @@ export default function ImageScanner({symbol,interval,fa}:{symbol:string;interva
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState('');
   const read=(file:File)=>{
-    if(!file.type.startsWith('image/')){setError(fa?'فقط فایل تصویر مجاز است.':'Only image files are supported.');return;}
+    if(!['image/png','image/jpeg','image/webp'].includes(file.type)){setError(fa?'فقط PNG، JPEG و WebP پشتیبانی می‌شوند.':'Supported formats: PNG, JPEG and WebP.');return;}
     if(file.size>10*1024*1024){setError(fa?'حجم تصویر نباید بیشتر از ۱۰ مگابایت باشد.':'Image must be 10MB or smaller.');return;}
     setError('');setResult(null);
     const reader=new FileReader();
@@ -29,7 +29,7 @@ export default function ImageScanner({symbol,interval,fa}:{symbol:string;interva
   return <section className="section imageScanner" id="image-scan">
     <div className="sectionHead"><h2>{fa?'اسکن کامل نمودار':'FULL CHART SCAN'}</h2><small>{fa?'تصویر → بینایی → ۳۳ تحلیلگر → DRO':'IMAGE → VISION → 33 ANALYSTS → DRO'}</small></div>
     <div className="body">
-      <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={e=>{const f=e.target.files?.[0];if(f)read(f)}} />
+      <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const f=e.target.files?.[0];if(f)read(f)}} />
       {imageData&&<img src={imageData} alt="Chart preview" style={{maxWidth:'100%',maxHeight:420,display:'block',margin:'14px 0',borderRadius:12}} />}
       <button className="deep" onClick={scan} disabled={!imageData||loading}>{loading?(fa?'در حال اسکن…':'SCANNING…'):(fa?'اسکن تصویر':'SCAN IMAGE')}</button>
       {error&&<p className="bullet">{error}</p>}
@@ -37,8 +37,18 @@ export default function ImageScanner({symbol,interval,fa}:{symbol:string;interva
         <article><small>DIRECTION</small><strong>{img.direction||'UNKNOWN'}</strong><span>{Number(img.confidence||0)}% confidence</span></article>
         <article><small>VISUAL QUALITY</small><strong>{img.visualQuality??'—'}</strong><span>{img.timeframe||interval}</span></article>
         <article><small>STRUCTURE</small><strong>{img.marketStructure||'—'}</strong><span>{img.trend||'—'}</span></article>
-        <article><small>PLAN</small><strong>{plan?.status||'—'}</strong><span>{plan?.riskReward?'R:R '+plan.riskReward:'—'}</span></article>
+        <article><small>PLAN</small><strong>{plan?.available?'IMAGE PLAN READY':'EVIDENCE LIMITED'}</strong><span>{plan?.riskReward?'R:R '+plan.riskReward:'—'}</span></article>
       </div>}
+      {img&&<div className="body" style={{marginTop:16}}>
+        <h3>{fa?'شواهد استخراج‌شده از تصویر':'IMAGE EVIDENCE'}</h3>
+        <p><b>Visible price:</b> {img.lastVisiblePrice??'—'} · <b>Support:</b> {(img.support||[]).join(', ')||'—'} · <b>Resistance:</b> {(img.resistance||[]).join(', ')||'—'}</p>
+        <p><b>Patterns:</b> {(img.patterns||[]).join(', ')||'—'}</p>
+        <ul>{(img.evidence||[]).map((item:any,i:number)=><li key={i}>{typeof item==='string'?item:(item.summary||item.text||JSON.stringify(item))}</li>)}</ul>
+        {(img.uncertainty||[]).length>0&&<div><b>Uncertainty / missing evidence</b><ul>{img.uncertainty.map((item:string,i:number)=><li key={i}>{item}</li>)}</ul></div>}
+        {plan&&<p><b>Estimated P/L per $1,000:</b> SL {plan.stopLossPnlPer1000Usd??'—'} USD · TP {(plan.takeProfitPnlPer1000Usd||[]).join(' / ')||'—'} USD</p>}
+      </div>}
+      {(result?.warnings||[]).length>0&&<div className="body" style={{marginTop:12}}><b>{fa?'هشدارهای اسکن':'SCAN WARNINGS'}</b><ul>{result.warnings.map((w:string,i:number)=><li key={i}>{w}</li>)}</ul></div>}
+      {analysis?.analysts?.length>0&&<details style={{marginTop:14}}><summary>{fa?'گزارش تمام تحلیل‌گران':'ALL SPECIALIST ANALYST REPORTS'} ({analysis.analysts.length})</summary><div className="body">{analysis.analysts.map((a:any)=><article key={a.id} style={{padding:'10px 0',borderBottom:'1px solid #25312c'}}><b>{a.name||a.id}</b> · {a.direction} · Score {a.score} · Confidence {a.confidence}%<p>{a.thesis}</p>{(a.evidence||[]).map((e:string,i:number)=><small key={i} style={{display:'block'}}>{e}</small>)}{(a.conflicts||[]).map((c:string,i:number)=><small key={'c'+i} style={{display:'block',color:'#f0b36b'}}>⚠ {c}</small>)}</article>)}</div></details>}
       {analysis&&<div className="body" style={{marginTop:16}}>
         <p><b>{fa?'تصمیم DRO: ':'DRO DECISION: '}</b>{analysis.tradePlan?.side||'NO TRADE'} · {analysis.tradePlan?.confidence??analysis.consensus?.confidence??0}%</p>
         <p>{fa?'ورود: ':'Entry: '}{analysis.tradePlan?.entry??'—'} · SL: {analysis.tradePlan?.stopLoss??'—'} · TP: {analysis.tradePlan?.takeProfit??'—'}</p>

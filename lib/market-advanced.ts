@@ -23,6 +23,8 @@ export type AdvancedMarketData = {
   futures: {
     price: number | null;
     candles: Candle[];
+    orderBook: { bids: OrderBookLevel[]; asks: OrderBookLevel[]; lastUpdateId: number | null };
+    trades: Trade[];
     fundingRate: number | null;
     fundingTime: number | null;
     openInterest: number | null;
@@ -76,24 +78,30 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
   const parsedLimit = Number(rawLimit); const limit = Math.min(MAX_LIMIT, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : DEFAULT_LIMIT));
   const spotBase = 'https://api.binance.com/api/v3'; const futuresBase = 'https://fapi.binance.com/fapi/v1';
   const warnings: string[] = []; const sourceHealth: Record<string, 'healthy' | 'degraded' | 'down'> = {};
-  const [spotPrice, spotCandles, orderBook, trades, futuresPrice, futuresCandles, funding, oi, liquidations] = await Promise.all([
+  const [spotPrice, spotCandles, orderBook, trades, futuresPrice, futuresCandles, futuresOrderBook, futuresTrades, funding, oi, liquidations] = await Promise.all([
     safe('Binance Spot Price', async () => n((await getJson(`${spotBase}/ticker/price?symbol=${symbol}`))?.price), null, warnings, sourceHealth),
     safe('Binance Spot OHLCV', async () => (await getJson(`${spotBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`)).map(candle).filter(Boolean) as Candle[], [], warnings, sourceHealth),
     safe('Binance Spot Order Book', async () => { const data = await getJson(`${spotBase}/depth?symbol=${symbol}&limit=100`); return { bids: (data?.bids ?? []).map(level).filter(Boolean) as OrderBookLevel[], asks: (data?.asks ?? []).map(level).filter(Boolean) as OrderBookLevel[], lastUpdateId: n(data?.lastUpdateId) }; }, { bids: [], asks: [], lastUpdateId: null }, warnings, sourceHealth),
     safe('Binance Spot Trades', async () => { const rows = await getJson(`${spotBase}/trades?symbol=${symbol}&limit=100`); const result: Trade[] = []; for (const row of Array.isArray(rows) ? rows : []) { const r = row as Record<string, unknown>; const id = n(r.id), price = n(r.price), quantity = n(r.qty), time = n(r.time); if (id === null || price === null || price <= 0 || quantity === null || quantity < 0 || time === null) continue; result.push({ id, price, quantity, time, isBuyerMaker: Boolean(r.isBuyerMaker) }); } return result; }, [], warnings, sourceHealth),
     safe('Binance Futures Price', async () => n((await getJson(`${futuresBase}/ticker/price?symbol=${symbol}`))?.price), null, warnings, sourceHealth),
     safe('Binance Futures OHLCV', async () => (await getJson(`${futuresBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`)).map(candle).filter(Boolean) as Candle[], [], warnings, sourceHealth),
+    safe('Binance Futures Order Book', async () => { const data = await getJson(`${futuresBase}/depth?symbol=${symbol}&limit=100`); return { bids: (data?.bids ?? []).map(level).filter(Boolean) as OrderBookLevel[], asks: (data?.asks ?? []).map(level).filter(Boolean) as OrderBookLevel[], lastUpdateId: n(data?.lastUpdateId) }; }, { bids: [], asks: [], lastUpdateId: null }, warnings, sourceHealth),
+    safe('Binance Futures Trades', async () => { const rows = await getJson(`${futuresBase}/trades?symbol=${symbol}&limit=100`); const result: Trade[] = []; for (const row of Array.isArray(rows) ? rows : []) { const r = row as Record<string, unknown>; const id = n(r.id), price = n(r.price), quantity = n(r.qty), time = n(r.time); if (id === null || price === null || price <= 0 || quantity === null || quantity < 0 || time === null) continue; result.push({ id, price, quantity, time, isBuyerMaker: Boolean(r.isBuyerMaker) }); } return result; }, [], warnings, sourceHealth),
     safe<{ rate: number | null; time: number | null }>('Binance Futures Funding', async () => { const r = await getJson(`${futuresBase}/premiumIndex?symbol=${symbol}`); return { rate: n(r?.lastFundingRate), time: n(r?.nextFundingTime) }; }, { rate: null, time: null }, warnings, sourceHealth),
     safe<{ value: number | null; time: number | null }>('Binance Futures Open Interest', async () => { const r = await getJson(`${futuresBase}/openInterest?symbol=${symbol}`); return { value: positive(r?.openInterest), time: Date.now() }; }, { value: null, time: null }, warnings, sourceHealth),
-    safe('Binance Futures Liquidations', async () => { const rows = await getJson(`${futuresBase}/allForceOrders?symbol=${symbol}&limit=100`); const result: Liquidation[] = []; for (const row of Array.isArray(rows) ? rows : []) { const r = row as Record<string, unknown>; const price = n(r.price), quantity = n(r.origQty), time = n(r.time); if (price === null || price <= 0 || quantity === null || quantity < 0 || time === null) continue; result.push({ symbol: String(r.symbol ?? symbol), side: r.side === 'SELL' ? 'SELL' : 'BUY', price, quantity, time }); } return result; }, [], warnings, sourceHealth),
+    safe<Liquidation[]>('Binance Futures Liquidations', async () => { throw new Error('Authenticated USER_DATA endpoint is not a public liquidation feed; live force-order stream is not connected.'); }, [], warnings, sourceHealth),
+
   ]);
 
-  const bidTop = orderBook.bids[0]?.price ?? null, askTop = orderBook.asks[0]?.price ?? null;
-  const bidDepth = orderBook.bids.reduce((s, x) => s + x.quantity, 0), askDepth = orderBook.asks.reduce((s, x) => s + x.quantity, 0);
+  const activeOrderBook = futuresOrderBook.bids.length && futuresOrderBook.asks.length ? futuresOrderBook : orderBook;
+  const activeTrades = futuresTrades.length ? futuresTrades : trades;
+  if (!futuresOrderBook.bids.length || !futuresOrderBook.asks.length || !futuresTrades.length) warnings.push('Futures order-book/trade-flow coverage is incomplete; Spot data is used as a fallback for missing microstructure fields.');
+  const bidTop = activeOrderBook.bids[0]?.price ?? null, askTop = activeOrderBook.asks[0]?.price ?? null;
+  const bidDepth = activeOrderBook.bids.reduce((s, x) => s + x.quantity, 0), askDepth = activeOrderBook.asks.reduce((s, x) => s + x.quantity, 0);
   const orderBookImbalance = bidDepth + askDepth > 0 ? (bidDepth - askDepth) / (bidDepth + askDepth) : null;
   const spreadPct = bidTop !== null && askTop !== null && bidTop > 0 ? ((askTop - bidTop) / ((askTop + bidTop) / 2)) * 100 : null;
-  const buyNotional = trades.filter(x => !x.isBuyerMaker).reduce((s, x) => s + x.price * x.quantity, 0);
-  const sellNotional = trades.filter(x => x.isBuyerMaker).reduce((s, x) => s + x.price * x.quantity, 0);
+  const buyNotional = activeTrades.filter(x => !x.isBuyerMaker).reduce((s, x) => s + x.price * x.quantity, 0);
+  const sellNotional = activeTrades.filter(x => x.isBuyerMaker).reduce((s, x) => s + x.price * x.quantity, 0);
   const liquidationBuyNotional = liquidations.filter(x => x.side === 'BUY').reduce((s, x) => s + x.price * x.quantity, 0);
   const liquidationSellNotional = liquidations.filter(x => x.side === 'SELL').reduce((s, x) => s + x.price * x.quantity, 0);
   const spotRef = spotPrice ?? null;
@@ -101,8 +109,8 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
   return {
     symbol,
     spot: { price: spotPrice, candles: spotCandles, orderBook, trades },
-    futures: { price: futuresPrice, candles: futuresCandles, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
-    microstructure: { spreadPct, orderBookImbalance, buyNotional, sellNotional, deltaNotional: buyNotional - sellNotional, tradeCount: trades.length, liquidationBuyNotional, liquidationSellNotional, liquidationNetNotional: liquidationBuyNotional - liquidationSellNotional },
+    futures: { price: futuresPrice, candles: futuresCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
+    microstructure: { spreadPct, orderBookImbalance, buyNotional, sellNotional, deltaNotional: buyNotional - sellNotional, tradeCount: activeTrades.length, liquidationBuyNotional, liquidationSellNotional, liquidationNetNotional: liquidationBuyNotional - liquidationSellNotional },
     derivatives: { basisPct: derivativesBasis },
     sourceHealth,
     warnings,
