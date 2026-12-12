@@ -7,7 +7,7 @@ function token(req:NextRequest){const value=req.headers.get('authorization')||''
 export async function GET(req:NextRequest){
  const d=await getDeviceToken(token(req)); if(!d)return NextResponse.json({ok:false,error:'DEVICE_UNAUTHORIZED'},{status:401});
  const database=db(); if(!database)return NextResponse.json({ok:false,error:'DATABASE_NOT_CONFIGURED'},{status:503});
- const q=await database.query(`SELECT id,action_type,payload,state,created_at FROM remote_actions WHERE user_id=$1 AND state='REQUESTED' AND phone_session_id IN (SELECT id FROM dro_phone_sessions WHERE device_id=$2 AND ended_at IS NULL AND emergency_stopped=FALSE) ORDER BY created_at ASC LIMIT 20`,[d.user_id,d.device_id]);
+ const q=await database.query(`SELECT id,action_type,payload,state,created_at FROM remote_actions WHERE user_id=$1 AND state='REQUESTED' AND phone_session_id IN (SELECT id FROM dro_phone_sessions WHERE device_id=$2 AND ended_at IS NULL AND emergency_stopped=FALSE AND mode<>'OBSERVE') ORDER BY created_at ASC LIMIT 20`,[d.user_id,d.device_id]);
  if(q.rows.length)await database.query(`UPDATE remote_actions SET state='EXECUTING',updated_at=NOW() WHERE id=ANY($1::uuid[])`,[q.rows.map((x:any)=>x.id)]);
  return NextResponse.json({ok:true,actions:q.rows});
 }
