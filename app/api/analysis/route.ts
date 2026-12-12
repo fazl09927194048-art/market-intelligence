@@ -16,6 +16,7 @@ export async function GET(request: NextRequest) {
     const technical = analyzeTechnical(candles, activeBook.bids, activeBook.asks);
     const usable = candles.length >= 20;
     const marketWarnings = usingFutures ? [] : ['Futures candles unavailable or insufficient; Spot candles used as fallback.'];
+    if (usingFutures && activeBook === data.spot.orderBook) marketWarnings.push('Futures order book unavailable; Spot depth used as fallback.');
     return NextResponse.json({
       symbol: data.symbol,
       technical,
