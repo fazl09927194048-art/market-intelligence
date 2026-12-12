@@ -44,6 +44,7 @@ export async function POST(req:NextRequest){
     const matching=positions.filter((v:any)=>String(v?.symbol||'').toUpperCase()===symbol&&Math.abs(n(v?.positionAmt))>0);
     if(matching.length>1) return NextResponse.json({ok:false,error:'Multiple open Futures positions exist for this symbol (likely Hedge mode). Automatic close is blocked because positionSide-aware closing is not yet supported.'},{status:409});
     const position=matching[0];
+    if(position && String(position.positionSide||'BOTH').toUpperCase()!=='BOTH') return NextResponse.json({ok:false,error:'Binance Hedge Mode positionSide is not supported by this close executor yet. No order was submitted; switch to One-way Mode only after reviewing all open positions, or close manually on the exchange.'},{status:409});
     const amount=n(position?.positionAmt);
     available=Math.abs(amount);
     if(amount<0) orderSide='BUY';
