@@ -15,18 +15,16 @@ export async function GET(req:Request){
  const parsed=Number(u.searchParams.get('limit')||100);
  const limit=Math.min(1000,Math.max(20,Number.isFinite(parsed)?Math.floor(parsed):100));
  const started=Date.now();
- const controller=new AbortController();
- const timer=setTimeout(()=>controller.abort(),3500);
  try{
   let rows:RawTrade[]=[];
   let source='Binance USD-M Futures aggTrades';
   let fallbackWarning:string|null=null;
   try{
-   rows=await load(`https://fapi.binance.com/fapi/v1/aggTrades?symbol=${encodeURIComponent(symbol)}&limit=${limit}`,controller.signal);
+   rows=await load(`https://fapi.binance.com/fapi/v1/aggTrades?symbol=${encodeURIComponent(symbol)}&limit=${limit}`,AbortSignal.timeout(2500));
   }catch(futuresError){
    source='Binance Spot aggTrades (Futures fallback)';
    fallbackWarning='Futures aggregate-trade feed unavailable; Spot trades are shown as fallback.';
-   rows=await load(`https://data-api.binance.vision/api/v3/aggTrades?symbol=${encodeURIComponent(symbol)}&limit=${limit}`,controller.signal);
+   rows=await load(`https://data-api.binance.vision/api/v3/aggTrades?symbol=${encodeURIComponent(symbol)}&limit=${limit}`,AbortSignal.timeout(2500));
   }
   const trades=rows.map(x=>{const price=Number(x.p),qty=Number(x.q);return{price,qty,value:price*qty,time:Number(x.T),id:Number(x.a),side:x.m?'SELL':'BUY'};})
    .filter(x=>Number.isFinite(x.price)&&x.price>0&&Number.isFinite(x.qty)&&x.qty>0&&Number.isFinite(x.time));
@@ -36,5 +34,5 @@ export async function GET(req:Request){
   return NextResponse.json({symbol,marketType:source.startsWith('Binance USD-M Futures')?'FUTURES':'SPOT',trades,buyCount:buy.length,sellCount:sell.length,buyVolume,sellVolume,totalVolume,buyPct:totalVolume?buyVolume/totalVolume*100:null,sellPct:totalVolume?sellVolume/totalVolume*100:null,source,warning:fallbackWarning,fetchedAt:new Date().toISOString(),latencyMs:Date.now()-started},{headers:{'Cache-Control':'no-store'}});
  }catch(e){
   return NextResponse.json({error:e instanceof Error?e.message:'Trade feed unavailable',symbol,source:'Binance USD-M Futures with Spot fallback',dataValid:false,latencyMs:Date.now()-started},{status:502,headers:{'Cache-Control':'no-store'}});
- }finally{clearTimeout(timer)}
+ }
 }
