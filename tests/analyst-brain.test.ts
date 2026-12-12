@@ -48,3 +48,29 @@ test('does not let the consensus meta-role vote on its own result',()=>{
  assert.equal(result.direction,'LONG');
  assert.equal(result.short,0);
 });
+
+test('does not fabricate directional votes or non-finite scores when market evidence is absent',async()=>{
+ const {runAnalystBrain}=await import('../lib/analyst-brain');
+ const data:any={
+  symbol:'BTCUSDT',
+  spot:{price:null,candles:[],orderBook:{bids:[],asks:[],lastUpdateId:null},trades:[]},
+  futures:{price:null,candles:[],orderBook:{bids:[],asks:[],lastUpdateId:null},trades:[],fundingRate:null,fundingTime:null,openInterest:null,openInterestTime:null,liquidations:[]},
+  microstructure:{spreadPct:null,orderBookImbalance:null,buyNotional:0,sellNotional:0,deltaNotional:0,tradeCount:0,liquidationBuyNotional:0,liquidationSellNotional:0,liquidationNetNotional:0},
+  derivatives:{basisPct:null},sourceHealth:{},warnings:[],fetchedAt:new Date().toISOString(),
+ };
+ const technical:any={
+  indicators:{ema20:null,ema50:null,sma20:null,rsi14:null,macd:null,macdSignal:null,bollingerUpper:null,bollingerMiddle:null,bollingerLower:null,vwap:null,atr14:null},
+  structure:{trend:'UNKNOWN',support:null,resistance:null,higherHighs:false,higherLows:false},
+  volatility:{atrPercent:null,realizedPercent:null,regime:'UNKNOWN'},
+  liquidity:{bidNotional:0,askNotional:0,imbalance:null,spreadPercent:null},
+  divergence:'UNKNOWN',confidence:0,warnings:[],
+ };
+ const opinions=await runAnalystBrain(data,technical,[]);
+ assert.equal(opinions.length,33);
+ for(const item of opinions)assert.ok(Number.isFinite(item.score),item.id+' score must be finite');
+ for(const id of ['volume','liquidity','futures','oi','correlation','altcoin','funding','orderflow','fibonacci','support','resistance']){
+  const item=opinions.find(x=>x.id===id);
+  assert.ok(item);
+  assert.equal(item.direction,'NEUTRAL',id+' must not invent a directional vote without evidence');
+ }
+});
