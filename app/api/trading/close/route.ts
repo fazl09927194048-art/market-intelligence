@@ -76,7 +76,7 @@ export async function POST(req:NextRequest){
   const intent={exchangeId,symbol,side:orderSide,type:'MARKET',quantity,reason:String(b.reason||'DRO user command'),closeAll};
   const mode=String(risk.execution_mode||'PAPER').toUpperCase();
   if(mode==='PAPER') return NextResponse.json({ok:true,mode:'PAPER',action:'CLOSE_POSITION',intent,simulated:true});
-  if(mode==='CONFIRM') return NextResponse.json({ok:true,mode:'CONFIRM',action:'CLOSE_POSITION',requiresConfirmation:true,intent,message:'Close intent created. Explicit confirmation is required before live submission.'},{status:202});
+  if(mode==='CONFIRM') return NextResponse.json({ok:true,mode:'CONFIRM',action:'CLOSE_POSITION',previewOnly:true,executionStatus:'NOT_SUBMITTED',intent,message:'Preview only: this release has no confirmation-to-live-submission endpoint. No exchange close order was sent.'},{status:200});
   if(mode!=='AUTONOMOUS') return NextResponse.json({ok:false,error:'Invalid execution mode.'},{status:500});
   if(!risk.autonomous_enabled) return NextResponse.json({ok:false,error:'AUTONOMOUS mode is disabled in risk settings.'},{status:403});
   if(process.env.FLI_LIVE_TRADING_ENABLED!=='true') return NextResponse.json({ok:false,error:'Live execution is locked by the server.'},{status:403});
