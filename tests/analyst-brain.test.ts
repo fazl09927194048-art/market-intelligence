@@ -38,3 +38,13 @@ test('excludes critic and verifier from directional consensus',()=>{
  assert.equal(result.long,1);
  assert.equal(result.short,0);
 });
+
+test('does not let the consensus meta-role vote on its own result',()=>{
+ const result=synthesizeOpinions([
+  opinion('trend','LONG',60,100,1),
+  opinion('consensus','SHORT',-100,100,1.45),
+ ]);
+ assert.equal(result.score,60);
+ assert.equal(result.direction,'LONG');
+ assert.equal(result.short,0);
+});
