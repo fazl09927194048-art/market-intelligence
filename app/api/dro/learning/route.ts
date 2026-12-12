@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {checkLearningWriteAccess} from '@/lib/learning-auth';
 import { persistEvaluation, getPersistentMetrics } from '@/lib/dro-learning-db';
 import { evaluatePrediction, getLearningMetrics, listPredictions, getEvolutionSnapshot } from '@/lib/dro-learning';
 
@@ -20,6 +21,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const access=checkLearningWriteAccess(request);
+  if(!access.allowed)return NextResponse.json({ok:false,error:access.configured?'Unauthorized':'Learning write token is not configured.'},{status:access.configured?401:503});
   try {
     const body = await request.json();
     const predictionId = clean(body?.predictionId, 80);
