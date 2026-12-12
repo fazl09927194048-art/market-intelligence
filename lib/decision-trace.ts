@@ -48,7 +48,7 @@ export function buildDecisionTrace(args:{
   invalidation:any;
 }):DecisionTrace{
   const target=args.invalidation?.finalSignal || args.signal.signal;
-  const factors:DecisionTraceFactor[]=args.analysts.map(a=>{
+  const factors:DecisionTraceFactor[]=args.analysts.filter(a=>!['critic','verifier','consensus'].includes(String(a.id))).map(a=>{
     const weight=Number(a.memory?.currentWeight ?? a.weight ?? 1);
     const score=Number(a.score ?? 0);
     const confidence=Number(a.confidence ?? 0);
