@@ -47,6 +47,6 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
  }
  const expectedIds=new Set(expectedProtection);
  const untrackedProtectiveOrders=protectiveOrders.filter(o=>!expectedIds.has(String(o.orderId??o.id??''))).map(o=>({symbol:o.symbol,orderId:String(o.orderId??o.id??''),type:o.type,side:o.side,positionSide:o.positionSide||null}));
- const issues=[...positions.filter(p=>p.status!=='MATCHED').map(p=>({type:p.status,symbol:p.symbol,side:p.side,localQuantity:p.localQuantity,exchangeQuantity:p.exchangeQuantity,difference:p.difference})),...protectionIssues,...untrackedProtectiveOrders.map(o=>({type:'UNTRACKED_PROTECTIVE_ORDER',...o}))];
+ const issues=[...positions.filter(p=>p.status!=='MATCHED').map(p=>({type:p.status,symbol:p.symbol,side:p.side,localQuantity:p.localQuantity,exchangeQuantity:p.exchangeQuantity,difference:p.difference})),...protectionIssues,...untrackedProtectiveOrders.map(o=>({...o,type:'UNTRACKED_PROTECTIVE_ORDER'}))];
  return {accountType:'FUTURES',readOnly:true,positions,protection:{checked:localTrades.filter(t=>String(t.protection_status||'').toUpperCase()==='PROTECTED').length,issues:protectionIssues,untrackedOrders:untrackedProtectiveOrders},summary:{localPositions:local.size,exchangePositions:remote.size,matched:positions.filter(p=>p.status==='MATCHED').length,issues:issues.length},issues};
 }
