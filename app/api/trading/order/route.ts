@@ -6,6 +6,7 @@ import {getExchange,ensureExchangeSchema,db,audit,getTradingRisk} from '@/lib/ex
 import {runIntelligenceCycle} from '@/lib/intelligence-loop';
 import {calculateDynamicRisk} from '@/lib/dynamic-risk-engine';
 import {exchangeManager} from '@/lib/exchange/manager';
+import {calculateOrderNotional} from '@/lib/order-pricing';
 export const dynamic='force-dynamic';
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
 function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return true;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
@@ -72,8 +73,8 @@ export async function POST(req:NextRequest){
    if(marketPrice===undefined||marketPrice<=0) return NextResponse.json({ok:false,error:'A valid exchange market price is unavailable; order sizing was blocked safely.'},{status:503});
    effectivePrice=marketPrice;
   }
-  const notional=quoteQuantity??(quantity!==undefined?(effectivePrice??0)*quantity:0);
-  if(!Number.isFinite(notional)||notional<=0) return NextResponse.json({ok:false,error:'Unable to determine order notional. Provide price for LIMIT orders.'},{status:400});
+  const notional=calculateOrderNotional({quantity,quoteQuantity,referencePrice:effectivePrice});
+  if(notional===null) return NextResponse.json({ok:false,error:'Unable to determine order notional. Provide price for LIMIT orders.'},{status:400});
   if(notional>Number(risk.max_order_usd)) return NextResponse.json({ok:false,error:'Order exceeds max_order_usd ('+risk.max_order_usd+').'},{status:403});
   if(droGuard && notional>Number(risk.max_position_usd)) return NextResponse.json({ok:false,error:'DRO execution blocked: requested position exceeds max_position_usd ('+risk.max_position_usd+').'},{status:403});
   if(droGuard && type==='LIMIT' && price!==undefined){const deviation=Math.abs(price-Number(droGuard.entry))/Number(droGuard.entry)*100;if(!Number.isFinite(deviation)||deviation>0.5)return NextResponse.json({ok:false,error:'DRO execution blocked: limit price is more than 0.5% away from the approved entry.'},{status:409});}
