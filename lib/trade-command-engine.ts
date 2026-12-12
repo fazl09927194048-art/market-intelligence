@@ -153,7 +153,7 @@ export async function executeStopAdjustmentCommand(userId:string,tradeId:string,
  return {mode,adjusted:true,stopPrice:stop,order,verified:true};
 }
 
-export async function executeCloseCommand(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){
+export async function executeCloseCommand(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100,commandId?:string){
  await ensureExchangeSchema();
  const t=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
  if(!t.rows[0]) throw new Error('Trade not found.');
@@ -177,14 +177,26 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
  const clientOrderId='FLI_CMD_'+crypto.randomBytes(12).toString('hex');
  const intentData={symbol:trade.symbol,side:'SELL',type:'MARKET',quantity:qty,quantityPct:pct,clientOrderId};
  if(mode==='PAPER'){
-   await db().query("UPDATE trade_commands SET status='SIMULATED',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='RECEIVED' AND intent=$3",[tradeId,userId,intent]);
+   if(commandId) await db().query("UPDATE trade_commands SET status='SIMULATED',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='RECEIVED'",[commandId,userId]);
    return {mode,simulated:true,action:intent,intent:intentData,verified:true};
  }
- if(mode==='CONFIRM') return {mode,previewOnly:true,executionStatus:'NOT_SUBMITTED',action:intent,intent:intentData,verified:false};
+ if(mode==='CONFIRM') {if(commandId) await db().query("UPDATE trade_commands SET status='PREVIEW_ONLY',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='RECEIVED'",[commandId,userId]); return {mode,previewOnly:true,executionStatus:'NOT_SUBMITTED',action:intent,intent:intentData,verified:false};}
  if(mode!=='AUTONOMOUS') throw new Error('Invalid execution mode.');
  if(!risk.autonomous_enabled) throw new Error('AUTONOMOUS mode is disabled in risk settings.');
  if(process.env.FLI_LIVE_TRADING_ENABLED!=='true') throw new Error('Live execution is locked by the server.');
- const result=await exchangeManager.createOrder(x.record.name,x.credentials,{symbol:trade.symbol,side:'SELL',type:'MARKET',quantity:String(qty),newOrderRespType:'FULL',clientOrderId});
+ // Claim the command atomically before any exchange request. A concurrent replay can
+ // observe the same command row but cannot pass this RECEIVED -> EXECUTING transition.
+ if(commandId){
+  const claimed=await db().query("UPDATE trade_commands SET status='EXECUTING',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='RECEIVED' RETURNING id",[commandId,userId]);
+  if(!claimed.rows[0]) throw new Error('This close command is already being processed or was already executed. No duplicate order was submitted.');
+ }
+ let result:any;
+ try{
+  result=await exchangeManager.createOrder(x.record.name,x.credentials,{symbol:trade.symbol,side:'SELL',type:'MARKET',quantity:String(qty),newOrderRespType:'FULL',clientOrderId});
+ }catch(error){
+  if(commandId) await db().query("UPDATE trade_commands SET status='RECONCILIATION_REQUIRED',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='EXECUTING'",[commandId,userId]);
+  throw error;
+ }
  const remoteId=String(result.orderId||'');
  let status=String(result.status||'').toUpperCase();
  if(!status&&remoteId){
