@@ -69,7 +69,7 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
     if(vision && a.id==='critic' && visionDirection!=='NEUTRAL' && Math.abs(rawScoreBeforeVision)>20 && ((rawScoreBeforeVision>0)!==(visionDirection==='LONG'))) conflicts.push('Visual evidence conflicts with the analyst\'s deterministic directional evidence.');
     const effectiveWeight=memory.effectiveWeight;
     evidence.push(`Adaptive weighting: ${regimeSnapshot.regime} × symbol/timeframe performance, recency and sample-size gate.`);
-    s=s*effectiveWeight;
+    // Keep the analyst opinion raw. Adaptive performance weighting is applied once in consensus/audit.
     if (memory.profile.evaluatedPredictions>=20) evidence.push(`Historical performance weight: ${effectiveWeight.toFixed(3)}.`);
     if (memory.profile.evaluatedPredictions>=12 && effectiveWeight!==memory.profile.currentWeight) evidence.push(`Regime-aware adjustment active for ${regime}: ${effectiveWeight.toFixed(3)}.`);
     if (memory.memories.length) evidence.push(`Retrieved ${memory.memories.length} relevant memory records for ${data.symbol}.`);
@@ -106,12 +106,18 @@ export function buildDecisionAudit(opinions:AnalystOpinion[], scenarios?:{domina
 
 export function synthesizeOpinions(opinions:AnalystOpinion[],symbol?:string,regime?:string,interval?:string){
   const usable=opinions.filter(x=>x.id!=='critic'&&x.id!=='verifier');
-  const weighted=usable.reduce((s,x)=>s+x.score*(x.confidence/100)*getAdaptiveAnalystWeight(x.id,regime,symbol,interval),0);
-  const weight=usable.reduce((s,x)=>s+(x.confidence/100)*getAdaptiveAnalystWeight(x.id),0)||1;
-  const score=weighted/weight;
+  const rows=usable.map(x=>{
+    const analystWeight=clamp(Number(x.memory?.currentWeight??getAdaptiveAnalystWeight(x.id,regime,symbol,interval)),0.55,1.45);
+    const confidenceWeight=clamp(Number(x.confidence)||0,0,100)/100*analystWeight;
+    return {opinion:x,analystWeight,confidenceWeight};
+  });
+  const totalWeight=rows.reduce((sum,row)=>sum+row.confidenceWeight,0);
+  const score=totalWeight>0?rows.reduce((sum,row)=>sum+row.opinion.score*row.confidenceWeight,0)/totalWeight:0;
   const long=usable.filter(x=>x.direction==='LONG').length, short=usable.filter(x=>x.direction==='SHORT').length;
-  const agreement=Math.round(Math.max(long,short)/Math.max(1,usable.length)*100);
-  const reliability=usable.length?usable.reduce((s,x)=>s+getAdaptiveAnalystWeight(x.id,regime,symbol,interval),0)/usable.length:1;
+  const longWeight=rows.filter(row=>row.opinion.direction==='LONG').reduce((sum,row)=>sum+row.confidenceWeight,0);
+  const shortWeight=rows.filter(row=>row.opinion.direction==='SHORT').reduce((sum,row)=>sum+row.confidenceWeight,0);
+  const agreement=Math.round((Math.max(longWeight,shortWeight)/Math.max(totalWeight,1e-9))*100);
+  const reliability=rows.length?rows.reduce((sum,row)=>sum+row.analystWeight,0)/rows.length:1;
   const calibrated=agreement*0.35+Math.abs(score)*0.55+Math.max(0,Math.min(100,(reliability-0.55)/0.9*100))*0.10;
-  return {direction:score>=25?'LONG':score<=-25?'SHORT':'NEUTRAL',score:Math.round(score),confidence:Math.round(Math.min(96,calibrated)),agreement,long,short,reliability:Number(reliability.toFixed(3)),dissent:usable.filter(x=>Math.abs(x.score-score)>45).sort((a,b)=>b.confidence-a.confidence).slice(0,8).map(x=>({id:x.id,direction:x.direction,score:x.score,confidence:x.confidence,weight:getAdaptiveAnalystWeight(x.id,regime,symbol,interval)}))};
+  return {direction:score>=25?'LONG':score<=-25?'SHORT':'NEUTRAL',score:Math.round(score),confidence:Math.round(Math.min(96,calibrated)),agreement,long,short,reliability:Number(reliability.toFixed(3)),dissent:rows.filter(row=>Math.abs(row.opinion.score-score)>45).sort((a,b)=>b.opinion.confidence-a.opinion.confidence).slice(0,8).map(row=>({id:row.opinion.id,direction:row.opinion.direction,score:row.opinion.score,confidence:row.opinion.confidence,weight:row.analystWeight}))};
 }
