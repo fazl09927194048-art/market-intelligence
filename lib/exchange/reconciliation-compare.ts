@@ -37,7 +37,11 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
  for(const t of localTrades){
   const qty=Math.max(0,n(t.remaining_quantity)||Math.max(0,n(t.filled_quantity)-n(t.closed_quantity)));
   if(qty<=1e-12)continue;
-  if(String(t.protection_status||'').toUpperCase()!=='PROTECTED')continue;
+  const protectionStatus=String(t.protection_status||'').toUpperCase();
+  if(protectionStatus!=='PROTECTED'){
+   protectionIssues.push({tradeId:t.id,symbol:t.symbol,missing:['VERIFIED_PROTECTION_SET'],status:protectionStatus?'PROTECTION_NOT_VERIFIED':'PROTECTION_RECORD_MISSING'});
+   continue;
+  }
   const missing:string[]=[];
   if(!t.stop_order_id||!orderIds.has(String(t.stop_order_id)))missing.push('STOP');
   else expectedProtection.push(String(t.stop_order_id));
@@ -48,5 +52,5 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
  const expectedIds=new Set(expectedProtection);
  const untrackedProtectiveOrders=protectiveOrders.filter(o=>!expectedIds.has(String(o.orderId??o.id??''))).map(o=>({symbol:o.symbol,orderId:String(o.orderId??o.id??''),type:o.type,side:o.side,positionSide:o.positionSide||null}));
  const issues=[...positions.filter(p=>p.status!=='MATCHED').map(p=>({type:p.status,symbol:p.symbol,side:p.side,localQuantity:p.localQuantity,exchangeQuantity:p.exchangeQuantity,difference:p.difference})),...protectionIssues,...untrackedProtectiveOrders.map(o=>({...o,type:'UNTRACKED_PROTECTIVE_ORDER'}))];
- return {accountType:'FUTURES',readOnly:true,positions,protection:{checked:localTrades.filter(t=>String(t.protection_status||'').toUpperCase()==='PROTECTED').length,issues:protectionIssues,untrackedOrders:untrackedProtectiveOrders},summary:{localPositions:local.size,exchangePositions:remote.size,matched:positions.filter(p=>p.status==='MATCHED').length,issues:issues.length},issues};
+ return {accountType:'FUTURES',readOnly:true,positions,protection:{checked:localTrades.filter(t=>Math.max(0,n(t.remaining_quantity)||Math.max(0,n(t.filled_quantity)-n(t.closed_quantity)))>1e-12).length,issues:protectionIssues,untrackedOrders:untrackedProtectiveOrders},summary:{localPositions:local.size,exchangePositions:remote.size,matched:positions.filter(p=>p.status==='MATCHED').length,issues:issues.length},issues};
 }
