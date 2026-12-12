@@ -1,3 +1,9 @@
+type LocalTrade={id:string;symbol:string;side:string;state:string;remaining_quantity:unknown;filled_quantity:unknown;closed_quantity:unknown;original_quantity:unknown;protection_status?:string|null;stop_order_id?:string|null;take_profit_order_id?:string|null};
+type RemotePosition={symbol?:string;positionAmt?:unknown;positionSide?:string;entryPrice?:unknown;markPrice?:unknown;unRealizedProfit?:unknown};
+const n=(v:unknown)=>{const x=Number(v);return Number.isFinite(x)?x:0;};
+const sideOf=(v:unknown)=>{const s=String(v||'').toUpperCase();return s==='BUY'||s==='LONG'?'LONG':s==='SELL'||s==='SHORT'?'SHORT':null;};
+const keyOf=(symbol:string,side:string)=>symbol.toUpperCase()+':'+side;
+
 export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions:RemotePosition[],openOrders:any[]=[]){
  const local=new Map<string,{symbol:string;side:string;quantity:number;tradeIds:string[];trades:LocalTrade[]}>();
  for(const t of localTrades){
