@@ -157,7 +157,7 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
  if(!t.rows[0]) throw new Error('Trade not found.');
  const trade=t.rows[0];
  const risk=await getTradingRisk(userId);
- if(risk.emergency_stop) throw new Error('Emergency stop is active.');
+ // Emergency stop blocks new exposure, never risk-reducing closes.
  if(!['CLOSE_POSITION','PARTIAL_CLOSE'].includes(intent)) throw new Error('This executor only handles position-close commands.');
  const pct=Math.min(100,Math.max(1,Number(quantityPct)||100));
  const x=await getExchange(userId,String(trade.exchange_id));
