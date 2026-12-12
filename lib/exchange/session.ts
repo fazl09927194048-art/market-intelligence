@@ -56,7 +56,7 @@ export async function getSessionUserId() {
   const legacyCookieValue = jar.get('fli_session')?.value || '';
   const anonymousCookieValue = jar.get(ANONYMOUS_COOKIE)?.value || '';
 
-  let user = null;
+  let user: Awaited<ReturnType<typeof getCurrentUser>> = null;
   try {
     user = await getCurrentUser(cookieHeader);
   } catch {
