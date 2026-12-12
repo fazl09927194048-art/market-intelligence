@@ -47,7 +47,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
  const params:any[]=[userId,exchangeId];
  let where='o.user_id=$1 AND o.exchange_id=$2';
  if(symbol){params.push(symbol.toUpperCase());where+=' AND o.symbol=$3';}
- const rows=await db().query(`SELECT o.id,o.symbol,o.client_order_id,o.exchange_order_id,o.status,o.quantity,o.raw,t.id AS trade_id,t.state AS trade_state,t.filled_quantity,t.remaining_quantity,t.parent_trade_id FROM orders o LEFT JOIN trades t ON t.order_id=o.id WHERE ${where} ORDER BY o.created_at DESC LIMIT 100`,params);
+ const rows=await db().query(`SELECT o.id,o.symbol,o.client_order_id,o.exchange_order_id,o.status,o.quantity,o.raw AS order_raw,t.id AS trade_id,t.state AS trade_state,t.filled_quantity,t.remaining_quantity,t.parent_trade_id FROM orders o LEFT JOIN trades t ON t.order_id=o.id WHERE ${where} ORDER BY o.created_at DESC LIMIT 100`,params);
  let updated=0,events=0,open=0,terminal=0; const errors:string[]=[];
  for(const row of rows.rows){
   try{
@@ -104,11 +104,21 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
        const fullyClosed=remainingPosition<=1e-12;
        const nextParentState=fullyClosed?'CLOSED':previousParentState;
        const entryPrice=num(p.average_fill_price);
-       const exitPrice=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price)??num(remote?.lastFillPrice??remote?.price);
+       // Binance order status reports a cumulative average price, not the price of
+       // only the newly-filled slice. For later partial fills, derive the incremental
+       // fill price from the change in cumulative quote quantity to avoid double-counting
+       // earlier fills at a newer cumulative average.
+       const previousOrderRaw=row.order_raw&&typeof row.order_raw==='object'?row.order_raw:{};
+       const previousCumQuote=num(previousOrderRaw.cummulativeQuoteQty??previousOrderRaw.cumQuote??previousOrderRaw.cumQuoteQty);
+       const currentCumQuote=num(remote?.cummulativeQuoteQty??remote?.cumQuote??remote?.cumQuoteQty);
+       const cumulativeQuoteDelta=currentCumQuote!==undefined&&previousCumQuote!==undefined?currentCumQuote-previousCumQuote:undefined;
+       const reportedAverage=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
+       const incrementalExitPrice=priorFilled<=0?reportedAverage:
+        (cumulativeQuoteDelta!==undefined&&deltaFilled>0&&cumulativeQuoteDelta>0?cumulativeQuoteDelta/deltaFilled:num(remote?.lastFillPrice));
        const priorRealized=num(p.realized_pnl)??0;
        const side=String(p.side||'BUY').toUpperCase();
-       const realizedDelta=entryPrice!==undefined&&exitPrice!==undefined
-        ? (side==='SELL'?(entryPrice-exitPrice):(exitPrice-entryPrice))*deltaFilled
+       const realizedDelta=entryPrice!==undefined&&incrementalExitPrice!==undefined
+        ? (side==='SELL'?(entryPrice-incrementalExitPrice):(incrementalExitPrice-entryPrice))*deltaFilled
         : 0;
        const nextRealized=priorRealized+realizedDelta;
        await db().query("UPDATE trades SET filled_quantity=GREATEST(COALESCE(filled_quantity,0),$1),closed_quantity=$2,remaining_quantity=$3,realized_pnl=$4,unrealized_pnl=CASE WHEN $5<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$6,closed_at=CASE WHEN $6='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$7",[positionBasis,nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id]);
