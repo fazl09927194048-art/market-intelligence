@@ -105,6 +105,9 @@ export async function POST(req:NextRequest){
   if(process.env.FLI_LIVE_TRADING_ENABLED!=='true') return NextResponse.json({ok:false,error:'Live execution is locked by the server.'},{status:403});
   if(!x.record.permissions?.trading) return NextResponse.json({ok:false,error:'Trading permission is disabled on this API key.'},{status:403});
   if(!droGuard) return NextResponse.json({ok:false,error:'DRO execution guard is required for autonomous orders.'},{status:409});
+  // This release does not yet have a verified atomic entry + exchange-active SL/TP workflow for both Spot and USD-M Futures.
+  // Refuse autonomous live entries rather than opening an unprotected position and merely storing stop/target values in the DB.
+  return NextResponse.json({ok:false,error:'AUTONOMOUS LIVE ENTRY IS TEMPORARILY BLOCKED: exchange-side stop-loss and take-profit protection must be submitted and verified before live entry can be enabled. PAPER mode remains available; CONFIRM mode creates an intent only.',droGuard:{status:'BLOCKED',reason:'PROTECTION_WORKFLOW_NOT_VERIFIED'}},{status:409});
   const result=await exchangeManager.createOrder(x.record.name,x.credentials,p);
   const inserted=await db().query("INSERT INTO orders(user_id,exchange_id,symbol,side,type,quantity,quote_quantity,price,client_order_id,exchange_order_id,status,raw) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id",[userId,exchangeId,symbol,side,type,quantity??null,quoteQuantity??null,price??null,clientOrderId,String(result.orderId||''),String(result.status||'ACKNOWLEDGED'),result]);
   await db().query("INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)",[inserted.rows[0].id,'CREATED',String(result.status||'ACKNOWLEDGED'),'EXCHANGE_SUBMITTED',result]);
