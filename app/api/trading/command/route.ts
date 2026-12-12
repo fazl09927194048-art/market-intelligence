@@ -4,9 +4,11 @@ import {getSessionUserId} from '@/lib/exchange/session';
 import {parseTradeIntent,resolveActiveTrades,createCommand,executeCloseCommand,executeStopAdjustmentCommand} from '@/lib/trade-command-engine';
 
 export const dynamic='force-dynamic';
+function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return true;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
 
 export async function POST(req:NextRequest){
  try{
+  if(!sameOrigin(req)) return NextResponse.json({ok:false,error:'Cross-origin trade commands are blocked.'},{status:403});
   const userId=await getSessionUserId();
   const body=await req.json().catch(()=>({}));
   const text=String(body.text||body.command||'');
@@ -23,7 +25,7 @@ export async function POST(req:NextRequest){
   const command=await createCommand(userId,tradeId,parsed.intent,{text,quantityPct:parsed.quantityPct||null,conditionType:parsed.conditionType||null,conditionValue:parsed.conditionValue||null},idempotencyKey);
   if(command.status!=='RECEIVED') return NextResponse.json({ok:true,parsed,tradeId,command,execution:'IDEMPOTENT_REPLAY',message:'This command was already processed; no duplicate exchange order was submitted.'},{headers:{'Cache-Control':'no-store'}});
   if(['CLOSE_POSITION','PARTIAL_CLOSE'].includes(parsed.intent)){
-   const execution=await executeCloseCommand(userId,tradeId!,parsed.intent,Number(parsed.quantityPct||100));
+   const execution=await executeCloseCommand(userId,tradeId!,parsed.intent,Number(parsed.quantityPct||100),String(command.id));
    return NextResponse.json({ok:true,parsed,tradeId,command,execution},{headers:{'Cache-Control':'no-store'}});
   }
   if(parsed.intent==='MONITOR_ONLY'){
