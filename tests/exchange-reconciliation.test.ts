@@ -50,3 +50,11 @@ test('ignores zero-size exchange rows and already closed local quantity',()=>{
  assert.equal(report.positions.length,0);
  assert.equal(report.summary.issues,0);
 });
+
+test('flags open local positions when protection is absent or not verified',()=>{
+ const report=compareFuturesPositions([
+  {id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTION_PENDING',remaining_quantity:0.1,filled_quantity:0.1,closed_quantity:0,original_quantity:0.1}
+ ],[{symbol:'BTCUSDT',positionAmt:'0.1',positionSide:'BOTH'}]);
+ assert.equal(report.protection.issues[0].status,'PROTECTION_RECORD_MISSING');
+ assert.equal(report.summary.issues,1);
+});
