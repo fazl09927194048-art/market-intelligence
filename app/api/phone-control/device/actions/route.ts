@@ -16,7 +16,7 @@ export async function POST(req:NextRequest){
  const b=await req.json().catch(()=>({}));if(!b?.actionId)return NextResponse.json({ok:false,error:'ACTION_ID_REQUIRED'},{status:400});
  const database=db();if(!database)return NextResponse.json({ok:false,error:'DATABASE_NOT_CONFIGURED'},{status:503});
  const state=String(b.state||'SUCCESS').toUpperCase();const allowed=['VERIFYING','SUCCESS','FAILED','TIMEOUT'];if(!allowed.includes(state))return NextResponse.json({ok:false,error:'INVALID_ACTION_STATE'},{status:400});
- const q=await database.query(`UPDATE remote_actions SET state=$2,updated_at=NOW() WHERE id=$1 AND user_id=$3 AND phone_session_id IN (SELECT id FROM dro_phone_sessions WHERE device_id=$4) RETURNING id`,[String(b.actionId),state,d.user_id,d.device_id]);
+ const q=await database.query(`UPDATE remote_actions SET state=$2,updated_at=NOW() WHERE id=$1 AND user_id=$3 AND phone_session_id IN (SELECT id FROM dro_phone_sessions WHERE device_id=$4 AND ended_at IS NULL AND emergency_stopped=FALSE AND mode<>'OBSERVE') RETURNING id`,[String(b.actionId),state,d.user_id,d.device_id]);
  if(!q.rowCount)return NextResponse.json({ok:false,error:'ACTION_NOT_FOUND'},{status:404});
  await database.query(`INSERT INTO remote_action_results(action_id,state,result) VALUES($1,$2,$3)`,[String(b.actionId),state,JSON.stringify(b.result||{})]);
  return NextResponse.json({ok:true});
