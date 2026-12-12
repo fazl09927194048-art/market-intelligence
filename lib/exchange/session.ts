@@ -25,11 +25,19 @@ async function migrateLegacySession(databaseUserId: string, legacyCookieValue: s
     await client.query('BEGIN');
     // Older releases stored the complete fli_session cookie value as user_id.
     // Once that signed cookie is validated, safely transfer its records to the real account UUID.
-    await client.query(`UPDATE exchanges AS legacy SET user_id=$1
-      WHERE legacy.user_id=$2 AND NOT EXISTS (
-        SELECT 1 FROM exchanges current WHERE current.user_id=$1
-        AND current.name=legacy.name AND current.environment=legacy.environment AND current.account_type=legacy.account_type
-      )`, [databaseUserId, legacyCookieValue]);
+    // If the account already has an identically named exchange, preserve the legacy
+    // connection under a deterministic name instead of leaving its orders/trades attached
+    // to an exchange row that remains owned by the old cookie identity.
+    await client.query(`UPDATE exchanges AS legacy
+      SET user_id=$1,
+          name=CASE WHEN EXISTS (
+            SELECT 1 FROM exchanges current WHERE current.user_id=$1
+              AND current.name=legacy.name
+              AND current.environment=legacy.environment
+              AND current.account_type=legacy.account_type
+          ) THEN legacy.name || '-legacy-' || substring(md5(legacy.id::text) from 1 for 8)
+          ELSE legacy.name END
+      WHERE legacy.user_id=$2`, [databaseUserId, legacyCookieValue]);
     await client.query('UPDATE orders SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
     await client.query('UPDATE trades SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
     await client.query(`UPDATE trade_commands AS legacy SET user_id=$1 WHERE legacy.user_id=$2
