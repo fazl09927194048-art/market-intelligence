@@ -77,24 +77,37 @@ export async function createPairing(userId:string){
 }
 export async function pairDevice(input:{code:string;deviceId:string;name?:string;platform?:string;publicKey?:string}){
  const d=db(); if(!d) throw new Error('Database is not configured'); await schema(d);
- const q=await d.query(`SELECT id,user_id FROM device_pairings WHERE code_hash=$1 AND used_at IS NULL AND expires_at>NOW() ORDER BY created_at DESC LIMIT 1`,[hash(input.code.trim().toUpperCase())]);
- const row=q.rows[0]; if(!row) throw new Error('PAIRING_CODE_INVALID_OR_EXPIRED');
- const deviceId=input.deviceId.slice(0,120);
- const existing=await d.query(`SELECT id,user_id FROM devices WHERE device_id=$1 LIMIT 1`,[deviceId]);
- let device=existing.rows[0];
- if(device && String(device.user_id)!==String(row.user_id)) throw new Error('DEVICE_ALREADY_TRUSTED_BY_ANOTHER_USER');
- if(!device){
-   const ins=await d.query(`INSERT INTO devices(user_id,device_id,name,platform,public_key,trusted) VALUES($1,$2,$3,$4,$5,TRUE) RETURNING id`,[row.user_id,deviceId,(input.name||'Android').slice(0,80),(input.platform||'android').slice(0,30),input.publicKey||null]);
+ const client=await d.connect();
+ try {
+  await client.query('BEGIN');
+  // Lock and consume the one-time pairing code in the same transaction as device creation.
+  // This prevents two simultaneous pairing requests from reusing one valid code.
+  const q=await client.query(`SELECT id,user_id FROM device_pairings WHERE code_hash=$1 AND used_at IS NULL AND expires_at>NOW() ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,[hash(input.code.trim().toUpperCase())]);
+  const row=q.rows[0]; if(!row) throw new Error('PAIRING_CODE_INVALID_OR_EXPIRED');
+  const claimed=await client.query(`UPDATE device_pairings SET used_at=NOW() WHERE id=$1 AND used_at IS NULL RETURNING id`,[row.id]);
+  if(!claimed.rowCount) throw new Error('PAIRING_CODE_INVALID_OR_EXPIRED');
+  const deviceId=input.deviceId.slice(0,120);
+  const existing=await client.query(`SELECT id,user_id FROM devices WHERE device_id=$1 LIMIT 1`,[deviceId]);
+  let device=existing.rows[0];
+  if(device && String(device.user_id)!==String(row.user_id)) throw new Error('DEVICE_ALREADY_TRUSTED_BY_ANOTHER_USER');
+  if(!device){
+   const ins=await client.query(`INSERT INTO devices(user_id,device_id,name,platform,public_key,trusted) VALUES($1,$2,$3,$4,$5,TRUE) RETURNING id`,[row.user_id,deviceId,(input.name||'Android').slice(0,80),(input.platform||'android').slice(0,30),input.publicKey||null]);
    device=ins.rows[0];
- } else {
-   await d.query(`UPDATE devices SET public_key=$2,trusted=TRUE,revoked=FALSE,last_seen_at=NOW() WHERE id=$1`,[device.id,input.publicKey||null]);
+  } else {
+   await client.query(`UPDATE devices SET public_key=$2,trusted=TRUE,revoked=FALSE,last_seen_at=NOW() WHERE id=$1`,[device.id,input.publicKey||null]);
+  }
+  await client.query(`INSERT INTO device_permissions(device_id) VALUES($1) ON CONFLICT(device_id) DO NOTHING`,[device.id]);
+  const token=randomBytes(32).toString('base64url');
+  await client.query(`INSERT INTO device_sessions(device_id,user_id,token_hash,expires_at,last_seen_at) VALUES($1,$2,$3,NOW()+INTERVAL '30 days',NOW())`,[device.id,row.user_id,hash(token)]);
+  await client.query(`INSERT INTO remote_control_audit_logs(user_id,device_id,event,metadata) VALUES($1,$2,'DEVICE_PAIRED',$3)`,[row.user_id,device.id,JSON.stringify({platform:input.platform||'android'})]);
+  await client.query('COMMIT');
+  return {token,deviceId,deviceDbId:String(device.id),userId:String(row.user_id)};
+ } catch(error) {
+  await client.query('ROLLBACK').catch(()=>undefined);
+  throw error;
+ } finally {
+  client.release();
  }
- await d.query(`INSERT INTO device_permissions(device_id) VALUES($1) ON CONFLICT(device_id) DO NOTHING`,[device.id]);
- await d.query(`UPDATE device_pairings SET used_at=NOW() WHERE id=$1`,[row.id]);
- const token=randomBytes(32).toString('base64url');
- await d.query(`INSERT INTO device_sessions(device_id,user_id,token_hash,expires_at,last_seen_at) VALUES($1,$2,$3,NOW()+INTERVAL '30 days',NOW())`,[device.id,row.user_id,hash(token)]);
- await d.query(`INSERT INTO remote_control_audit_logs(user_id,device_id,event,metadata) VALUES($1,$2,'DEVICE_PAIRED',$3)`,[row.user_id,device.id,JSON.stringify({platform:input.platform||'android'})]);
- return {token,deviceId,deviceDbId:String(device.id),userId:String(row.user_id)};
 }
 export async function getDeviceToken(token:string){
  const d=db(); if(!d||!token)return null; await schema(d);
