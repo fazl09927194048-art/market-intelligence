@@ -86,10 +86,10 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    const priorFeeTotal=num((priorRaw as any).feeQuoteTotal)??0;
    const feeDelta=Math.max(0,Number(feeAccounting.quoteFees||0)-priorFeeTotal);
    const feeQuoteTotal=Number(feeAccounting.quoteFees||0);
-   const nextRaw={...(remote&&typeof remote==='object'?remote:{}),fills,feeQuoteTotal,feeAccounting};
    const executed=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
    const requested=num(row.quantity)??0;
    if(executed>0&&fills.length===0) feeAccounting={...feeAccounting,complete:false,unresolvedAssets:['FILLS_NOT_RETURNED']};
+   const nextRaw={...(remote&&typeof remote==='object'?remote:{}),fills,feeQuoteTotal,feeAccounting};
    const nextOrder=remoteStatus;
    const currentOrder=String(row.status||'UNKNOWN').toUpperCase();
    await db().query('UPDATE orders SET raw=$1,updated_at=now() WHERE id=$2',[nextRaw,row.id]);
@@ -244,7 +244,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
 
 export async function finalizeTradeOutcome(userId:string,tradeId:string){
  await ensureExchangeSchema();
- const r=await db().query('SELECT * FROM trades WHERE id=$1 AND user_id=$2',[tradeId,userId]); const t=r.rows[0]; if(!t||String(t.state)!=='CLOSED') return false;
+ const r=await db().query('SELECT * FROM trades WHERE id=$1 AND user_id=$2',[tradeId,userId]); const t=r.rows[0]; if(!t||String(t.state)!=='CLOSED'||(String(t.execution_mode||'').toUpperCase()!=='PAPER'&&!Boolean(t.fees_complete))) return false;
  const pnl=num(t.realized_pnl)??num(t.unrealized_pnl)??0; const start=new Date(t.created_at).getTime(); const end=new Date(t.closed_at||new Date()).getTime();
  await db().query(`INSERT INTO trade_outcomes(trade_id,prediction,execution,pnl,mfe,mae,duration_seconds,exit_reason,thesis_validity,prediction_at,outcome_at,strategy_version)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),$11) ON CONFLICT(trade_id) DO UPDATE SET pnl=EXCLUDED.pnl,mfe=EXCLUDED.mfe,mae=EXCLUDED.mae,duration_seconds=EXCLUDED.duration_seconds,exit_reason=EXCLUDED.exit_reason,thesis_validity=EXCLUDED.thesis_validity,outcome_at=now()`,
