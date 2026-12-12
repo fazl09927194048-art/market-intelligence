@@ -52,6 +52,7 @@ export async function executeProtectionCommand(userId:string,tradeId:string,stop
  const x=await getExchange(userId,String(trade.exchange_id));
  if(String(x.record.name).toLowerCase()!=='binance') throw new Error('Protection execution currently supports Binance.');
  if(!x.record.permissions?.trading) throw new Error('Trading permission is disabled on this API key.');
+ if(String(x.record.account_type||'SPOT').toUpperCase()==='FUTURES') throw new Error('Futures protection is blocked until positionSide-aware reduceOnly stop and take-profit orders are implemented and verified. No protection order was submitted.');
  if(String(trade.side).toUpperCase()!=='BUY') throw new Error('Spot protection currently requires a long BUY position.');
  const qty=openPositionQuantity(trade);
  if(!Number.isFinite(qty)||qty<=0) throw new Error('No protected position quantity is available.');
@@ -105,6 +106,7 @@ export async function executeStopAdjustmentCommand(userId:string,tradeId:string,
  if(stop>=current&&Number.isFinite(current)) throw new Error('Stop must remain below current price.');
  const x=await getExchange(userId,String(trade.exchange_id));
  if(String(x.record.name).toLowerCase()!=='binance'||!x.record.permissions?.trading) throw new Error('Binance trading permission is required.');
+ if(String(x.record.account_type||'SPOT').toUpperCase()==='FUTURES') throw new Error('Futures stop adjustment is blocked until positionSide-aware reduceOnly replacement orders are implemented and verified. Existing protection was not changed.');
  const mode=String(risk.execution_mode||'PAPER').toUpperCase();
  if(mode==='PAPER') return {mode,simulated:true,stopPrice:stop,verified:true};
  if(mode==='CONFIRM') return {mode,requiresConfirmation:true,stopPrice:stop,verified:false};
@@ -161,6 +163,7 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
  const x=await getExchange(userId,String(trade.exchange_id));
  if(String(x.record.name).toLowerCase()!=='binance') throw new Error('Command execution currently supports Binance.');
  if(!x.record.permissions?.trading) throw new Error('Trading permission is disabled on this API key.');
+ if(String(x.record.account_type||'SPOT').toUpperCase()==='FUTURES') throw new Error('Natural-language close executor is Spot-only. Use the dedicated Futures close endpoint, which validates the exchange position and submits a reduceOnly close order.');
  const base=String(trade.symbol).replace(/USDT$|USDC$|BUSD$|FDUSD$/,'');
  if(!base||base===trade.symbol) throw new Error('Unsupported quote asset for automatic spot close.');
  const balances=await exchangeManager.balance(x.record.name,x.credentials);
