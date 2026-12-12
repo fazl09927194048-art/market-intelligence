@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAllAnalystProfiles, getAnalystMemory, recordAnalystOutcome } from '../../../lib/analyst-memory';
+import { getAllAnalystProfiles, getAnalystMemory, initializePersistentMemory, recordAnalystOutcome } from '../../../lib/analyst-memory';
 import { ANALYSTS } from '../../../lib/analysts';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(request: NextRequest) {
+  await initializePersistentMemory();
   const analystId = request.nextUrl.searchParams.get('analyst');
   if (analystId) {
     const known = ANALYSTS.some(a => a.id === analystId);
@@ -15,6 +16,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  await initializePersistentMemory();
   try {
     const body = await request.json();
     const analystId = String(body?.analystId ?? '');
