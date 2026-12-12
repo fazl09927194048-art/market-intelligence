@@ -98,7 +98,7 @@ export async function POST(req:NextRequest){
    await audit({userId,action:'CREATE_ORDER',exchange:x.record.name,symbol,source:'PAPER_ENGINE',result:'Simulated',status:'FILLED'});
    return NextResponse.json({ok:true,mode:'PAPER',order:simulated,clientOrderId});
   }
-  if(mode==='CONFIRM') return NextResponse.json({ok:true,mode:'CONFIRM',requiresConfirmation:true,intent:{exchangeId,symbol,side,type,quantity:quantity??null,quoteOrderQty:quoteQuantity??null,price:price??null,clientOrderId},message:'Order intent created. Explicit confirmation is required before live submission.'},{status:202});
+  if(mode==='CONFIRM') return NextResponse.json({ok:true,mode:'CONFIRM',previewOnly:true,executionStatus:'NOT_SUBMITTED',intent:{exchangeId,symbol,side,type,quantity:quantity??null,quoteOrderQty:quoteQuantity??null,price:price??null,clientOrderId},message:'Preview only: this release has no confirmation-to-live-submission endpoint. No exchange order was sent.'},{status:200});
   if(!risk.autonomous_enabled) return NextResponse.json({ok:false,error:'AUTONOMOUS mode is disabled in risk settings.'},{status:403});
   if(process.env.FLI_LIVE_TRADING_ENABLED!=='true') return NextResponse.json({ok:false,error:'Live execution is locked by the server.'},{status:403});
   if(!x.record.permissions?.trading) return NextResponse.json({ok:false,error:'Trading permission is disabled on this API key.'},{status:403});
