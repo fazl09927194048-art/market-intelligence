@@ -14,7 +14,7 @@ test('converts quote and base-asset commissions into quote currency',()=>{
   {commission:'0.00001',commissionAsset:'BTC',price:'65000'}
  ],'BTCUSDT');
  assert.equal(result.complete,true);
- assert.equal(result.quoteFees,0.85);
+ assert.ok(Math.abs(result.quoteFees-0.85)<1e-12);
  assert.equal(result.quoteAsset,'USDT');
 });
 
