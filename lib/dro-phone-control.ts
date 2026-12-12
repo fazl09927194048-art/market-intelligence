@@ -139,11 +139,23 @@ export async function updatePhoneSessionMode(userId:string,mode:string){
 
 export async function createAction(userId:string,sessionId:string,actionType:string,payload:any,idempotencyKey?:string){
  const d=db(); if(!d) throw new Error('Database is not configured'); await schema(d);
+ const normalizedType=String(actionType||'').trim().toUpperCase();
+ const allowedTypes=new Set(['BACK','HOME','RECENT','TAP','LONG_PRESS','SWIPE','SCROLL','TYPE_TEXT']);
+ if(!allowedTypes.has(normalizedType)) throw new Error('UNSUPPORTED_PHONE_ACTION');
+ const p=payload&&typeof payload==='object'&&!Array.isArray(payload)?payload:{};
+ const finite=(v:any)=>typeof v==='number'&&Number.isFinite(v);
+ const coordinate=(v:any)=>finite(v)&&v>=0&&v<=10000;
+ if(['TAP','LONG_PRESS'].includes(normalizedType)&&(!coordinate(p.x)||!coordinate(p.y))) throw new Error('INVALID_TAP_COORDINATES');
+ if(normalizedType==='SWIPE'&&(!coordinate(p.x1)||!coordinate(p.y1)||!coordinate(p.x2)||!coordinate(p.y2))) throw new Error('INVALID_SWIPE_COORDINATES');
+ if(normalizedType==='SCROLL'&&(!['up','down'].includes(String(p.direction||'down'))||!finite(p.amount??0.7)||(p.amount??0.7)<0.1||(p.amount??0.7)>0.9)) throw new Error('INVALID_SCROLL_PARAMETERS');
+ if(normalizedType==='TYPE_TEXT'&&(typeof p.text!=='string'||!p.text.trim()||p.text.length>2000)) throw new Error('INVALID_TEXT_PAYLOAD');
+ const serialized=JSON.stringify(p);
+ if(serialized.length>8192) throw new Error('PHONE_ACTION_PAYLOAD_TOO_LARGE');
  // Resolve the public session token to the internal UUID and enforce ownership/state in the database.
  const session=await d.query(`SELECT id,mode FROM dro_phone_sessions WHERE session_id=$1 AND user_id=$2 AND ended_at IS NULL AND emergency_stopped=FALSE ORDER BY created_at DESC LIMIT 1`,[sessionId,userId]);
  if(!session.rows[0]) throw new Error('PHONE_SESSION_NOT_ACTIVE');
  if(String(session.rows[0].mode).toUpperCase()==='OBSERVE') throw new Error('OBSERVE_MODE_READ_ONLY');
- const q=await d.query(`INSERT INTO remote_actions(user_id,phone_session_id,action_type,payload,idempotency_key) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO UPDATE SET updated_at=NOW() RETURNING id,action_type,state,created_at`,[userId,session.rows[0].id,actionType,JSON.stringify(payload||{}),idempotencyKey||null]);
+ const q=await d.query(`INSERT INTO remote_actions(user_id,phone_session_id,action_type,payload,idempotency_key) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO UPDATE SET updated_at=NOW() RETURNING id,action_type,state,created_at`,[userId,session.rows[0].id,normalizedType,serialized,idempotencyKey||null]);
  await d.query(`INSERT INTO remote_control_audit_logs(user_id,session_id,event,metadata) VALUES($1,$2,'REMOTE_ACTION_REQUESTED',$3)`,[userId,session.rows[0].id,JSON.stringify({actionType})]);
  return q.rows[0];
 }
