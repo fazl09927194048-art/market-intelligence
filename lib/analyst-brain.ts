@@ -34,7 +34,7 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
       case 'mean-reversion': s=r>70?-45:r<30?45:0; method='extreme oscillator reversion'; break;
       case 'scalp': s=(imb??0)*70+(r-50)*0.8; if(imb===null)conflicts.push('Order-book imbalance is unavailable for the scalp view.'); method='microstructure momentum'; break;
       case 'swing': s=base+(t.structure.trend==='UP'?25:t.structure.trend==='DOWN'?-25:0); method='multi-horizon trend confluence'; break;
-      case 'risk': s=Math.abs(imb)>0.25||t.volatility.regime==='HIGH'?0:base*0.6; method='risk-adjusted opportunity filter'; break;
+      case 'risk': s=(imb!==null&&Math.abs(imb)>0.25)||t.volatility.regime==='HIGH'?0:base*0.6; if(imb===null)conflicts.push('Order-book risk context is unavailable.'); method='risk-adjusted opportunity filter'; break;
       case 'sentiment': s=clamp(newsScore*12,-70,70); method='weighted news sentiment'; break;
       case 'news': s=clamp(newsScore*15,-80,80); method='source-weighted news impact'; break;
       case 'event': s=clamp(news.filter(n=>n.impact==='BREAKING').reduce((x,n)=>x+(n.sentiment==='BULLISH'?1:n.sentiment==='BEARISH'?-1:0)*n.credibility,0)*35,-80,80); method='breaking-event transmission'; break;
