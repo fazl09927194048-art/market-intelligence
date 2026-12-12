@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compareFuturesPositions} from '../lib/exchange/reconciliation-compare';
+
+test('matches one-way Futures positions by signed side and quantity',()=>{
+ const report=compareFuturesPositions([{id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:'0.02',filled_quantity:'0.02',closed_quantity:'0',original_quantity:'0.02'}],[{symbol:'BTCUSDT',positionAmt:'0.02',positionSide:'BOTH',entryPrice:'60000',markPrice:'61000',unRealizedProfit:'20'}]);
+ assert.equal(report.positions[0].status,'MATCHED');
+ assert.equal(report.summary.issues,0);
+});
+
+test('matches Hedge Mode LONG and SHORT positions separately',()=>{
+ const report=compareFuturesPositions([
+  {id:'long',symbol:'ETHUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:2,filled_quantity:2,closed_quantity:0,original_quantity:2},
+  {id:'short',symbol:'ETHUSDT',side:'SELL',state:'PROTECTED',remaining_quantity:1,filled_quantity:1,closed_quantity:0,original_quantity:1}
+ ],[
+  {symbol:'ETHUSDT',positionAmt:'2',positionSide:'LONG'},
+  {symbol:'ETHUSDT',positionAmt:'-1',positionSide:'SHORT'}
+ ]);
+ assert.equal(report.positions.length,2);
+ assert.ok(report.positions.every(p=>p.status==='MATCHED'));
+});
+
+test('detects local-only, exchange-only and quantity mismatches',()=>{
+ const report=compareFuturesPositions([
+  {id:'local',symbol:'BTCUSDT',side:'BUY',state:'FILLED',remaining_quantity:1,filled_quantity:1,closed_quantity:0,original_quantity:1},
+  {id:'missing',symbol:'SOLUSDT',side:'SELL',state:'FILLED',remaining_quantity:3,filled_quantity:3,closed_quantity:0,original_quantity:3}
+ ],[
+  {symbol:'BTCUSDT',positionAmt:'0.5',positionSide:'BOTH'},
+  {symbol:'XRPUSDT',positionAmt:'-100',positionSide:'BOTH'}
+ ]);
+ assert.deepEqual(report.positions.map(p=>p.status).sort(),['DRO_ONLY','EXCHANGE_ONLY','QUANTITY_MISMATCH']);
+});
+
+test('flags missing recorded protection and exchange protective orders not linked to DRO',()=>{
+ const report=compareFuturesPositions([
+  {id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:1,filled_quantity:1,closed_quantity:0,original_quantity:1,protection_status:'PROTECTED',stop_order_id:'10',take_profit_order_id:'11'}
+ ],[{symbol:'BTCUSDT',positionAmt:'1',positionSide:'BOTH'}],[
+  {symbol:'BTCUSDT',orderId:10,type:'STOP_MARKET',reduceOnly:true},
+  {symbol:'BTCUSDT',orderId:12,type:'TAKE_PROFIT_MARKET',reduceOnly:true}
+ ]);
+ assert.equal(report.protection.issues[0].missing[0],'TAKE_PROFIT');
+ assert.equal(report.protection.untrackedOrders[0].orderId,'12');
+ assert.equal(report.summary.issues,2);
+});
+
+test('ignores zero-size exchange rows and already closed local quantity',()=>{
+ const report=compareFuturesPositions([
+  {id:'closed',symbol:'BTCUSDT',side:'BUY',state:'CLOSED',remaining_quantity:0,filled_quantity:1,closed_quantity:1,original_quantity:1}
+ ],[{symbol:'BTCUSDT',positionAmt:'0',positionSide:'BOTH'}]);
+ assert.equal(report.positions.length,0);
+ assert.equal(report.summary.issues,0);
+});
