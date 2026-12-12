@@ -187,15 +187,23 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
  // Claim the command atomically before any exchange request. A concurrent replay can
  // observe the same command row but cannot pass this RECEIVED -> EXECUTING transition.
  if(commandId){
-  const claimed=await db().query("UPDATE trade_commands SET status='EXECUTING',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='RECEIVED' RETURNING id",[commandId,userId]);
+  const claimed=await db().query("UPDATE trade_commands SET status='EXECUTING',payload=payload || $3::jsonb,updated_at=now() WHERE id=$1 AND user_id=$2 AND status='RECEIVED' RETURNING id",[commandId,userId,JSON.stringify({clientOrderId,symbol:trade.symbol,side:'SELL',quantity:qty,exchangeId:String(trade.exchange_id)})]);
   if(!claimed.rows[0]) throw new Error('This close command is already being processed or was already executed. No duplicate order was submitted.');
  }
  let result:any;
  try{
   result=await exchangeManager.createOrder(x.record.name,x.credentials,{symbol:trade.symbol,side:'SELL',type:'MARKET',quantity:String(qty),newOrderRespType:'FULL',clientOrderId});
  }catch(error){
-  if(commandId) await db().query("UPDATE trade_commands SET status='RECONCILIATION_REQUIRED',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='EXECUTING'",[commandId,userId]);
-  throw error;
+  // The exchange may have accepted the request even if the HTTP response timed out.
+  // Resolve by the persisted client order ID before declaring the result unknown.
+  try{
+   const recovered=await exchangeManager.status(x.record.name,x.credentials,trade.symbol,undefined,clientOrderId);
+   if(recovered&&String(recovered.status||recovered.orderStatus||'').length) result=recovered;
+   else throw new Error('Order not found by client ID.');
+  }catch{
+   if(commandId) await db().query("UPDATE trade_commands SET status='RECONCILIATION_REQUIRED',updated_at=now() WHERE id=$1 AND user_id=$2 AND status='EXECUTING'",[commandId,userId]);
+   throw error;
+  }
  }
  const remoteId=String(result.orderId||'');
  let status=String(result.status||'').toUpperCase();
