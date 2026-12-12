@@ -1,2 +1,58 @@
-import {cookies} from 'next/headers';import crypto from 'node:crypto';
-export async function getSessionUserId(){const jar=await cookies();let id=jar.get('fli_session')?.value;if(!id){id=crypto.randomUUID();jar.set('fli_session',id,{httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production',maxAge:31536000,path:'/'});}return id}
+import { cookies } from 'next/headers';
+import crypto from 'node:crypto';
+import { getCurrentUser } from '@/lib/auth';
+import { db, ensureExchangeSchema } from './db';
+
+const ANONYMOUS_COOKIE = 'fli_exchange_session';
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+async function migrateLegacySession(databaseUserId: string, legacyCookieValue: string) {
+  if (!legacyCookieValue || legacyCookieValue === databaseUserId) return;
+  await ensureExchangeSchema();
+  const pool = db();
+  const client = await pool().connect();
+  try {
+    await client.query('BEGIN');
+    // Older releases stored the complete fli_session cookie value as user_id.
+    // Once that signed cookie is validated, safely transfer its records to the real account UUID.
+    for (const table of ['exchanges','orders','trades','trade_commands','trade_alerts','risk_settings','trading_profiles','audit_logs']) {
+      await client.query(`UPDATE ${table} SET user_id=$1 WHERE user_id=$2`, [databaseUserId, legacyCookieValue]);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function getSessionUserId() {
+  const jar = await cookies();
+  const cookieHeader = jar.getAll().map(cookie => `${cookie.name}=${cookie.value}`).join('; ');
+  const legacyCookieValue = jar.get('fli_session')?.value || '';
+
+  try {
+    const user = await getCurrentUser(cookieHeader);
+    if (user) {
+      if (legacyCookieValue) await migrateLegacySession(user.id, legacyCookieValue);
+      return user.id;
+    }
+  } catch {
+    // Invalid/expired auth cookies do not become exchange identities.
+  }
+
+  let anonymousId = jar.get(ANONYMOUS_COOKIE)?.value || '';
+  if (!UUID_PATTERN.test(anonymousId)) {
+    // Preserve pre-auth anonymous exchange data only when the old cookie is a plain UUID.
+    anonymousId = UUID_PATTERN.test(legacyCookieValue) ? legacyCookieValue : crypto.randomUUID();
+    jar.set(ANONYMOUS_COOKIE, anonymousId, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: process.env.NODE_ENV === 'production',
+      maxAge: 365 * 24 * 60 * 60,
+      path: '/',
+    });
+  }
+  return anonymousId;
+}
