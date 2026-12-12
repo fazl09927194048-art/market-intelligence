@@ -33,9 +33,9 @@ async function migrateLegacySession(databaseUserId: string, legacyCookieValue: s
     await client.query('UPDATE orders SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
     await client.query('UPDATE trades SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
     await client.query(`UPDATE trade_commands AS legacy SET user_id=$1 WHERE legacy.user_id=$2
-      AND NOT EXISTS (SELECT 1 FROM trade_commands current WHERE current.user_id=$1 AND current.idempotency_key=old.idempotency_key)`, [databaseUserId, legacyCookieValue]);
+      AND NOT EXISTS (SELECT 1 FROM trade_commands current WHERE current.user_id=$1 AND current.idempotency_key=legacy.idempotency_key)`, [databaseUserId, legacyCookieValue]);
     await client.query(`UPDATE trade_alerts AS legacy SET user_id=$1 WHERE legacy.user_id=$2
-      AND NOT EXISTS (SELECT 1 FROM trade_alerts current WHERE current.user_id=$1 AND current.dedupe_key=old.dedupe_key)`, [databaseUserId, legacyCookieValue]);
+      AND NOT EXISTS (SELECT 1 FROM trade_alerts current WHERE current.user_id=$1 AND current.dedupe_key=legacy.dedupe_key)`, [databaseUserId, legacyCookieValue]);
     await client.query(`UPDATE risk_settings AS legacy SET user_id=$1 WHERE legacy.user_id=$2
       AND NOT EXISTS (SELECT 1 FROM risk_settings current WHERE current.user_id=$1)`, [databaseUserId, legacyCookieValue]);
     await client.query('UPDATE trading_profiles SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
