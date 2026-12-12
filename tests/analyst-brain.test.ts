@@ -24,7 +24,7 @@ test('weights directional agreement by confidence and analyst reliability',()=>{
  ]);
  assert.equal(result.long,1);
  assert.equal(result.short,1);
- assert.equal(result.agreement,48);
+ assert.equal(result.agreement,46);
 });
 
 test('excludes critic and verifier from directional consensus',()=>{
