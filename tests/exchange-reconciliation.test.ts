@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {compareFuturesPositions} from '../lib/exchange/reconciliation-compare';
 
 test('matches one-way Futures positions by signed side and quantity',()=>{
- const report=compareFuturesPositions([{id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:'0.02',filled_quantity:'0.02',closed_quantity:'0',original_quantity:'0.02'}],[{symbol:'BTCUSDT',positionAmt:'0.02',positionSide:'BOTH',entryPrice:'60000',markPrice:'61000',unRealizedProfit:'20'}]);
+ const report=compareFuturesPositions([{id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:'0.02',filled_quantity:'0.02',closed_quantity:'0',original_quantity:'0.02',protection_status:'PROTECTED',stop_order_id:'10',take_profit_order_id:'11'}],[{symbol:'BTCUSDT',positionAmt:'0.02',positionSide:'BOTH',entryPrice:'60000',markPrice:'61000',unRealizedProfit:'20'}],[{symbol:'BTCUSDT',orderId:'10',type:'STOP_MARKET',reduceOnly:true},{symbol:'BTCUSDT',orderId:'11',type:'TAKE_PROFIT_MARKET',reduceOnly:true}]);
  assert.equal(report.positions[0].status,'MATCHED');
  assert.equal(report.summary.issues,0);
 });
