@@ -56,15 +56,16 @@ export async function getSessionUserId() {
   const legacyCookieValue = jar.get('fli_session')?.value || '';
   const anonymousCookieValue = jar.get(ANONYMOUS_COOKIE)?.value || '';
 
+  let user = null;
   try {
-    const user = await getCurrentUser(cookieHeader);
-    if (user) {
-      if (legacyCookieValue) await migrateLegacySession(user.id, legacyCookieValue);
-      if (UUID_PATTERN.test(anonymousCookieValue)) await migrateLegacySession(user.id, anonymousCookieValue);
-      return user.id;
-    }
+    user = await getCurrentUser(cookieHeader);
   } catch {
     // Invalid/expired auth cookies do not become exchange identities.
+  }
+  if (user) {
+    if (legacyCookieValue) await migrateLegacySession(user.id, legacyCookieValue);
+    if (UUID_PATTERN.test(anonymousCookieValue)) await migrateLegacySession(user.id, anonymousCookieValue);
+    return user.id;
   }
 
   let anonymousId = jar.get(ANONYMOUS_COOKIE)?.value || '';
