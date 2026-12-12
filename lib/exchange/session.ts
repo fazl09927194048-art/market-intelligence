@@ -19,7 +19,11 @@ async function migrateLegacySession(databaseUserId: string, legacyCookieValue: s
   await migrationSchemaReady;
   const legacyHash = crypto.createHash('sha256').update(legacyCookieValue).digest('hex');
   const existing = await pool.query('SELECT user_id FROM exchange_identity_migrations WHERE legacy_cookie_hash=$1 LIMIT 1', [legacyHash]);
-  if (existing.rows[0]?.user_id === databaseUserId) return;
+  const mappedUserId = existing.rows[0]?.user_id;
+  if (mappedUserId === databaseUserId) return;
+  if (mappedUserId && mappedUserId !== databaseUserId) {
+    throw new Error('Legacy exchange session is already linked to a different account; migration was blocked.');
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
