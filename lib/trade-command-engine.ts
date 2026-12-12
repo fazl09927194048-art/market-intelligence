@@ -59,7 +59,7 @@ export async function executeProtectionCommand(userId:string,tradeId:string,stop
  const mode=String(risk.execution_mode||'PAPER').toUpperCase();
  const payload={tradeId,symbol:trade.symbol,quantity:qty,stopPrice,takeProfitPrice};
  if(mode==='PAPER') return {mode,simulated:true,verified:true,payload};
- if(mode==='CONFIRM') return {mode,requiresConfirmation:true,verified:false,payload};
+ if(mode==='CONFIRM') return {mode,previewOnly:true,executionStatus:'NOT_SUBMITTED',verified:false,payload};
  if(mode!=='AUTONOMOUS'||!risk.autonomous_enabled||process.env.FLI_LIVE_TRADING_ENABLED!=='true') throw new Error('Live protection is not enabled by the current execution policy.');
  const stopClient='FLI_SL_'+crypto.randomBytes(10).toString('hex'), tpClient='FLI_TP_'+crypto.randomBytes(10).toString('hex');
  let stop:any;
