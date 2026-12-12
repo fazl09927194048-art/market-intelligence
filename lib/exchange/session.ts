@@ -25,18 +25,18 @@ async function migrateLegacySession(databaseUserId: string, legacyCookieValue: s
     await client.query('BEGIN');
     // Older releases stored the complete fli_session cookie value as user_id.
     // Once that signed cookie is validated, safely transfer its records to the real account UUID.
-    await client.query(`UPDATE exchanges old SET user_id=$1
-      WHERE old.user_id=$2 AND NOT EXISTS (
+    await client.query(`UPDATE exchanges AS legacy SET user_id=$1
+      WHERE legacy.user_id=$2 AND NOT EXISTS (
         SELECT 1 FROM exchanges current WHERE current.user_id=$1
-        AND current.name=old.name AND current.environment=old.environment AND current.account_type=old.account_type
+        AND current.name=legacy.name AND current.environment=legacy.environment AND current.account_type=legacy.account_type
       )`, [databaseUserId, legacyCookieValue]);
     await client.query('UPDATE orders SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
     await client.query('UPDATE trades SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
-    await client.query(`UPDATE trade_commands old SET user_id=$1 WHERE old.user_id=$2
+    await client.query(`UPDATE trade_commands AS legacy SET user_id=$1 WHERE legacy.user_id=$2
       AND NOT EXISTS (SELECT 1 FROM trade_commands current WHERE current.user_id=$1 AND current.idempotency_key=old.idempotency_key)`, [databaseUserId, legacyCookieValue]);
-    await client.query(`UPDATE trade_alerts old SET user_id=$1 WHERE old.user_id=$2
+    await client.query(`UPDATE trade_alerts AS legacy SET user_id=$1 WHERE legacy.user_id=$2
       AND NOT EXISTS (SELECT 1 FROM trade_alerts current WHERE current.user_id=$1 AND current.dedupe_key=old.dedupe_key)`, [databaseUserId, legacyCookieValue]);
-    await client.query(`UPDATE risk_settings old SET user_id=$1 WHERE old.user_id=$2
+    await client.query(`UPDATE risk_settings AS legacy SET user_id=$1 WHERE legacy.user_id=$2
       AND NOT EXISTS (SELECT 1 FROM risk_settings current WHERE current.user_id=$1)`, [databaseUserId, legacyCookieValue]);
     await client.query('UPDATE trading_profiles SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
     await client.query('UPDATE audit_logs SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
