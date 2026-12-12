@@ -12,6 +12,7 @@ function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!
 function n(v:unknown){const x=Number(v);return Number.isFinite(x)?x:0}
 
 export async function POST(req:NextRequest){
+ let reservedCommandId:string|undefined;
  try{
   if(!sameOrigin(req)) return NextResponse.json({ok:false,error:'Cross-origin trading requests are blocked.'},{status:403});
   const userId=await getSessionUserId();
@@ -86,10 +87,23 @@ export async function POST(req:NextRequest){
   const parentResult=await db().query("SELECT id,state FROM trades WHERE user_id=$1 AND exchange_id=$2 AND symbol=$3 AND side=$4 AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED') ORDER BY created_at DESC",[userId,exchangeId,symbol,parentSide]);
   if(parentResult.rows.length>1) return NextResponse.json({ok:false,error:'Multiple active trade records match this exchange position. Automatic close is blocked to prevent incorrect P/L attribution; reconcile the trade ledger first.'},{status:409});
   const parentTradeId=parentResult.rows[0]?.id?String(parentResult.rows[0].id):undefined;
+  // A close request can be retried by a browser, proxy, or user tap. Require a stable
+  // caller idempotency key and reserve it before contacting the exchange. If the
+  // exchange call times out ambiguously, the reservation is retained for reconciliation
+  // rather than allowing a second close order to be submitted.
+  const idempotencyKey=String(b.idempotencyKey||req.headers.get('idempotency-key')||'').trim();
+  if(!/^[A-Za-z0-9._:-]{12,128}$/.test(idempotencyKey)) return NextResponse.json({ok:false,error:'A stable idempotencyKey (12–128 letters, digits, dot, underscore, colon or hyphen) is required for autonomous close requests.'},{status:400});
+  const reservation=await db().query("INSERT INTO trade_commands(trade_id,user_id,intent,payload,status,idempotency_key) VALUES($1,$2,'CLOSE_POSITION',$3,'SUBMITTING',$4) ON CONFLICT(user_id,idempotency_key) DO NOTHING RETURNING id",[parentTradeId||null,userId,intent,idempotencyKey]);
+  if(!reservation.rows[0]){
+   const prior=await db().query("SELECT status FROM trade_commands WHERE user_id=$1 AND idempotency_key=$2 LIMIT 1",[userId,idempotencyKey]);
+   return NextResponse.json({ok:false,error:'This close request key has already been used. No second exchange order was submitted.',existingStatus:prior.rows[0]?.status||'UNKNOWN'},{status:409});
+  }
+  reservedCommandId=String(reservation.rows[0].id);
   const clientOrderId='FLI_CLOSE_'+crypto.randomBytes(12).toString('hex');
   const result=await exchangeManager.createOrder(x.record.name,x.credentials,{symbol,side:orderSide,type:'MARKET',quantity:quantity.toString(),...(accountType==='FUTURES'?{reduceOnly:true}:{}),newOrderRespType:'FULL',clientOrderId});
   const status=String(result.status||'ACKNOWLEDGED').toUpperCase();
   if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(status)){
+   await db().query("UPDATE trade_commands SET status='REJECTED',updated_at=now() WHERE id=$1",[reservedCommandId]);
    await audit({userId,action:'CLOSE_POSITION_REJECTED',exchange:x.record.name,symbol,orderId:String(result.orderId||clientOrderId),source:'DRO_TOOL',result:'Exchange returned a terminal non-fill status for the close order; no closing trade was recorded.',status});
    return NextResponse.json({ok:false,error:'Exchange did not accept the close order ('+status+'). No closing trade was recorded.',exchangeStatus:status},{status:502});
   }
@@ -98,9 +112,13 @@ export async function POST(req:NextRequest){
   const tradeId=await createTradeForOrder({userId,exchangeId,orderId:inserted.rows[0].id,exchangeOrderId:String(result.orderId||''),clientOrderId,symbol,side:orderSide,executionMode:'AUTONOMOUS',quantity,parentTradeId});
   await db().query("UPDATE trades SET state='CLOSING',closed_quantity=0,exit_reason=$1,updated_at=now() WHERE id=$2",[intent.reason,tradeId]);
   await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)",[tradeId,'CREATED','CLOSING','CLOSE_SUBMITTED','DRO_TOOL',intent.reason,result]);
+  await db().query("UPDATE trade_commands SET status='SUBMITTED',payload=$1,updated_at=now() WHERE id=$2",[{...intent,exchangeOrderId:String(result.orderId||''),clientOrderId,status},reservedCommandId]);
   let verification:any=null;
   try{verification=await exchangeManager.status(x.record.name,x.credentials,symbol,String(result.orderId||''),clientOrderId);await reconcileOrderLifecycle(userId,exchangeId,symbol);}catch{}
   await audit({userId,action:'CLOSE_POSITION',exchange:x.record.name,symbol,orderId:String(result.orderId||clientOrderId),source:'DRO_TOOL',result:'Position close submitted; verification attempted',status:status});
   return NextResponse.json({ok:true,mode:'AUTONOMOUS',action:'CLOSE_POSITION',symbol,side:orderSide,quantity,tradeId,order:result,verification,reason:intent.reason});
- }catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Close position failed'},{status:502})}
+ }catch(e){
+  if(reservedCommandId){try{await db().query("UPDATE trade_commands SET status='RECONCILIATION_REQUIRED',updated_at=now() WHERE id=$1 AND status='SUBMITTING'",[reservedCommandId]);}catch{}}
+  return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Close position failed',reconciliationRequired:Boolean(reservedCommandId)},{status:502});
+ }
 }
