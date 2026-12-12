@@ -13,8 +13,8 @@ const dir=(s:number):AnalystOpinion['direction']=>s>=25?'LONG':s<=-25?'SHORT':'N
 export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalysis, news:NewsItem[], interval='15m', vision?:ChartVisionContext|null):Promise<AnalystOpinion[]>{
   await initializePersistentMemory();
   const r=t.indicators.rsi14??50, ema20=t.indicators.ema20, ema50=t.indicators.ema50, macd=t.indicators.macd, ms=t.indicators.macdSignal;
-  const imb=t.liquidity.imbalance??0, funding=data.futures.fundingRate??0, candles=data.futures.candles.length?data.futures.candles:data.spot.candles;
-  const last=candles.at(-1), prev=candles.at(-2); const volRatio=last&&prev&&prev.volume>0?last.volume/prev.volume:1;
+  const imb=t.liquidity.imbalance, funding=data.futures.fundingRate, candles=data.futures.candles.length?data.futures.candles:data.spot.candles;
+  const last=candles.at(-1), prev=candles.at(-2); const volRatio=last&&prev&&prev.volume>0?last.volume/prev.volume:null;
   const newsScore=news.reduce((s,n)=>s+(n.sentiment==='BULLISH'?1:n.sentiment==='BEARISH'?-1:0)*(n.impact==='BREAKING'?3:n.impact==='HIGH'?2:1)*n.credibility,0);
   const base=(ema20!==null&&ema50!==null?(ema20>ema50?18:-18):0)+(macd!==null&&ms!==null?(macd>ms?12:-12):0);
   const regimeSnapshot=detectMarketRegime(data,t);
@@ -26,11 +26,11 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
       case 'trend': s=t.structure.trend==='UP'?65:t.structure.trend==='DOWN'?-65:0; method='multi-factor trend regime'; break;
       case 'momentum': s=(r-50)*1.5+(macd!==null&&ms!==null?(macd>ms?20:-20):0); method='RSI momentum + MACD confirmation'; break;
       case 'volatility': s=t.volatility.regime==='HIGH'?0:t.structure.trend==='UP'?20:t.structure.trend==='DOWN'?-20:0; method='volatility-adjusted directional filter'; break;
-      case 'volume': s=(volRatio-1)*40+(last&&last.close>last.open?18:-18); method='volume expansion and candle pressure'; break;
-      case 'liquidity': s=imb*100; method='order-book imbalance and spread'; break;
-      case 'futures': s=(funding<0?-18:funding>0.0008?-18:8)+(data.futures.openInterest!==null?(t.structure.trend==='UP'?12:-12):0); method='funding + derivatives positioning'; break;
+      case 'volume': if(last&&volRatio!==null){s=(volRatio-1)*40+(last.close>last.open?18:-18);}else{conflicts.push('Volume analyst has insufficient candle/volume history; no directional score is assigned.');} method='volume expansion and candle pressure'; break;
+      case 'liquidity': if(imb===null){conflicts.push('Order-book imbalance is unavailable; liquidity direction is not inferred.');}else{s=imb*100;} method='order-book imbalance and spread'; break;
+      case 'futures': if(funding===null){conflicts.push('Funding-rate data is unavailable.');}else{s=funding>0.0008?-18:funding< -0.0008?18:0;} conflicts.push('Open-interest change history is not connected; current open interest is not treated as directional evidence.'); method='funding-rate crowding filter; OI trend unavailable'; break;
       case 'structure': s=(t.structure.higherHighs?30:0)+(t.structure.higherLows?30:0)-(t.structure.trend==='DOWN'?60:0); method='swing high/low structure'; break;
-      case 'breakout': s=last&&t.indicators.bollingerUpper!==null&&last.close>t.indicators.bollingerUpper&&volRatio>1.2?55:last&&t.indicators.bollingerLower!==null&&last.close<t.indicators.bollingerLower&&volRatio>1.2?-55:0; method='range escape + volume confirmation'; break;
+      case 'breakout': if(last&&t.indicators.bollingerUpper!==null&&t.indicators.bollingerLower!==null&&volRatio!==null){s=last.close>t.indicators.bollingerUpper&&volRatio>1.2?55:last.close<t.indicators.bollingerLower&&volRatio>1.2?-55:0;}else{conflicts.push('Breakout confirmation lacks validated Bollinger or volume history.');} method='range escape + volume confirmation'; break;
       case 'mean-reversion': s=r>70?-45:r<30?45:0; method='extreme oscillator reversion'; break;
       case 'scalp': s=imb*70+(r-50)*0.8; method='microstructure momentum'; break;
       case 'swing': s=base+(t.structure.trend==='UP'?25:t.structure.trend==='DOWN'?-25:0); method='multi-horizon trend confluence'; break;
@@ -39,19 +39,19 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
       case 'news': s=clamp(newsScore*15,-80,80); method='source-weighted news impact'; break;
       case 'event': s=clamp(news.filter(n=>n.impact==='BREAKING').reduce((x,n)=>x+(n.sentiment==='BULLISH'?1:n.sentiment==='BEARISH'?-1:0)*n.credibility,0)*35,-80,80); method='breaking-event transmission'; break;
       case 'macro': s=news.some(n=>/rate|fed|inflation|recession|sanction/i.test(n.title))?newsScore*10:0; method='macro headline sensitivity'; break;
-      case 'correlation': s=base*0.7; method='cross-factor confirmation'; break;
+      case 'correlation': s=0; conflicts.push('Cross-asset correlation and market-breadth inputs are not connected; no proxy vote is generated.'); method='cross-asset correlation unavailable'; break;
       case 'btc': s=data.symbol.startsWith('BTC')?base+imb*30:0; method='BTC-specific regime'; break;
       case 'eth': s=data.symbol.startsWith('ETH')?base+imb*30:0; method='ETH-specific regime'; break;
-      case 'altcoin': s=!/^BTC|ETH/.test(data.symbol)?base:0; method='relative altcoin regime'; break;
+      case 'altcoin': s=0; if(!/^(BTC|ETH)/.test(data.symbol))conflicts.push('Relative altcoin strength and breadth data are not connected.'); method='relative altcoin strength unavailable'; break;
       case 'onchain': s=0; method='on-chain evidence gate; unavailable data produces no invented opinion'; break;
-      case 'funding': s=clamp(-funding*50000,-70,70); method='funding contrarian model'; break;
-      case 'oi': s=data.futures.openInterest===null?0:base; method='open-interest confirmation gate'; break;
+      case 'funding': if(funding===null){conflicts.push('Funding-rate history is unavailable.');}else{s=clamp(-funding*50000,-70,70);} method='funding contrarian snapshot model'; break;
+      case 'oi': s=0; conflicts.push(data.futures.openInterest===null?'Open-interest snapshot is unavailable.':'Only the current open-interest snapshot is available; no change/acceleration series is connected.'); method='open-interest change unavailable'; break;
       case 'liquidation': { const feedHealth=data.sourceHealth['Binance Futures Liquidations']; if(feedHealth!=='healthy'){s=0;conflicts.push('Live liquidation stream is unavailable; no liquidation-based directional score is claimed.');method='liquidation feed unavailable — neutral/no-data';}else{const buy=data.futures.liquidations.filter(x=>x.side==='BUY').reduce((a,x)=>a+x.price*x.quantity,0), sell=data.futures.liquidations.filter(x=>x.side==='SELL').reduce((a,x)=>a+x.price*x.quantity,0); s=(sell-buy)/(sell+buy||1)*80; method='liquidation pressure balance';} break; }
-      case 'orderflow': { const flowTrades=data.futures.trades.length?data.futures.trades:data.spot.trades; const buys=flowTrades.filter(x=>!x.isBuyerMaker).reduce((a,x)=>a+x.price*x.quantity,0), sells=flowTrades.filter(x=>x.isBuyerMaker).reduce((a,x)=>a+x.price*x.quantity,0); s=(buys-sells)/(buys+sells||1)*80; method='aggressive trade-flow balance'; break; }
+      case 'orderflow': { const flowTrades=data.futures.trades.length?data.futures.trades:data.spot.trades; if(!flowTrades.length){conflicts.push('No validated recent trades are available for order-flow analysis.');}else{const buys=flowTrades.filter(x=>!x.isBuyerMaker).reduce((a,x)=>a+x.price*x.quantity,0), sells=flowTrades.filter(x=>x.isBuyerMaker).reduce((a,x)=>a+x.price*x.quantity,0); s=(buys-sells)/(buys+sells||1)*80;} method='aggressive trade-flow balance'; break; }
       case 'pattern': { const body=last?last.close-last.open:0; const range=last?last.high-last.low:0; s=range?body/range*60:0; method='candle anatomy and rejection'; break; }
-      case 'fibonacci': { const hi=Math.max(...candles.slice(-50).map(x=>x.high),0), lo=Math.min(...candles.slice(-50).map(x=>x.low),Infinity), p=data.futures.price??data.spot.price??0; const mid=hi-(hi-lo)*0.618; s=p>mid?20:-20; method='swing-range retracement model'; break; }
-      case 'support': { const p=data.futures.price??data.spot.price??0; s=t.structure.support!==null&&p<=t.structure.support*1.01?25:0; method='support proximity and reaction'; break; }
-      case 'resistance': { const p=data.futures.price??data.spot.price??0; s=t.structure.resistance!==null&&p>=t.structure.resistance*0.99?-25:0; method='resistance proximity and rejection'; break; }
+      case 'fibonacci': { if(candles.length<2){conflicts.push('Insufficient swing history for Fibonacci retracement.');}else{const sample=candles.slice(-50),hi=Math.max(...sample.map(x=>x.high)),lo=Math.min(...sample.map(x=>x.low)),p=data.futures.price??data.spot.price??0;const mid=hi-(hi-lo)*0.618;if(Number.isFinite(mid)&&p>0)s=p>mid?20:-20;} method='swing-range retracement model'; break; }
+      case 'support': { const p=data.futures.price??data.spot.price??0; if(t.structure.support!==null&&p>0)s=p<=t.structure.support*1.01?25:0;else conflicts.push('Validated support level is unavailable.'); method='support proximity and reaction'; break; }
+      case 'resistance': { const p=data.futures.price??data.spot.price??0; if(t.structure.resistance!==null&&p>0)s=p>=t.structure.resistance*0.99?-25:0;else conflicts.push('Validated resistance level is unavailable.'); method='resistance proximity and rejection'; break; }
       case 'forecast': s=base+(r-50)*0.5; method='scenario probability synthesis'; break;
       case 'critic': s=0; conflicts.push('Critic does not generate a directional bias; it searches for disagreement.'); method='adversarial contradiction search'; break;
       case 'verifier': s=0; conflicts.push(`Data coverage ${t.confidence}% and ${candles.length} candles verified.`); method='data integrity verification'; break;
