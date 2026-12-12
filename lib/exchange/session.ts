@@ -31,11 +31,13 @@ export async function getSessionUserId() {
   const jar = await cookies();
   const cookieHeader = jar.getAll().map(cookie => `${cookie.name}=${cookie.value}`).join('; ');
   const legacyCookieValue = jar.get('fli_session')?.value || '';
+  const anonymousCookieValue = jar.get(ANONYMOUS_COOKIE)?.value || '';
 
   try {
     const user = await getCurrentUser(cookieHeader);
     if (user) {
       if (legacyCookieValue) await migrateLegacySession(user.id, legacyCookieValue);
+      if (UUID_PATTERN.test(anonymousCookieValue)) await migrateLegacySession(user.id, anonymousCookieValue);
       return user.id;
     }
   } catch {
