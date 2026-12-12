@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {checkLearningWriteAccess} from '@/lib/learning-auth';
 import { getAllAnalystProfiles, getAnalystMemory, initializePersistentMemory, recordAnalystOutcome } from '../../../lib/analyst-memory';
 import { ANALYSTS } from '../../../lib/analysts';
 
@@ -16,6 +17,8 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const access=checkLearningWriteAccess(request);
+  if(!access.allowed)return NextResponse.json({error:access.configured?'Unauthorized':'Learning write token is not configured.'},{status:access.configured?401:503});
   await initializePersistentMemory();
   try {
     const body = await request.json();
