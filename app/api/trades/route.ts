@@ -33,7 +33,7 @@ export async function GET(req:Request){
   const buy=trades.filter(x=>x.side==='BUY'),sell=trades.filter(x=>x.side==='SELL');
   const buyVolume=buy.reduce((a,x)=>a+x.value,0),sellVolume=sell.reduce((a,x)=>a+x.value,0);
   const totalVolume=buyVolume+sellVolume;
-  return NextResponse.json({symbol,marketType:source.includes('Futures')?'FUTURES':'SPOT',trades,buyCount:buy.length,sellCount:sell.length,buyVolume,sellVolume,totalVolume,buyPct:totalVolume?buyVolume/totalVolume*100:null,sellPct:totalVolume?sellVolume/totalVolume*100:null,source,warning:fallbackWarning,fetchedAt:new Date().toISOString(),latencyMs:Date.now()-started},{headers:{'Cache-Control':'no-store'}});
+  return NextResponse.json({symbol,marketType:source.startsWith('Binance USD-M Futures')?'FUTURES':'SPOT',trades,buyCount:buy.length,sellCount:sell.length,buyVolume,sellVolume,totalVolume,buyPct:totalVolume?buyVolume/totalVolume*100:null,sellPct:totalVolume?sellVolume/totalVolume*100:null,source,warning:fallbackWarning,fetchedAt:new Date().toISOString(),latencyMs:Date.now()-started},{headers:{'Cache-Control':'no-store'}});
  }catch(e){
   return NextResponse.json({error:e instanceof Error?e.message:'Trade feed unavailable',symbol,source:'Binance USD-M Futures with Spot fallback',dataValid:false,latencyMs:Date.now()-started},{status:502,headers:{'Cache-Control':'no-store'}});
  }finally{clearTimeout(timer)}
