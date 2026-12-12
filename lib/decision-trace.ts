@@ -34,6 +34,7 @@ const family=(id:string)=>{
   if(['volume','liquidity'].includes(id))return 'flow';
   if(['pattern','breakout','fibonacci'].includes(id))return 'patterns';
   if(['forecast','volatility'].includes(id))return 'forecast';
+  if(id==='risk')return 'risk';
   if(['news','event','sentiment'].includes(id))return 'news';
   if(['macro','correlation'].includes(id))return 'macro';
   if(['btc','eth','altcoin'].includes(id))return 'assets';
