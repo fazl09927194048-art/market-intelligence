@@ -89,7 +89,7 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
     safe('Binance Futures Trades', async () => { const rows = await getJson(`${futuresBase}/trades?symbol=${symbol}&limit=100`); const result: Trade[] = []; for (const row of Array.isArray(rows) ? rows : []) { const r = row as Record<string, unknown>; const id = n(r.id), price = n(r.price), quantity = n(r.qty), time = n(r.time); if (id === null || price === null || price <= 0 || quantity === null || quantity < 0 || time === null) continue; result.push({ id, price, quantity, time, isBuyerMaker: Boolean(r.isBuyerMaker) }); } return result; }, [], warnings, sourceHealth),
     safe<{ rate: number | null; time: number | null }>('Binance Futures Funding', async () => { const r = await getJson(`${futuresBase}/premiumIndex?symbol=${symbol}`); return { rate: n(r?.lastFundingRate), time: n(r?.nextFundingTime) }; }, { rate: null, time: null }, warnings, sourceHealth),
     safe<{ value: number | null; time: number | null }>('Binance Futures Open Interest', async () => { const r = await getJson(`${futuresBase}/openInterest?symbol=${symbol}`); return { value: positive(r?.openInterest), time: Date.now() }; }, { value: null, time: null }, warnings, sourceHealth),
-    safe<Liquidation[]>('Binance Futures Liquidations', async () => { throw new Error('Authenticated USER_DATA endpoint is not a public liquidation feed; live force-order stream is not connected.'); }, [], warnings, sourceHealth),
+    (async () => { sourceHealth['Binance Futures Liquidations'] = 'degraded'; warnings.push('Binance Futures liquidation stream is not connected; liquidation-based evidence is unavailable, not zero.'); return [] as Liquidation[]; })(),
 
   ]);
 
