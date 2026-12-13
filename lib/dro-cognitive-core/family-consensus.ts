@@ -40,7 +40,7 @@ export function getEvidenceFamily(analystId:string):EvidenceFamily|null {
 export function synthesizeFamilyConsensus(opinions:AnalystOpinion[]) {
  const groups=new Map<EvidenceFamily,AnalystOpinion[]>();
  for(const opinion of opinions){
-  if(['critic','verifier','consensus'].includes(opinion.id))continue;
+  if(['critic','verifier','consensus'].includes(opinion.id)||opinion.evidenceStatus==='NO_DATA'||opinion.confidence<=0)continue;
   const family=getEvidenceFamily(opinion.id);
   if(!family)continue;
   const group=groups.get(family)??[];
