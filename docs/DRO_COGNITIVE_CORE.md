@@ -48,3 +48,18 @@ Fixed-horizon OHLC path outcomes, fees, slippage, funding and execution provenan
 
 ## Release boundary
 This foundation does not activate autonomous trading, change production deployment, or claim profitability. The integration branch remains isolated until CI, runtime, Testnet and explicit release approvals are complete.
+
+
+## Runtime integration — December 2026
+
+The first runtime adapter is now connected to `lib/intelligence-loop.ts`.
+
+- The cycle builds an evidence packet from closed Binance USD-M Futures candles and timestamped recent Futures trades.
+- The adapter deliberately does **not** invent observation timestamps for ticker price, order-book snapshots, funding snapshots or point-in-time open interest. Those feeds remain unavailable to evidence-dependent roles until their source timestamps / stream semantics are reliable.
+- RSS headlines are tagged `DEGRADED` and are not accepted as verified-news evidence.
+- Every analyst is checked against its declared required evidence. If any required item is not `VALID`, the opinion is converted to `NO_DATA`, score/confidence are zeroed, and it is excluded from memory prediction writes and family voting.
+- Family-balanced consensus now operates on evidence-eligible analysts in the main intelligence cycle.
+- Critic requires at least three distinct provider identities, not merely three endpoints from one exchange. The current Binance-only market adapter therefore cannot independently satisfy this gate; this is intentional until genuinely separate validated providers are integrated.
+- The governed decision packet is returned as `cognitiveCore` with evidence records, decision, readiness counts and abstention details. It gates the directional trade plan but never submits an order.
+
+This is a conservative first integration. It can increase `NO TRADE` frequency until separate market-data providers, synchronized order-book timestamps, historical OI/funding, verified news and liquidation streams are connected. Do not weaken the gate to make signals appear more often.
