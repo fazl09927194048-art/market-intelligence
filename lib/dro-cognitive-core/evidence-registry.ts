@@ -24,7 +24,8 @@ export function buildEvidencePacket(inputs:EvidenceInput[],symbol:string,timefra
   else if(observedMs>receivedMs+(policy.maxFutureSkewMs??DEFAULT_FUTURE_SKEW_MS)){status='INVALID';confidence=0;reasons.push('Source observation timestamp is implausibly in the future.');}
   else if(ageMs!==null&&ageMs>(policy.maxAgeMsByKey?.[key]??DEFAULT_MAX_AGE_MS)){status='STALE';confidence=0;reasons.push('Evidence exceeded its freshness budget.');}
   else if(numericOutOfBounds(input.value,policy.numericBoundsByKey?.[key])){status='INVALID';confidence=0;reasons.push('Numeric evidence is outside configured safety bounds.');}
-  else if(!input.sourceStatus){status='INVALID';confidence=0;reasons.push('Explicit source-health status is required.');}\n  else if(input.sourceStatus==='down'){status='MISSING';confidence=0;reasons.push('Source is reported down.');}
+  else if(!input.sourceStatus){status='INVALID';confidence=0;reasons.push('Explicit source-health status is required.');}
+  else if(input.sourceStatus==='down'){status='MISSING';confidence=0;reasons.push('Source is reported down.');}
   else if(input.sourceStatus==='degraded'){status='DEGRADED';confidence=55;reasons.push('Source is degraded and must be down-weighted.');}
   const id=recordId(input), duplicateKey=[key,source,inputSymbol,String(observedMs??''),stableValue(input.value)].join('|');
   if(seen.has(duplicateKey)){status='DUPLICATE';confidence=0;reasons.push('Duplicate evidence must not be counted twice.');}else seen.add(duplicateKey);
