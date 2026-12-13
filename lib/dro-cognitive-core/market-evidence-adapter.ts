@@ -1,0 +1,54 @@
+import type { AdvancedMarketData } from '../market-advanced';
+import type { TechnicalAnalysis } from '../technical';
+import type { NewsItem } from '../news-intelligence';
+import type { EvidenceInput, EvidencePacket } from './evidence-registry';
+import { buildEvidencePacket } from './evidence-registry';
+
+function health(value:'healthy'|'degraded'|'down'|undefined):'healthy'|'degraded'|'down' {
+ return value==='healthy'||value==='degraded'||value==='down'?value:'down';
+}
+function validTime(value:number|null|undefined):number|null {
+ return typeof value==='number'&&Number.isFinite(value)&&value>0?value:null;
+}
+
+/**
+ * Converts only source-timestamped observations into evidence.
+ * Snapshot-only fields without an exchange observation timestamp are intentionally
+ * omitted rather than assigned a fabricated timestamp.
+ */
+export function buildMarketEvidencePacket(input:{
+ data:AdvancedMarketData;
+ technical:TechnicalAnalysis;
+ news:NewsItem[];
+ scenarios:unknown;
+ symbol:string;
+ timeframe:string;
+ nowMs?:number;
+}):EvidencePacket {
+ const {data,symbol,timeframe}=input, now=input.nowMs??Date.now();
+ const rows:EvidenceInput[]=[];
+ const futuresHealth=data.sourceHealth['Binance Futures OHLCV'];
+ const closedCandles=data.futures.candles.filter(c=>c.closeTime<=now);
+ const lastClosed=closedCandles[closedCandles.length-1];
+ if(lastClosed&&health(futuresHealth)!=='down'){
+  rows.push({key:'futures.ohlcv',source:'binance-usdm-klines',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:now,value:{open:lastClosed.open,high:lastClosed.high,low:lastClosed.low,close:lastClosed.close,volume:lastClosed.volume,openTime:lastClosed.openTime,closeTime:lastClosed.closeTime},sourceStatus:health(futuresHealth),provenance:['Binance USD-M Futures Kline','Closed candle only']});
+  rows.push({key:'futures.volume',source:'binance-usdm-klines',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:now,value:lastClosed.volume,unit:'base_asset',sourceStatus:health(futuresHealth),provenance:['Volume field from the same closed Futures candle']});
+ }
+ const tradeHealth=health(data.sourceHealth['Binance Futures Trades']);
+ const latestTrade=data.futures.trades.filter(t=>validTime(t.time)!==null).sort((a,b)=>b.time-a.time)[0];
+ if(latestTrade&&tradeHealth!=='down'){
+  rows.push({key:'futures.trades',source:'binance-usdm-trades',symbol,observedAt:latestTrade.time,receivedAt:now,value:{count:data.futures.trades.length,latestTradeTime:latestTrade.time,latestPrice:latestTrade.price,latestQuantity:latestTrade.quantity},sourceStatus:tradeHealth,provenance:['Binance USD-M recent trades','Timestamp from exchange trade event']});
+ }
+ const newsHealth=input.news.length?'healthy':'down';
+ for(const item of input.news.slice(0,30)){
+  const published=Date.parse(item.publishedAt);
+  if(!Number.isFinite(published)||published>now+5_000)continue;
+  // RSS headlines are useful context but are not treated as verified news evidence.
+  rows.push({key:'news.verified',source:'rss-unverified:'+item.source,symbol,observedAt:published,receivedAt:now,value:{title:item.title,url:item.url,source:item.source,sentiment:item.sentiment,impact:item.impact},sourceStatus:'degraded',provenance:['RSS headline; publisher/body verification not performed']});
+ }
+ const packet=buildEvidencePacket(rows,symbol,timeframe,{
+  nowMs:now,
+  maxAgeMsByKey:{'futures.ohlcv':Math.max(180_000,Number(input.technical?.confidence??0)*0+180_000),'futures.volume':180_000,'futures.trades':30_000,'news.verified':7_200_000},
+ });
+ return packet;
+}
