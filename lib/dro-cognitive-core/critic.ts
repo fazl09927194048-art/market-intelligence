@@ -11,8 +11,8 @@ export function buildCriticReport(opinions:AnalystOpinion[],packet:EvidencePacke
  }
  const critical=packet.records.filter(x=>['STALE','INVALID','MISSING','DUPLICATE'].includes(x.status));
  if(critical.length)challenges.push({code:'EVIDENCE_QUALITY_FAILURE',severity:critical.some(x=>x.status!=='DUPLICATE')?'HIGH':'MEDIUM',message:critical.length+' evidence records failed integrity/freshness or duplicate checks.',analystIds:[],evidenceIds:critical.map(x=>x.id)});
- const independentSources=new Set(packet.records.filter(x=>x.status==='VALID').map(x=>x.source)).size;
- if(independentSources<3)challenges.push({code:'LOW_SOURCE_DIVERSITY',severity:'HIGH',message:'Only '+independentSources+' independent valid data source(s) are represented; at least three are required before directional approval.',analystIds:[],evidenceIds:packet.records.filter(x=>x.status==='VALID').map(x=>x.id)});
+ const independentSources=new Set(packet.records.filter(x=>x.status==='VALID').map(x=>x.source.split(':')[0].split(/[-_/]/)[0].toLowerCase())).size;
+ if(independentSources<3)challenges.push({code:'LOW_SOURCE_DIVERSITY',severity:'HIGH',message:'Only '+independentSources+' independent valid provider(s) are represented; at least three are required before directional approval.',analystIds:[],evidenceIds:packet.records.filter(x=>x.status==='VALID').map(x=>x.id)});
  if(consensus.activeFamilies<3)challenges.push({code:'LOW_FAMILY_DIVERSITY',severity:consensus.activeFamilies<2?'HIGH':'MEDIUM',message:'Only '+consensus.activeFamilies+' evidence families currently contribute; the decision may be concentrated in a narrow evidence domain.',analystIds:[],evidenceIds:[]});
  const directional=opinions.filter(x=>!['critic','verifier','consensus'].includes(x.id)&&x.direction!=='NEUTRAL');
  const dissent=directional.filter(x=>x.confidence>=80&&x.direction!==consensus.direction);
