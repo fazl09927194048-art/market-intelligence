@@ -50,7 +50,7 @@ export function evaluateCognitiveDecision(input:{
   proposedAction:input.proposedAction,approvedAction,consensus,critic,verification,
   evidenceIds:input.packet.records.filter(x=>x.status==='VALID').map(x=>x.id),
   analystCount:input.opinions.filter(x=>!['critic','verifier','consensus'].includes(x.id)).length,
-  governanceStatus:approvedAction!=='NO_TRADE'?'APPROVED':verification.veto||critic.veto?'VETOED':'ABSTAINED',
+  governanceStatus:approvedAction!=='NO_TRADE'?'APPROVED':input.proposedAction==='NO_TRADE'?'ABSTAINED':verification.veto||critic.veto?'VETOED':'ABSTAINED',
   abstentionReasons,
  };
 }
