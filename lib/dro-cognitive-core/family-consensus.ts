@@ -60,7 +60,7 @@ export function synthesizeFamilyConsensus(opinions:AnalystOpinion[]) {
   families.push({family,analystIds:items.map(x=>x.id),score:Number(score.toFixed(2)),confidence:Math.round(confidence),reliability:Number(reliability.toFixed(3)),weight:FAMILY_WEIGHT[family],direction:direction(score)});
  }
  const active=families.filter(x=>x.confidence>0);
- const totalWeight=active.reduce((sum,f)=>sum*f.weight,0);
+ const totalWeight=active.reduce((sum,f)=>sum+f.weight,0);
  const weightedScore=totalWeight>0?active.reduce((sum,f)=>sum+f.score*(f.confidence/100)*f.weight*f.reliability,0)/active.reduce((sum,f)=>sum+(f.confidence/100)*f.weight*f.reliability,0):0;
  const directionalWeight=active.reduce((sum,f)=>sum+(f.direction==='NEUTRAL'?0:f.weight*(f.confidence/100)*f.reliability),0);
  const longWeight=active.filter(f=>f.direction==='LONG').reduce((sum,f)=>sum+f.weight*(f.confidence/100)*f.reliability,0);
