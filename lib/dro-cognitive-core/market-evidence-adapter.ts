@@ -2,6 +2,8 @@ import type { AdvancedMarketData } from '../market-advanced';
 import type { TechnicalAnalysis } from '../technical';
 import type { NewsItem } from '../news-intelligence';
 import type { EvidenceInput, EvidencePacket } from './evidence-registry';
+import type { AnalystOpinion } from '../analyst-brain';
+import { getAnalystContract } from './analyst-contracts';
 import { buildEvidencePacket } from './evidence-registry';
 
 function health(value:'healthy'|'degraded'|'down'|undefined):'healthy'|'degraded'|'down' {
@@ -51,4 +53,17 @@ export function buildMarketEvidencePacket(input:{
   maxAgeMsByKey:{'futures.ohlcv':Math.max(180_000,Number(input.technical?.confidence??0)*0+180_000),'futures.volume':180_000,'futures.trades':30_000,'news.verified':7_200_000},
  });
  return packet;
+}
+
+export function applyAnalystEvidenceContracts(opinions:AnalystOpinion[],packet:EvidencePacket):{opinions:AnalystOpinion[];eligible:AnalystOpinion[];noDataCount:number} {
+ const annotated=opinions.map(opinion=>{
+  const contract=getAnalystContract(opinion.id);
+  if(!contract||contract.roleType==='GOVERNANCE')return {...opinion,evidenceStatus:'READY' as const,evidenceIds:[]};
+  const missing=contract.requiredEvidence.filter(key=>!packet.records.some(record=>record.key===key&&record.status==='VALID'));
+  const evidenceIds=packet.records.filter(record=>contract.requiredEvidence.includes(record.key as any)&&record.status==='VALID').map(record=>record.id);
+  if(missing.length===0)return {...opinion,evidenceStatus:'READY' as const,evidenceIds,missingEvidence:[]};
+  return {...opinion,direction:'NEUTRAL' as const,score:0,confidence:0,evidenceStatus:'NO_DATA' as const,evidenceIds,missingEvidence:missing,conflicts:[...opinion.conflicts,'Cognitive Core NO_DATA: required evidence unavailable or not source-verified ('+missing.join(', ')+').']};
+ });
+ const eligible=annotated.filter(opinion=>opinion.evidenceStatus==='READY'&&getAnalystContract(opinion.id)?.roleType==='SPECIALIST');
+ return {opinions:annotated,eligible,noDataCount:annotated.filter(opinion=>opinion.evidenceStatus==='NO_DATA').length};
 }
