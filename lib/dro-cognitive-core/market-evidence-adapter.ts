@@ -33,13 +33,13 @@ export function buildMarketEvidencePacket(input:{
  const closedCandles=data.futures.candles.filter(c=>c.closeTime<=now);
  const lastClosed=closedCandles[closedCandles.length-1];
  if(lastClosed&&health(futuresHealth)!=='down'){
-  rows.push({key:'futures.ohlcv',source:'binance-usdm-klines',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:now,value:{open:lastClosed.open,high:lastClosed.high,low:lastClosed.low,close:lastClosed.close,volume:lastClosed.volume,openTime:lastClosed.openTime,closeTime:lastClosed.closeTime},sourceStatus:health(futuresHealth),provenance:['Binance USD-M Futures Kline','Closed candle only']});
-  rows.push({key:'futures.volume',source:'binance-usdm-klines',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:now,value:lastClosed.volume,unit:'base_asset',sourceStatus:health(futuresHealth),provenance:['Volume field from the same closed Futures candle']});
+  rows.push({key:'futures.ohlcv',source:'binance-usdm-klines',providerId:'binance',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:now,value:{open:lastClosed.open,high:lastClosed.high,low:lastClosed.low,close:lastClosed.close,volume:lastClosed.volume,openTime:lastClosed.openTime,closeTime:lastClosed.closeTime},sourceStatus:health(futuresHealth),provenance:['Binance USD-M Futures Kline','Closed candle only']});
+  rows.push({key:'futures.volume',source:'binance-usdm-klines',providerId:'binance',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:now,value:lastClosed.volume,unit:'base_asset',sourceStatus:health(futuresHealth),provenance:['Volume field from the same closed Futures candle']});
  }
  const tradeHealth=health(data.sourceHealth['Binance Futures Trades']);
  const latestTrade=data.futures.trades.filter(t=>validTime(t.time)!==null).sort((a,b)=>b.time-a.time)[0];
  if(latestTrade&&tradeHealth!=='down'){
-  rows.push({key:'futures.trades',source:'binance-usdm-trades',symbol,observedAt:latestTrade.time,receivedAt:now,value:{count:data.futures.trades.length,latestTradeTime:latestTrade.time,latestPrice:latestTrade.price,latestQuantity:latestTrade.quantity},sourceStatus:tradeHealth,provenance:['Binance USD-M recent trades','Timestamp from exchange trade event']});
+  rows.push({key:'futures.trades',source:'binance-usdm-trades',providerId:'binance',symbol,observedAt:latestTrade.time,receivedAt:now,value:{count:data.futures.trades.length,latestTradeTime:latestTrade.time,latestPrice:latestTrade.price,latestQuantity:latestTrade.quantity},sourceStatus:tradeHealth,provenance:['Binance USD-M recent trades','Timestamp from exchange trade event']});
  }
  const newsHealth=input.news.length?'healthy':'down';
  for(const item of input.news.slice(0,30)){
