@@ -1,7 +1,7 @@
 export type EvidenceStatus = 'VALID' | 'DEGRADED' | 'MISSING' | 'STALE' | 'INVALID' | 'DUPLICATE';
 export type EvidenceSourceStatus = 'healthy' | 'degraded' | 'down';
 export type EvidencePacketStatus = 'READY' | 'DEGRADED' | 'BLOCKED';
-export type EvidenceInput<T = unknown> = { key:string; source:string; symbol:string; timeframe?:string; observedAt?:string|number|null; receivedAt?:string|number|null; value:T; unit?:string; sourceStatus?:EvidenceSourceStatus; provenance?:string[] };
+export type EvidenceInput<T = unknown> = { key:string; source:string; symbol:string; timeframe?:string; observedAt:string|number|null; receivedAt:string|number; value:T; unit?:string; sourceStatus:EvidenceSourceStatus; provenance?:string[] };
 export type EvidenceRecord<T = unknown> = { id:string; key:string; source:string; symbol:string; timeframe:string|null; observedAt:string|null; receivedAt:string; ageMs:number|null; value:T|null; unit:string|null; status:EvidenceStatus; confidence:number; reasons:string[]; provenance:string[] };
 export type EvidencePolicy = { requiredKeys?:string[]; maxAgeMsByKey?:Record<string,number>; numericBoundsByKey?:Record<string,{min?:number;max?:number}>; maxFutureSkewMs?:number; nowMs?:number };
 export type EvidencePacket = { version:'dro-evidence-v1'; createdAt:string; symbol:string; timeframe:string|null; status:EvidencePacketStatus; quality:number; coverage:{supplied:number;valid:number;degraded:number;missing:number;stale:number;invalid:number;duplicate:number}; requiredMissing:string[]; records:EvidenceRecord[]; warnings:string[] };
