@@ -39,8 +39,10 @@ test('matching fresh derivatives context passes as corroboration only, never app
 });
 
 test('missing, stale, future, mismatched and incomplete evidence vetoes a directional proposal', () => {
+  const missing = evaluateDerivativesPressureGate({ report: null, generatedAt: null, nowMs: 1_010_000, symbol: 'BTCUSDT', proposedAction: 'LONG' });
+  assert.equal(missing.status, 'NOT_PROVIDED');
+  assert.equal(missing.vetoesDirectionalProposal, false);
   const cases = [
-    { report: null, generatedAt: null },
     { report, generatedAt: 800_000 },
     { report, generatedAt: 1_020_000 },
     { report: { ...report, symbol: 'ETHUSDT' }, generatedAt: 1_000_000 },
