@@ -85,7 +85,7 @@ export type TournamentStrategyResult = {
 export type TournamentReport = {
   version: 'dro-historical-strategy-tournament-v1';
   generatedAt: number;
-  source: { sourceId: string; symbol: string; interval: string; candleCount: number; firstOpenTime: number; lastCloseTime: number };
+  source: { sourceId: string; symbol: string; interval: string; candleCount: number; firstOpenTime: number; lastCloseTime: number; evidenceSources: string[]; evidenceCoveragePct: number };
   execution: { entry: 'NEXT_CANDLE_OPEN'; ambiguousIntrabar: 'STOP_FIRST'; feeBpsPerSide: number; slippageBpsPerSide: number; horizonBars: number; stopAtrMultiple: number; targetAtrMultiple: number };
   partitions: { train: number; validation: number; test: number; purgedTrain: number; purgedValidation: number };
   policy: { selectionUses: 'VALIDATION_ONLY'; testSetIsReportingOnly: true; minimumValidationSamples: number };
@@ -290,7 +290,7 @@ export function runHistoricalStrategyTournament(input:{
     return {strategyId:def.id,status:missing.length?'BLOCKED_MISSING_EVIDENCE':eligible?'EVALUATED':'INSUFFICIENT_VALIDATION',missingEvidence:missing,train,validation,test,selectionScore:score,regimeBreakdown,trades} as TournamentStrategyResult;
   }).sort((a,b)=>(b.selectionScore??-Infinity)-(a.selectionScore??-Infinity)||a.strategyId.localeCompare(b.strategyId));
   return {version:'dro-historical-strategy-tournament-v1',generatedAt:input.now??Date.now(),
-    source:{sourceId:config.sourceId.trim(),symbol:config.symbol.toUpperCase(),interval:config.interval,candleCount:n,firstOpenTime:candles[0].openTime,lastCloseTime:candles[n-1].closeTime},
+    source:{sourceId:config.sourceId.trim(),symbol:config.symbol.toUpperCase(),interval:config.interval,candleCount:n,firstOpenTime:candles[0].openTime,lastCloseTime:candles[n-1].closeTime,evidenceSources:[...new Set([...evidenceMap.values()].map(e=>e.sourceId))].sort(),evidenceCoveragePct:Number((evidenceMap.size/n*100).toFixed(2))},
     execution:{entry:'NEXT_CANDLE_OPEN',ambiguousIntrabar:'STOP_FIRST',feeBpsPerSide:fee,slippageBpsPerSide:slippage,horizonBars:horizon,stopAtrMultiple:stopMult,targetAtrMultiple:targetMult},
     partitions:{train:trainEnd,validation:validationEnd-trainEnd,test:n-validationEnd,purgedTrain:Math.min(horizon+1,Math.max(0,trainEnd-40)),purgedValidation:Math.min(horizon+1,Math.max(0,validationEnd-trainEnd))},
     policy:{selectionUses:'VALIDATION_ONLY',testSetIsReportingOnly:true,minimumValidationSamples:minSamples},results,
