@@ -81,7 +81,7 @@ function validRecord(r:StrategyOutcomeRecord,now:number,limit:number):boolean{
  return Boolean(r.id&&r.strategyId&&r.symbol&&r.interval&&r.regime&&
   Number.isSafeInteger(r.timestamp)&&r.timestamp>=0&&Number.isSafeInteger(r.maturedAt)&&
   r.maturedAt>=r.timestamp&&r.maturedAt<=now&&finite(r.netReturnPct)&&
-  r.netReturnPct>-100&&r.netReturnPct<=limit&&
+  r.netReturnPct>-100&&Math.abs(r.netReturnPct)<=limit&&
   (r.split==='TRAIN'||r.split==='VALIDATION'||r.split==='TEST'));
 }
 export function buildStrategyCompetitionReport(input:{
