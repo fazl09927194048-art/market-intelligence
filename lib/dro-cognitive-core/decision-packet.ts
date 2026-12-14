@@ -4,6 +4,8 @@ import { synthesizeFamilyConsensus } from './family-consensus';
 import { buildCriticReport } from './critic';
 import { verifyCognitiveDecision, type ProposedAction } from './verifier';
 import { assessScenarioCoherence, type ScenarioAssessment, type ScenarioPath } from './scenario-adjudicator';
+import { evaluateDerivativesPressureGate, type DerivativesPressureGate } from './derivatives-pressure-gate';
+import type { DerivativesPressureReport } from './derivatives-pressure-analyzer';
 
 export type CognitiveDecisionPacket = {
  version:'dro-decision-v1';
@@ -21,6 +23,7 @@ export type CognitiveDecisionPacket = {
  analystCount:number;
  governanceStatus:'APPROVED'|'VETOED'|'ABSTAINED';
  abstentionReasons:string[];
+ derivativesPressureGate:DerivativesPressureGate;
 };
 
 function hash(value:string):string {let h=2166136261;for(let i=0;i<value.length;i++)h=Math.imul(h^value.charCodeAt(i),16777619);return(h>>>0).toString(36);}
@@ -36,15 +39,18 @@ export function evaluateCognitiveDecision(input:{
  requiredEvidence?:string[];
  scenarios?:{scenarios:ScenarioPath[];dominant:string};
  nowMs?:number;
+ derivativesPressure?:{report:DerivativesPressureReport;generatedAt:number}|null;
 }):CognitiveDecisionPacket {
  const consensus=synthesizeFamilyConsensus(input.opinions);
  const critic=buildCriticReport(input.opinions,input.packet,consensus);
  const scenarioAssessment=assessScenarioCoherence({scenarios:input.scenarios?.scenarios??[],dominant:input.scenarios?.dominant??'',consensusDirection:consensus.direction,action:input.proposedAction});
  const verification=verifyCognitiveDecision({packet:input.packet,opinions:input.opinions,consensus,critic,scenarioAssessment,action:input.proposedAction,requiredEvidence:input.requiredEvidence});
- const approvedAction:ProposedAction=input.proposedAction!=='NO_TRADE'&&verification.ok&&!critic.veto?input.proposedAction:'NO_TRADE';
+ const derivativesPressureGate=evaluateDerivativesPressureGate({report:input.derivativesPressure?.report??null,generatedAt:input.derivativesPressure?.generatedAt??null,symbol:input.packet.symbol,proposedAction:input.proposedAction,nowMs:input.nowMs});
+ const approvedAction:ProposedAction=input.proposedAction!=='NO_TRADE'&&verification.ok&&!critic.veto&&!derivativesPressureGate.vetoesDirectionalProposal?input.proposedAction:'NO_TRADE';
  const abstentionReasons=[...new Set([
   ...(!verification.ok?verification.checks.filter(x=>!x.passed).map(x=>x.code+': '+x.message):[]),
   ...(critic.veto?critic.challenges.filter(x=>x.severity==='HIGH').map(x=>x.code+': '+x.message):[]),
+  ...(derivativesPressureGate.vetoesDirectionalProposal?derivativesPressureGate.reasons.map(x=>'DERIVATIVES_PRESSURE_VETO: '+x):[]),
   ...(input.proposedAction==='NO_TRADE'?['The proposal is an explicit NO_TRADE abstention.']:[]),
  ])];
  const createdAt=new Date(input.nowMs??Date.now()).toISOString();
@@ -54,6 +60,7 @@ export function evaluateCognitiveDecision(input:{
   proposedAction:input.proposedAction,approvedAction,consensus,critic,scenarioAssessment,verification,
   evidenceIds:input.packet.records.filter(x=>x.status==='VALID').map(x=>x.id),
   analystCount:input.opinions.filter(x=>!['critic','verifier','consensus'].includes(x.id)).length,
+  derivativesPressureGate,
   governanceStatus:approvedAction!=='NO_TRADE'?'APPROVED':input.proposedAction==='NO_TRADE'?'ABSTAINED':verification.veto||critic.veto?'VETOED':'ABSTAINED',
   abstentionReasons,
  };
