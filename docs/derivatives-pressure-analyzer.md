@@ -73,3 +73,21 @@ A passing snapshot is only corroborating context. It does not set directional ap
 bypass the Critic/Verifier/scenario checks, or create orders. If no derivatives snapshot
 is attached, this adapter reports `NOT_PROVIDED`; existing decision behavior is preserved
 until the caller explicitly wires the persisted snapshot into the decision cycle.
+
+
+## Derivatives evidence for specialist analysts
+
+The intelligence cycle now loads the persisted derivatives snapshot before building the
+Evidence Registry packet. It adds separate source-timestamped records for:
+
+- `futures.funding`: persisted Binance funding observations; analyst freshness is 9 hours
+  to accommodate the exchange's funding cadence while remaining bounded.
+- `futures.open_interest_history`: persisted 5m OI observations; analyst freshness is 10 minutes.
+- `futures.liquidations`: recent per-symbol collector-backed forceOrder snapshots; freshness
+  is 30 minutes and provenance explicitly marks the feed as throttled/incomplete.
+
+The Futures, Funding, OI and Liquidation specialist contracts consume only their required
+evidence keys. Missing, stale, wrong-symbol or invalid records make the relevant specialist
+`NO_DATA`, with neutral direction and zero score. A current funding observation is not
+fabricated from the live ticker, and liquidation snapshots are never described as complete
+historical coverage.
