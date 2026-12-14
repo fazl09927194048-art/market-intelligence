@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { selectAdaptiveStrategy, type StrategyContext } from '../lib/dro-cognitive-core/adaptive-strategy-router';
+
+const base:StrategyContext={
+ regime:'TREND_UP',trend:'UP',rsi:61,volatilityHigh:false,volumeExpansion:true,priceOutsideBand:'UPPER',
+ orderBookAvailable:true,orderBookImbalance:.24,tradesAvailable:true,fundingAvailable:true,fundingRate:0.0001,
+ openInterestChangeAvailable:false,liquidationFeedAvailable:false,newsAvailable:true,breakingNews:false,
+ multiTimeframeConflict:false,scenarioDirection:'LONG',riskScore:12,
+};
+
+test('router compares a broad strategy library and selects an evidence-ready contextual match',()=>{
+ const result=selectAdaptiveStrategy({context:base,symbol:'BTCUSDT',interval:'15m'});
+ assert.equal(result.version,'dro-adaptive-strategy-router-v1');
+ assert.equal(result.status,'SELECTED');
+ assert.ok(result.candidates.length>=12);
+ assert.ok(result.selected);
+ assert.equal(result.selected!.readiness,'READY');
+ assert.equal(result.selected!.direction,'LONG');
+ assert.ok(result.selected!.fitScore>=55);
+ assert.equal(result.policy.testSetMayInfluenceSelection,false);
+});
+
+test('missing strategy-specific evidence blocks strategies rather than fabricating readiness',()=>{
+ const result=selectAdaptiveStrategy({context:{...base,orderBookAvailable:false,orderBookImbalance:null,tradesAvailable:false},symbol:'BTCUSDT',interval:'5m'});
+ const liquidity=result.candidates.find(x=>x.id==='liquidity-imbalance')!;
+ const orderflow=result.candidates.find(x=>x.id==='orderflow-confirmation')!;
+ assert.equal(liquidity.readiness,'BLOCKED');
+ assert.ok(liquidity.missingEvidence.includes('order book'));
+ assert.equal(orderflow.readiness,'BLOCKED');
+});
+
+test('critical risk, breaking news, and timeframe conflict force NO_TRADE',()=>{
+ for(const context of [{...base,riskScore:90},{...base,breakingNews:true},{...base,multiTimeframeConflict:true}]){
+  const result=selectAdaptiveStrategy({context,symbol:'BTCUSDT',interval:'15m'});
+  assert.equal(result.status,'NO_TRADE');
+  assert.equal(result.selected,null);
+  assert.ok(result.abstentionReasons.length>0);
+ }
+});
+
+test('validation history is shrunk at low sample size and test-set metrics are never selected',()=>{
+ const history=[
+  {strategyId:'trend-following',regime:'TREND_UP',symbol:'BTCUSDT',interval:'15m',samples:3,validationExpectancyPct:5,validationProfitFactor:4,validationMaxDrawdownPct:1},
+  {strategyId:'trend-following',regime:'TREND_UP',symbol:'BTCUSDT',interval:'15m',samples:100,validationExpectancyPct:99,validationProfitFactor:99,validationMaxDrawdownPct:0,testSetUsedForSelection:true},
+ ];
+ const result=selectAdaptiveStrategy({context:base,symbol:'BTCUSDT',interval:'15m',history});
+ const trend=result.candidates.find(x=>x.id==='trend-following')!;
+ assert.equal(trend.historicalEvidence.samples,3);
+ assert.equal(trend.historicalEvidence.shrinkage,0.091);
+ assert.equal(trend.historicalEvidence.expectancyPct,5);
+});
+
+test('regime and symbol-specific history cannot leak across contexts',()=>{
+ const history=[{strategyId:'trend-following',regime:'TREND_DOWN',symbol:'ETHUSDT',interval:'15m',samples:90,validationExpectancyPct:8,validationProfitFactor:2,validationMaxDrawdownPct:4}];
+ const result=selectAdaptiveStrategy({context:base,symbol:'BTCUSDT',interval:'15m',history});
+ const trend=result.candidates.find(x=>x.id==='trend-following')!;
+ assert.equal(trend.historicalEvidence.samples,0);
+ assert.equal(trend.historicalEvidence.expectancyPct,null);
+});
