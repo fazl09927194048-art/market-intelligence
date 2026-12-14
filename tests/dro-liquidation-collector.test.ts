@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCollectorConfig, signLiquidationBatch } from '../lib/dro-liquidation-collector-config';
+import { parseCollectorConfig, signLiquidationBatch, unwrapAllowedForceOrderEnvelope } from '../lib/dro-liquidation-collector-config';
 
 const env = {
   DRO_LIQUIDATION_SYMBOLS: 'btcusdt, ETHUSDT,btcusdt',
@@ -24,4 +24,11 @@ test('collector signs the exact serialized request body with HMAC-SHA256', () =>
   const raw = '[{"e":"forceOrder"}]';
   assert.match(signLiquidationBatch(raw, 'secret'), /^[a-f0-9]{64}$/);
   assert.notEqual(signLiquidationBatch(raw, 'secret'), signLiquidationBatch(raw + ' ', 'secret'));
+});
+
+test('collector preserves the full Binance envelope required by the ingestion parser', () => {
+  const envelope = { stream: 'btcusdt@forceOrder', data: { e: 'forceOrder', E: 1_800_000_000_000, o: { s: 'BTCUSDT' } } };
+  assert.equal(unwrapAllowedForceOrderEnvelope(envelope, ['BTCUSDT']), envelope);
+  assert.equal(unwrapAllowedForceOrderEnvelope({ data: envelope.data }, ['ETHUSDT']), null);
+  assert.equal(unwrapAllowedForceOrderEnvelope({ data: { e: 'aggTrade', o: { s: 'BTCUSDT' } } }, ['BTCUSDT']), null);
 });
