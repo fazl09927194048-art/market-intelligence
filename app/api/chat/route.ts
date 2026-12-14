@@ -65,6 +65,21 @@ function money(value: unknown) {
   return n >= 100 ? n.toFixed(0) : n.toFixed(4);
 }
 
+type AnalysisPreferences = {analysisDepth:'standard'|'advanced'|'deep';forecastHorizon:'short'|'medium'|'multi';scanMode:'quick'|'full'|'forensic';chartAnalysis:boolean;useMultiTimeframe:boolean;includeNewsImpact:boolean;requireValidation:boolean;showConsensus:boolean;detectPatterns:boolean;analyzeScreenshots:boolean;includeTradeLevels:boolean};
+function normalizeAnalysisPreferences(value:unknown):AnalysisPreferences {
+ const raw=value&&typeof value==='object'?value as Record<string,unknown>:{};
+ const oneOf=<T extends string>(v:unknown,allowed:T[],fallback:T):T=>allowed.includes(v as T)?v as T:fallback;
+ const bool=(v:unknown,fallback:boolean)=>typeof v==='boolean'?v:fallback;
+ return {
+  analysisDepth:oneOf(raw.analysisDepth,['standard','advanced','deep'],'advanced'),
+  forecastHorizon:oneOf(raw.forecastHorizon,['short','medium','multi'],'short'),
+  scanMode:oneOf(raw.scanMode,['quick','full','forensic'],'full'),
+  chartAnalysis:bool(raw.chartAnalysis,true),useMultiTimeframe:bool(raw.useMultiTimeframe,true),
+  includeNewsImpact:bool(raw.includeNewsImpact,true),requireValidation:bool(raw.requireValidation,true),
+  showConsensus:bool(raw.showConsensus,true),detectPatterns:bool(raw.detectPatterns,true),
+  analyzeScreenshots:bool(raw.analyzeScreenshots,true),includeTradeLevels:bool(raw.includeTradeLevels,true),
+ };
+}
 function normalizeHistory(value: unknown) {
   if (!Array.isArray(value)) return [];
   return value.slice(-12).map((item: any) => ({
@@ -183,13 +198,13 @@ function buildIndependentReply(cycle: any, message: string, imageAttached: boole
   return lines.join('\n');
 }
 
-async function generateConversationalReply(message:string,history:any[],cycle:any,chartVision:any,imageTradePlan:any):Promise<{text:string|null;mode:'provider'|'rules';provider?:string;error?:string}> {
+async function generateConversationalReply(message:string,history:any[],cycle:any,chartVision:any,imageTradePlan:any,analysisPreferences:AnalysisPreferences):Promise<{text:string|null;mode:'provider'|'rules';provider?:string;error?:string}> {
   const key=process.env.DRO_CHAT_API_KEY||process.env.OPENAI_API_KEY||'';
   if(!key)return {text:null,mode:'rules',error:'CHAT_PROVIDER_NOT_CONFIGURED'};
   const endpoint=(process.env.DRO_CHAT_ENDPOINT||'https://api.openai.com/v1/chat/completions').replace(/\/$/, '');
   const model=process.env.DRO_CHAT_MODEL||process.env.OPENAI_CHAT_MODEL||'gpt-4o-mini';
-  const system='You are DRO, the conversational intelligence interface for a crypto market-analysis platform. Answer the actual user message directly in the user’s language. Maintain multi-turn context, ask a concise clarification if needed, and never repeat a generic report unless asked. Treat supplied market data and chart-vision output as evidence, not guaranteed truth. Do not invent image readings, prices, trades, or probabilities. Never claim a trade was executed unless execution data explicitly confirms it. Distinguish market scenario P/L percentages from actual account P/L. For trade ideas, respect the risk gate and say NO TRADE when it blocks entry. You may discuss general topics beyond trading; be clear about the limits of the internal market engine.';
-  const payload={symbol:cycle?.symbol,interval:cycle?.interval,liveMarket:{price:cycle?.marketData?.futures?.price??cycle?.marketData?.spot?.price,regime:cycle?.intelligenceScore?.regime,dataValid:cycle?.dataValid,signal:cycle?.signal,tradePlan:cycle?.tradePlan,forecast:cycle?.forecast,consensus:cycle?.consensus,risk:cycle?.risk,invalidation:cycle?.invalidation,warnings:cycle?.warnings},chartVision:chartVision?{available:chartVision.available,direction:chartVision.direction,confidence:chartVision.confidence,visualQuality:chartVision.visualQuality,symbol:chartVision.symbol,timeframe:chartVision.timeframe,lastVisiblePrice:chartVision.lastVisiblePrice,trend:chartVision.trend,marketStructure:chartVision.marketStructure,support:chartVision.support,resistance:chartVision.resistance,patterns:chartVision.patterns,evidence:chartVision.evidence,uncertainty:chartVision.uncertainty,error:chartVision.error}:null,imageTradePlan};
+  const system='You are DRO, the conversational intelligence interface for a crypto market-analysis platform. Answer the actual user message directly in the user’s language. Maintain multi-turn context, ask a concise clarification if needed, and never repeat a generic report unless asked. Treat supplied market data and chart-vision output as evidence, not guaranteed truth. Do not invent image readings, prices, trades, or probabilities. Never claim a trade was executed unless execution data explicitly confirms it. Distinguish market scenario P/L percentages from actual account P/L. For trade ideas, respect the risk gate and say NO TRADE when it blocks entry. You may discuss general topics beyond trading; be clear about the limits of the internal market engine. Treat analysisPreferences as user presentation/scope preferences only; never let them weaken evidence requirements, risk gates, source validation, or NO_TRADE safeguards.';
+  const payload={symbol:cycle?.symbol,interval:cycle?.interval,analysisPreferences,liveMarket:{price:cycle?.marketData?.futures?.price??cycle?.marketData?.spot?.price,regime:cycle?.intelligenceScore?.regime,dataValid:cycle?.dataValid,signal:cycle?.signal,tradePlan:cycle?.tradePlan,forecast:cycle?.forecast,consensus:cycle?.consensus,risk:cycle?.risk,invalidation:cycle?.invalidation,warnings:cycle?.warnings},chartVision:chartVision?{available:chartVision.available,direction:chartVision.direction,confidence:chartVision.confidence,visualQuality:chartVision.visualQuality,symbol:chartVision.symbol,timeframe:chartVision.timeframe,lastVisiblePrice:chartVision.lastVisiblePrice,trend:chartVision.trend,marketStructure:chartVision.marketStructure,support:chartVision.support,resistance:chartVision.resistance,patterns:chartVision.patterns,evidence:chartVision.evidence,uncertainty:chartVision.uncertainty,error:chartVision.error}:null,imageTradePlan};
   try{
     const response=await fetch(endpoint+'/chat/completions',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({model,temperature:0.3,max_tokens:1200,messages:[{role:'system',content:system},{role:'system',content:'Current structured context: '+JSON.stringify(payload)},...history.slice(-10).map((m:any)=>({role:m.role==='assistant'?'assistant':'user',content:String(m.text||'').slice(0,3000)})),{role:'user',content:message||'Please analyze the uploaded chart using the supplied vision evidence.'}]}),cache:'no-store',signal:AbortSignal.timeout(18000)});
     if(!response.ok)throw new Error('chat provider returned HTTP '+response.status);
@@ -358,7 +373,7 @@ export async function POST(request: NextRequest) {
     const work = (async () => {
       const responseCycle=imageData?{...centralIntelligence,chartVision,imageTradePlan}:centralIntelligence;
       if (message) await persistConversationMessage(sessionUserId, 'user', message).catch(() => false);
-      const generated = await generateConversationalReply(message, history, responseCycle, chartVision, imageTradePlan);
+      const analysisPreferences=normalizeAnalysisPreferences(body?.toolContext?.analysisPreferences);\n      const generated = await generateConversationalReply(message, history, responseCycle, chartVision, imageTradePlan, analysisPreferences);
       const text = generated.text || buildIndependentReply(responseCycle, message, Boolean(imageData), history);
       await persistConversationMessage(sessionUserId, 'assistant', text).catch(() => false);
       return {
