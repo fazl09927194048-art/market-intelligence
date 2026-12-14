@@ -213,3 +213,30 @@ export async function loadStoredHistoricalFuturesOpenInterest(input: {
     endTime: Number(row.end_time), period: String(row.period) }));
   return { configured: true as const, points, coverage };
 }
+
+
+/** Verifies that stored ingestion receipts cover the requested OI time window.
+ * This is archive-ingestion coverage, not proof that Binance emits a point every period.
+ */
+export function hasCompleteOpenInterestCoverage(
+  coverage: OpenInterestCoverage[],
+  startTime: number,
+  endTime: number,
+  period = '5m',
+): boolean {
+  if (!Number.isSafeInteger(startTime) || !Number.isSafeInteger(endTime) ||
+      startTime < 0 || endTime <= startTime) return false;
+  const intervals = coverage
+    .filter(x => x.period === period && Number.isSafeInteger(x.startTime) &&
+      Number.isSafeInteger(x.endTime) && x.endTime > x.startTime)
+    .map(x => ({ startTime: x.startTime, endTime: x.endTime }))
+    .sort((a, b) => a.startTime - b.startTime);
+  let coveredUntil = startTime;
+  for (const interval of intervals) {
+    if (interval.endTime <= coveredUntil) continue;
+    if (interval.startTime > coveredUntil) return false;
+    coveredUntil = Math.max(coveredUntil, interval.endTime);
+    if (coveredUntil >= endTime) return true;
+  }
+  return false;
+}
