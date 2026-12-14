@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runHistoricalStrategyTournament, type TournamentCandle } from '../lib/dro-cognitive-core/historical-strategy-tournament';
+import { runHistoricalStrategyTournament, toStrategyOutcomeRecords, type TournamentCandle } from '../lib/dro-cognitive-core/historical-strategy-tournament';
 
 function sampleCandles(count=360):TournamentCandle[]{
   const rows:TournamentCandle[]=[];
@@ -59,4 +59,14 @@ test('holdout test trades are reported separately and never used to calculate se
     if(row.status==='EVALUATED')assert.equal(typeof row.selectionScore,'number');
     else assert.equal(row.selectionScore,null);
   }
+});
+
+
+test('tournament exports stable matured outcomes with explicit chronological split labels',()=>{
+  const report=runHistoricalStrategyTournament({candles:sampleCandles(),config,now:2_000_000_000_000});
+  const records=toStrategyOutcomeRecords(report);
+  assert.ok(records.every(row=>row.id&&row.maturedAt>=row.timestamp));
+  assert.ok(records.every(row=>row.split==='TRAIN'||row.split==='VALIDATION'||row.split==='TEST'));
+  assert.ok(records.every(row=>row.netReturnPct>-100&&Number.isFinite(row.netReturnPct)));
+  assert.equal(records.length,report.results.reduce((sum,row)=>sum+row.trades.length,0));
 });
