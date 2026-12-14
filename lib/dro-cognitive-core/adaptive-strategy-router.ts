@@ -101,7 +101,7 @@ export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:str
   const selectionScore=clamp(regimeFit+historyAdjustment-riskPenalty-conflictPenalty-eventPenalty,0,100);
   const direction=ready?d.direction(c):'NEUTRAL';
   const reasons=[...d.why(c),...(samples?[`Validation evidence: ${samples} matured samples; shrinkage ${shrinkage.toFixed(2)}.`]:['No eligible regime-matched validation history; neutral prior retained.']),...(missingEvidence.length?['Missing: '+missingEvidence.join(', ')+'.']:[])];
-  return {id:d.id,name:d.name,family:d.family,direction,fitScore:Math.round(fit),readiness:ready?'READY':'BLOCKED',requiredEvidence:d.requires.map(k=>evidenceName[k]),missingEvidence,reasons,historicalEvidence:{samples,expectancyPct:expectancy,profitFactor:pf,maxDrawdownPct:dd,shrinkage:Number(shrinkage.toFixed(3))},selectionScore:Number(selectionScore.toFixed(2))};
+  return {id:d.id,name:d.name,family:d.family,direction,fitScore:Math.round(fit),readiness:(ready?'READY':'BLOCKED') as 'READY'|'BLOCKED',requiredEvidence:d.requires.map(k=>evidenceName[k]),missingEvidence,reasons,historicalEvidence:{samples,expectancyPct:expectancy,profitFactor:pf,maxDrawdownPct:dd,shrinkage:Number(shrinkage.toFixed(3))},selectionScore:Number(selectionScore.toFixed(2))};
  }).sort((a,b)=>b.selectionScore-a.selectionScore);
  const eligible=candidates.filter(x=>x.readiness==='READY'&&x.fitScore>=minimumFitScore&&x.direction!=='NEUTRAL').sort((a,b)=>b.selectionScore-a.selectionScore);
  const abstentionReasons:string[]=[];
