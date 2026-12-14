@@ -249,6 +249,8 @@ function evaluateBlueprint(input: {
   stopAtrMultiple: number;
   minimumSamples: number;
   maximumDrawdownPct: number;
+  fundingEvents?: HistoricalFundingEvent[];
+  fundingCoverage?: FundingCoverage[];
 }): VariantWalkForwardRow {
   const { blueprint, candles, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct, fundingEvents, fundingCoverage } = input;
   const auxiliary = blueprint.requiredEvidence.filter(x => x !== 'closed_ohlcv');
