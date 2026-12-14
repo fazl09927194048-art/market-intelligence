@@ -71,8 +71,11 @@ export function parseCoinbaseCandles(payload: unknown, granularitySeconds: numbe
 /** Kraken OHLC rows: [time(seconds), open, high, low, close, vwap, volume, count]. */
 export function parseKrakenCandles(payload: unknown, intervalMinutes: number, nowMs: number): Candle[] {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) || !Number.isSafeInteger(intervalMinutes) || intervalMinutes <= 0) return [];
-  const result = payload as Record<string, unknown>;
-  const key = Object.keys(result).find(name => name !== 'last');
+  const envelope = payload as Record<string, unknown>;
+  const result = envelope.result && typeof envelope.result === 'object' && !Array.isArray(envelope.result)
+    ? envelope.result as Record<string, unknown>
+    : envelope;
+  const key = Object.keys(result).find(name => name !== 'last' && name !== 'error');
   const rows = key ? result[key] : null;
   if (!Array.isArray(rows) || rows.length < 2) return [];
   const intervalMs = intervalMinutes * 60_000;
