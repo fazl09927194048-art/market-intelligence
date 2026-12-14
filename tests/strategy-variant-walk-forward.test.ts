@@ -47,7 +47,7 @@ test('walk-forward evaluates all 512 variants and reports independent partitions
   assert.ok(report.results.every(row => row.train.samples >= 0 && row.validation.samples >= 0 && row.test.samples >= 0));
 });
 
-test('a sufficiently supported OHLCV variant can be selected from validation only', () => {
+test('a sufficiently supported OHLCV variant becomes a non-selectable research leader while funding is missing', () => {
   const report = runStrategyVariantWalkForward({
     candles: risingCandles(),
     config,
