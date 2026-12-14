@@ -129,8 +129,16 @@ async function main() {
         // Persist locally before acknowledging receipt into the in-memory queue.
         try { spool?.append(allowedEnvelope); }
         catch (error) {
-          log('spool_write_failed', { message: error instanceof Error ? error.message : 'unknown' });
-          current.close(1013, 'Persistent spool unavailable');
+          // A failed append may have written a partial record. Stop this process rather
+          // than reconnecting with memory/disk queues out of sync; restart recovery will
+          // validate the spool and refuse malformed data instead of silently dropping it.
+          stopped = true;
+          clearInterval(flushTimer);
+          clearInterval(healthTimer);
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          log('spool_write_failed_worker_stopping', { message: error instanceof Error ? error.message : 'unknown' });
+          current.close(1013, 'Persistent spool unavailable; worker stopping');
+          process.exitCode = 1;
           return;
         }
         // API validates the full { stream, data: { e, E, o } } envelope.
