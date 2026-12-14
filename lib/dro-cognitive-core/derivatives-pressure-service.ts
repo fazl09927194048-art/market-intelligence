@@ -33,11 +33,16 @@ export function deriveSynchronizedCandleFlow(
   const recent = candles.slice(-3);
   for (let i = 0; i < recent.length; i++) {
     const candle = recent[i];
-    if (![candle.openTime, candle.closeTime, candle.open, candle.close,
-      candle.quoteVolume, candle.takerBuyQuoteVolume].every(Number.isFinite) ||
+    if (![candle.openTime, candle.closeTime, candle.open, candle.high, candle.low, candle.close,
+      candle.volume, candle.quoteVolume, candle.trades, candle.takerBuyBaseVolume,
+      candle.takerBuyQuoteVolume].every(Number.isFinite) ||
       !Number.isSafeInteger(candle.openTime) || !Number.isSafeInteger(candle.closeTime) ||
-      candle.open <= 0 || candle.close <= 0 || candle.quoteVolume <= 0 ||
-      candle.takerBuyQuoteVolume < 0 || candle.takerBuyQuoteVolume > candle.quoteVolume ||
+      !Number.isSafeInteger(candle.trades) || candle.openTime % FIVE_MINUTES !== 0 ||
+      candle.open <= 0 || candle.close <= 0 || candle.high < Math.max(candle.open, candle.close) ||
+      candle.low > Math.min(candle.open, candle.close) || candle.high < candle.low ||
+      candle.volume < 0 || candle.quoteVolume <= 0 || candle.trades < 0 ||
+      candle.takerBuyBaseVolume < 0 || candle.takerBuyBaseVolume > candle.volume + 1e-10 ||
+      candle.takerBuyQuoteVolume < 0 || candle.takerBuyQuoteVolume > candle.quoteVolume + 1e-8 ||
       candle.closeTime >= now || candle.closeTime !== candle.openTime + FIVE_MINUTES - 1 ||
       (i > 0 && candle.openTime - recent[i - 1].openTime !== FIVE_MINUTES)) return null;
   }
