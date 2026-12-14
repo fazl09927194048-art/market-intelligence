@@ -262,7 +262,6 @@ function evaluateBlueprint(input: {
   let purgedTrainSignals = 0, purgedValidationSignals = 0;
   const closes = candles.map(c => c.close);
   const warmup = Math.max(40, blueprint.parameters.slowPeriod + 2);
-  let purgedTrainSignals = 0, purgedValidationSignals = 0;
   for (let i = warmup; i < candles.length - horizon - 1; i++) {
     if (i < nextAllowed) continue;
     const split: Split = i < boundaries.trainEnd ? 'TRAIN' : i < boundaries.validationEnd ? 'VALIDATION' : 'TEST';
