@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 /**
@@ -7,12 +7,14 @@ import { dirname } from 'node:path';
  */
 export class JsonlLiquidationSpool {
   private entryCount = 0;
+  private fileBytes = 0;
 
   constructor(private readonly filePath: string, private readonly maxEntries = 20_000) {
     if (!filePath || !filePath.startsWith('/')) throw new Error('Spool file path must be absolute.');
     mkdirSync(dirname(filePath), { recursive: true, mode: 0o700 });
     if (!existsSync(filePath)) writeFileSync(filePath, '', { mode: 0o600 });
     this.entryCount = this.load().length;
+    this.fileBytes = statSync(this.filePath).size;
   }
 
   load(): unknown[] {
@@ -29,22 +31,26 @@ export class JsonlLiquidationSpool {
   }
 
   append(value: unknown): void {
-    const currentBytes = readFileSync(this.filePath).byteLength;
     const line = JSON.stringify(value);
-    if (currentBytes + Buffer.byteLength(line) + 1 > 64 * 1024 * 1024) {
+    const addedBytes = Buffer.byteLength(line) + 1;
+    if (this.fileBytes + addedBytes > 64 * 1024 * 1024) {
       throw new Error('Persistent liquidation spool reached its 64 MiB safety limit.');
     }
     if (this.entryCount >= this.maxEntries) throw new Error('Persistent liquidation spool reached its event capacity.');
     appendFileSync(this.filePath, line + '\n', { mode: 0o600 });
     this.entryCount++;
+    this.fileBytes += addedBytes;
   }
 
   acknowledge(count: number): void {
     if (!Number.isSafeInteger(count) || count < 0) throw new Error('Invalid spool acknowledgement count.');
-    const remaining = this.load().slice(count);
+    const current = this.load();
+    if (count > current.length) throw new Error('Spool acknowledgement exceeds queued event count.');
+    const remaining = current.slice(count);
     const temporary = this.filePath + '.tmp';
     writeFileSync(temporary, remaining.map(value => JSON.stringify(value)).join('\n') + (remaining.length ? '\n' : ''), { mode: 0o600 });
     renameSync(temporary, this.filePath);
     this.entryCount = remaining.length;
+    this.fileBytes = statSync(this.filePath).size;
   }
 }
