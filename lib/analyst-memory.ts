@@ -24,7 +24,7 @@ export async function initializePersistentMemory(){
   return hydrationPromise;
 }
 
-export function remember(record:Omit<AnalystMemoryRecord,'id'|'timestamp'>){const item={...record,id:hashId(`${record.analystId}:${record.kind}:${record.summary}`),timestamp:new Date().toISOString()};records.push(item);if(records.length>MAX_RECORDS)records.splice(0,records.length-MAX_RECORDS);void persist(item);return item;}
+export function remember(record:Omit<AnalystMemoryRecord,'id'|'timestamp'>&{id?:string;timestamp?:string}){const item={...record,id:record.id??hashId(`${record.analystId}:${record.kind}:${record.summary}`),timestamp:record.timestamp??new Date().toISOString()};records.push(item);if(records.length>MAX_RECORDS)records.splice(0,records.length-MAX_RECORDS);void persist(item);return item;}
 export function rememberAnalystOpinions(symbol:string,regime:string,opinions:AnalystOpinion[],entryPrice?:number,interval='15m',pathStartAt?:number){
   const now=Date.now();
   for(const o of opinions){
@@ -117,10 +117,10 @@ export function recordStrategyOutcome(input:{
   if(!input.strategyId.trim()||!input.symbol.trim()||!input.regime.trim()||!input.interval.trim()||
      !input.sourceId.trim()||!Number.isSafeInteger(at)||at<0||!Number.isSafeInteger(maturedAt)||maturedAt<at||
      !Number.isFinite(input.netReturnPct)||input.netReturnPct<=-100||Math.abs(input.netReturnPct)>50||
-     (input.tradeId!==undefined&&!input.tradeId.trim()))return null;
+     (input.tradeId!==undefined&&(!input.tradeId.trim()||input.tradeId.length>512)))return null;
   const tradeTag=input.tradeId ? 'tournamentTradeId:'+input.tradeId : null;
   if(tradeTag&&records.some(r=>r.kind==='OUTCOME'&&r.evidence.includes(tradeTag)))return null;
-  return remember({analystId:'strategy:'+input.strategyId,kind:'OUTCOME',symbol:input.symbol.toUpperCase(),regime:input.regime,
+  return remember({id:input.tradeId?`strategy-outcome:${input.tradeId}`:undefined,analystId:'strategy:'+input.strategyId,kind:'OUTCOME',symbol:input.symbol.toUpperCase(),regime:input.regime,
     summary:'STRATEGY '+input.strategyId+' '+input.split+': '+input.netReturnPct.toFixed(5)+'% net ['+input.sourceId+']'+(input.tradeId?' trade:'+input.tradeId:''),
     evidence:['strategyId:'+input.strategyId,'split:'+input.split,'interval:'+input.interval,
       'sourceId:'+input.sourceId,'sourceTimestamp:'+at,'maturedAt:'+maturedAt,...(tradeTag?[tradeTag]:[])],
