@@ -71,7 +71,7 @@ export type VariantWalkForwardReport = {
   source: { sourceId: string; symbol: string; interval: string; candleCount: number };
   partitions: { trainCandles: number; validationCandles: number; testCandles: number; purgedTrainSignals: number; purgedValidationSignals: number };
   execution: { entry: 'NEXT_CANDLE_OPEN'; ambiguousIntrabar: 'STOP_FIRST'; horizonBars: number; feeBpsPerSide: number; slippageBpsPerSide: number; stopAtrMultiple: number };
-  policy: { totalVariants: number; validationOnlySelection: true; testSetReportingOnly: true; minimumValidationSamples: number; maximumDrawdownPct: number };
+  policy: { totalVariants: number; validationOnlySelection: true; testSetReportingOnly: true; minimumValidationSamples: number; maximumDrawdownPct: number; confidenceZScore: number; multipleComparisonCorrection: 'BONFERRONI_512_VARIANTS' };
   status: 'FUNDING_COSTS_INCOMPLETE' | 'NO_VALIDATED_VARIANT';
   selected: null;
   researchLeader: VariantWalkForwardRow | null;
@@ -84,6 +84,8 @@ type Trade = VariantWalkForwardRow['trades'][number];
 const finite = (n: number) => Number.isFinite(n);
 const positive = (n: number) => finite(n) && n > 0;
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+// One-sided family-wise alpha ~= 0.05 across 512 candidate variants.
+const MULTIPLE_TEST_Z = 3.72;
 
 function validateCandles(candles: VariantCandle[], now: number): void {
   if (candles.length < 180) throw new Error('At least 180 closed candles are required for variant walk-forward evaluation.');
@@ -228,7 +230,7 @@ function calculateMetrics(trades: Trade[]): VariantMetrics {
     profitFactor: grossLosses > 0 ? Number((grossWins / grossLosses).toFixed(5)) : grossWins > 0 ? null : 0,
     maxDrawdownPct: Number(drawdown.toFixed(5)),
     standardErrorPct: standardError === null ? null : Number(standardError.toFixed(6)),
-    expectancyLowerBoundPct: standardError === null ? null : Number((mean - 1.96 * standardError).toFixed(6)),
+    expectancyLowerBoundPct: standardError === null ? null : Number((mean - MULTIPLE_TEST_Z * standardError).toFixed(6)),
   };
 }
 
@@ -381,7 +383,8 @@ export function runStrategyVariantWalkForward(input: {
     execution: { entry: 'NEXT_CANDLE_OPEN', ambiguousIntrabar: 'STOP_FIRST', horizonBars: horizon,
       feeBpsPerSide: fee, slippageBpsPerSide: slippage, stopAtrMultiple },
     policy: { totalVariants: DRO_STRATEGY_LIBRARY.length, validationOnlySelection: true, testSetReportingOnly: true,
-      minimumValidationSamples: minimumSamples, maximumDrawdownPct },
+      minimumValidationSamples: minimumSamples, maximumDrawdownPct, confidenceZScore: MULTIPLE_TEST_Z,
+      multipleComparisonCorrection: 'BONFERRONI_512_VARIANTS' },
     status: researchLeader ? 'FUNDING_COSTS_INCOMPLETE' : 'NO_VALIDATED_VARIANT',
     selected: null,
     researchLeader,
