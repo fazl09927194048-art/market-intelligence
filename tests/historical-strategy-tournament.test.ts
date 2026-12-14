@@ -15,7 +15,7 @@ function sampleCandles(count=360):TournamentCandle[]{
   }
   return rows;
 }
-const config={symbol:'BTCUSDT',interval:'1m',minimumValidationSamples:2};
+const config={sourceId:'binance-usdm-futures',symbol:'BTCUSDT',interval:'1m',minimumValidationSamples:2};
 
 test('tournament evaluates all twelve named strategies on the same chronological dataset',()=>{
   const report=runHistoricalStrategyTournament({candles:sampleCandles(),config,now:2_000_000_000_000});
@@ -69,4 +69,11 @@ test('tournament exports stable matured outcomes with explicit chronological spl
   assert.ok(records.every(row=>row.split==='TRAIN'||row.split==='VALIDATION'||row.split==='TEST'));
   assert.ok(records.every(row=>row.netReturnPct>-100&&Number.isFinite(row.netReturnPct)));
   assert.equal(records.length,report.results.reduce((sum,row)=>sum+row.trades.length,0));
+});
+
+
+test('future or still-open candles are rejected and source identity is mandatory',()=>{
+  const candles=sampleCandles();
+  assert.throws(()=>runHistoricalStrategyTournament({candles,config,now:candles[200].closeTime}),/Malformed/);
+  assert.throws(()=>runHistoricalStrategyTournament({candles,config:{...config,sourceId:' '},now:2_000_000_000_000}),/source/i);
 });
