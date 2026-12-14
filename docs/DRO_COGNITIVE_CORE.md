@@ -83,3 +83,20 @@ This is a conservative first integration. It can increase `NO TRADE` frequency u
 - Local receipt timestamps implausibly ahead of packet creation time are INVALID. Invalid receipt timestamps remain null in the record rather than being replaced with a synthetic timestamp.
 - Each specialist's declared `maxAgeMs` is enforced when its required evidence is checked. A candle may be acceptable for a slower-horizon analyst while being too old for a fast-horizon analyst; the shared packet freshness threshold cannot silently override the stricter contract.
 - Regression tests cover delayed decision processing, future receipt timestamps and different freshness budgets for Trend versus Swing.
+
+
+## Independent venue validation — 14 December 2026
+
+The first multi-provider market-data increment adds Coinbase Exchange and Kraken public OHLC endpoints as independent USD-quoted Spot reference venues.
+
+- Coinbase candle rows are parsed using the exchange field order; Kraken's result envelope is unwrapped and its final still-forming OHLC row is excluded.
+- Both parsers reject malformed timestamps, non-finite/non-positive prices, negative volume, invalid OHLC ranges and candles that have not closed at decision time.
+- The adapter records each venue under its own provider identity, source endpoint, exchange observation time, local receipt time, quote currency, market type and provenance.
+- These records are explicitly USD_reference_spot_candle. They are not relabeled as Binance Futures data and are never substituted for Futures execution prices.
+- The Cognitive Core can now see three genuinely distinct venue identities when Binance Futures, Coinbase Spot and Kraken Spot are all healthy. If either independent venue is unavailable, the source-diversity gate continues to veto directional approval.
+- Two independent USD Spot reference venues that disagree by more than 2.00% trigger the high-severity CROSS_VENUE_PRICE_DIVERGENCE critic challenge and veto.
+- Independent venue requests are cached for 10 seconds and concurrent requests for the same symbol/timeframe are deduplicated to reduce rate-limit pressure. Evidence freshness is still measured from the exchange candle close timestamp, not from cache receipt time.
+
+The first supported reference timeframes are 1m, 5m, 15m, 1h, 4h and 1d. Symbols must have a USDT quote on the requested instrument; reference feeds are mapped to the corresponding USD product/pair. Unsupported pairs/timeframes remain unavailable rather than being approximated.
+
+This is cross-venue validation, not yet full independent multi-source Futures coverage. Funding, OI history, synchronized order books, liquidations and verified news remain separate work items.
