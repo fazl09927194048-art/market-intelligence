@@ -70,7 +70,8 @@ test('adds Coinbase and Kraken as separate provider identities without relabelin
   const packet = buildMarketEvidencePacket({ data: base, technical: {} as any, news: [], scenarios: [], symbol: 'BTCUSDT', timeframe: '1m', nowMs: now });
   const independent = packet.records.filter(record => record.key === 'cross_venue.ohlcv' && record.status === 'VALID');
   assert.deepEqual(independent.map(record => record.providerId).sort(), ['bybit', 'coinbase', 'kraken', 'okx']);
-  assert.ok(independent.every(record => record.unit === 'USD_reference_spot_candle'));
+  assert.ok(independent.filter(record => record.providerId === 'coinbase' || record.providerId === 'kraken').every(record => record.unit === 'USD_reference_spot_candle'));
+  assert.ok(independent.filter(record => record.providerId === 'bybit' || record.providerId === 'okx').every(record => record.unit === 'USDT_reference_spot_candle'));
   assert.ok(independent.every(record => record.provenance.some(item => item.includes('not a Futures execution price'))));
 });
 
