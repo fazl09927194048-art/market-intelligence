@@ -68,7 +68,7 @@ export function parseHistoricalOpenInterestPoint(
   return { symbol, period, timestamp, sumOpenInterest, sumOpenInterestValue };
 }
 async function ensureSchema(db: Pool) {
-  if (!schemaPromise) schemaPromise = db.query(\`
+  if (!schemaPromise) schemaPromise = db.query(`
     CREATE TABLE IF NOT EXISTS dro_historical_futures_open_interest (
       source_id TEXT NOT NULL, source_version TEXT NOT NULL, symbol TEXT NOT NULL,
       period TEXT NOT NULL, timestamp BIGINT NOT NULL,
@@ -86,7 +86,7 @@ async function ensureSchema(db: Pool) {
       PRIMARY KEY (source_id, symbol, period, start_time, end_time),
       CHECK (end_time > start_time)
     );
-  \`).then(() => undefined).catch(error => { schemaPromise = null; throw error; });
+  `).then(() => undefined).catch(error => { schemaPromise = null; throw error; });
   await schemaPromise;
 }
 export async function fetchHistoricalFuturesOpenInterest(input: {
