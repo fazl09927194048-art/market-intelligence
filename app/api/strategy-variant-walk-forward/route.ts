@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { checkLearningWriteAccess } from '@/lib/learning-auth';
 import { consumeRateLimit, tooLarge } from '@/lib/request-guard';
 import { loadStoredHistoricalFuturesCandles } from '@/lib/historical-futures-data';
+import { loadStoredHistoricalFuturesFunding } from '@/lib/historical-futures-funding';
 import { runStrategyVariantWalkForward } from '@/lib/dro-cognitive-core/strategy-variant-walk-forward';
 
 export const dynamic = 'force-dynamic';
@@ -66,6 +67,11 @@ export async function POST(request: Request) {
     );
     const candles = stored.candles.map(({ quoteVolume: _quoteVolume, trades: _trades,
       takerBuyBaseVolume: _takerBuyBaseVolume, takerBuyQuoteVolume: _takerBuyQuoteVolume, ...candle }) => candle);
+    const funding = await loadStoredHistoricalFuturesFunding({
+      symbol,
+      startTime: candles[0].openTime,
+      endTime: candles[candles.length - 1].closeTime,
+    });
     const report = runStrategyVariantWalkForward({
       candles,
       now,
@@ -77,6 +83,8 @@ export async function POST(request: Request) {
         minimumValidationSamples: 30,
         feeBpsPerSide: 5,
         slippageBpsPerSide: 2,
+        fundingEvents: funding.events,
+        fundingCoverage: funding.coverage,
       },
     });
     return NextResponse.json({
@@ -85,7 +93,9 @@ export async function POST(request: Request) {
       sourceHealth: { 'Persisted Binance USD-M Futures OHLCV': 'healthy' },
       liveOrdersCreated: false,
       selectionEnabled: false,
-      selectionBlockedReason: 'HISTORICAL_FUNDING_COSTS_NOT_INCLUDED',
+      selectionBlockedReason: report.funding.coverageComplete
+        ? 'INDEPENDENT_TEST_REVIEW_AND_EXECUTION_GOVERNANCE_REQUIRED'
+        : 'HISTORICAL_FUNDING_COVERAGE_INCOMPLETE',
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     const malformedJson = error instanceof SyntaxError;
