@@ -17,9 +17,23 @@ The evaluator currently has executable OHLCV signal implementations for trend-fo
 - TEST metrics are reporting-only and cannot affect the validation research leader.
 - The validation lower confidence bound uses a conservative one-sided Bonferroni correction across all 512 catalogue variants (z = 3.72), reducing winner's-curse risk from testing many parameter combinations.
 
-## Funding limitation is an intentional hard gate
+## Historical funding archive and hard gates
 
-Historical funding payments are not yet stored or charged in this evaluator. Therefore it never returns an actionable `selected` strategy: `selected` is always null and `selectionScore` is always null. It may expose a `researchLeader` and `researchScore` based only on validation as a diagnostic, with `historical_funding_costs` listed as missing evidence. This is not a trading recommendation and must not be connected to live execution.
+`lib/historical-futures-funding.ts` retrieves Binance USD-M `/fapi/v1/fundingRate` events with bounded pagination, validates symbol, event timestamp, rate and mark price, and persists the source identity/version plus an idempotent `(source, symbol, fundingTime)` key. Requested time windows are recorded as coverage only after pagination completes; an event cap cannot silently mark a partial archive as complete.
+
+POST `/api/historical-data/funding/ingest` uses the existing learning-write token, request-size guard, rate limit and PostgreSQL requirement. Example body:
+
+```json
+{
+  "symbol": "BTCUSDT",
+  "startTime": 1700000000000,
+  "endTime": 1700600000000
+}
+```
+
+The evaluator loads archived events and coverage for the candle window. Funding cash flow uses each event's mark price and unit entry notional: positive rates mean longs pay and shorts receive; negative rates reverse the flow. Events are charged on `(entryTime, exitTime]` (entry-exclusive, exit-inclusive). If any simulated trade interval lacks archived coverage, its displayed return is provisional before funding and the variant is disqualified from research ranking. Missing funding intervals are never silently accepted as zero-cost results.
+
+Even when funding coverage is complete, `selected` remains null and `selectionScore` remains null. Independent TEST review and execution-governance checks are still required before any final selection. This is not a trading recommendation and is not connected to live execution.
 
 ## Protected API
 
@@ -40,10 +54,10 @@ The endpoint accepts 180 to 10,000 persisted, fully closed Futures candles, is r
 
 ## Next steps
 
-1. Implement historical funding-rate ingestion and coverage validation.
-2. Apply side-aware funding cash flows to each trade using event timestamps and mark prices.
-3. Add per-variant persistence with immutable source identity and idempotent trade IDs.
-4. Enable final selection only after funding coverage, cost assumptions and independent TEST review pass.
-5. Expand to synchronized historical OI, liquidations, order book, verified news and multi-timeframe archives.
+1. Add automated coverage monitoring and scheduled backfills for the funding archive.
+2. Add synchronized historical open interest, liquidations, order book, verified news and multi-timeframe archives.
+3. Add realistic fill, spread, partial-fill and fee-tier models, then independently review TEST results.
+4. Add per-variant result persistence with immutable dataset fingerprints and reproducible run IDs.
+5. Keep final selection and live execution disabled until the full evidence and governance gates pass.
 
 CI and a production deployment must pass before the API is considered available on the live website.
