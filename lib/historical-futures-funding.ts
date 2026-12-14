@@ -66,7 +66,7 @@ export function validateFundingWindow(input: {
 }
 
 async function ensureSchema(db: Pool) {
-  if (!schemaPromise) schemaPromise = db.query(\`
+  if (!schemaPromise) schemaPromise = db.query(`
     CREATE TABLE IF NOT EXISTS dro_historical_futures_funding (
       source_id TEXT NOT NULL,
       source_version TEXT NOT NULL,
@@ -91,7 +91,7 @@ async function ensureSchema(db: Pool) {
     );
     CREATE INDEX IF NOT EXISTS dro_historical_futures_funding_coverage_idx
       ON dro_historical_futures_funding_coverage (symbol, start_time, end_time);
-  \`).then(() => undefined).catch(error => { schemaPromise = null; throw error; });
+  `).then(() => undefined).catch(error => { schemaPromise = null; throw error; });
   await schemaPromise;
 }
 
