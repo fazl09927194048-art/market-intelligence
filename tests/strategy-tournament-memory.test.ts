@@ -43,3 +43,16 @@ test('invalid maturity ordering and missing provenance are rejected',async()=>{
   assert.equal(result2.duplicates,0);
   assert.equal(result2.rejected,1);
 });
+
+
+test('different tournament trades with identical returns retain unique memory identities',async()=>{
+  const first={...outcome,id:tradeId+':first'};
+  const second={...outcome,id:tradeId+':second'};
+  const result=await recordStrategyTournamentOutcomes([first,second],sourceId);
+  assert.equal(result.recorded,2);
+  const rows=getAnalystMemory('strategy:'+strategyId,20);
+  assert.notEqual(
+    rows.find(row=>row.evidence.includes('tournamentTradeId:'+first.id))?.id,
+    rows.find(row=>row.evidence.includes('tournamentTradeId:'+second.id))?.id,
+  );
+});
