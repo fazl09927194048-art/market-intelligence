@@ -84,6 +84,11 @@ export function validateHistoricalFuturesWindow(input: {
     if (date.getUTCDate() !== 1 || date.getUTCHours() || date.getUTCMinutes() || date.getUTCSeconds() || date.getUTCMilliseconds()) {
       throw new Error('Monthly history must start at a UTC month boundary.');
     }
+  } else if (interval === '1w') {
+    // Binance weekly candles open on Monday 00:00 UTC; Unix epoch began on Thursday.
+    if ((input.startTime + 3 * 86_400_000) % duration !== 0) {
+      throw new Error('Weekly history must start at a Monday UTC candle boundary.');
+    }
   } else if (input.startTime % duration !== 0) {
     throw new Error('Historical start time must align to the UTC candle boundary.');
   }
