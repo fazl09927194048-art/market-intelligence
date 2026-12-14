@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCandleObservation, parseOpenInterestObservation, parseOrderBookLevel } from '../lib/market-advanced';
+import { parseCandleObservation, parseOpenInterestObservation, parseOrderBookLevel, selectPrimaryMicrostructure } from '../lib/market-advanced';
 
 test('uses the exchange observation timestamp for open interest', () => {
   const observedAt = 1_797_120_000_000;
@@ -45,4 +45,14 @@ test('requires strictly positive order-book prices and sizes', () => {
   assert.equal(parseOrderBookLevel(['0', '2']), null);
   assert.equal(parseOrderBookLevel(['-1', '2']), null);
   assert.equal(parseOrderBookLevel(['not-a-price', '2']), null);
+});
+
+test('never substitutes Spot order-book or trades into Futures microstructure', () => {
+  const spot = { price: 100, candles: [], orderBook: { bids: [{ price: 99, quantity: 5 }], asks: [{ price: 101, quantity: 4 }], lastUpdateId: 10 }, trades: [{ id: 1, price: 100, quantity: 2, time: 1_797_120_000_000, isBuyerMaker: false }] };
+  const futures = { price: null, candles: [], orderBook: { bids: [], asks: [], lastUpdateId: null }, trades: [], fundingRate: null, fundingTime: null, openInterest: null, openInterestTime: null, liquidations: [] };
+  const selected = selectPrimaryMicrostructure({ spot, futures });
+  assert.equal(selected.complete, false);
+  assert.deepEqual(selected.orderBook, futures.orderBook);
+  assert.deepEqual(selected.trades, []);
+  assert.notDeepEqual(selected.orderBook, spot.orderBook);
 });
