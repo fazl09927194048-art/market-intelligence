@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCoinbaseCandles, parseKrakenCandles } from '../lib/independent-venue-data';
+import { hasIndependentVenueDataRights, parseCoinbaseCandles, parseKrakenCandles } from '../lib/independent-venue-data';
 import { buildMarketEvidencePacket } from '../lib/dro-cognitive-core/market-evidence-adapter';
 import type { AdvancedMarketData } from '../lib/market-advanced';
 
@@ -70,4 +70,12 @@ test('adds Coinbase and Kraken as separate provider identities without relabelin
   assert.deepEqual(independent.map(record => record.providerId).sort(), ['coinbase', 'kraken']);
   assert.ok(independent.every(record => record.unit === 'USD_reference_spot_candle'));
   assert.ok(independent.every(record => record.provenance.some(item => item.includes('not a Futures execution price'))));
+});
+
+test('keeps independent exchange feeds disabled without explicit data-use permissions', () => {
+  assert.equal(hasIndependentVenueDataRights('coinbase', {}), false);
+  assert.equal(hasIndependentVenueDataRights('kraken', {}), false);
+  assert.equal(hasIndependentVenueDataRights('coinbase', { DRO_COINBASE_AI_AND_EXTERNAL_DISPLAY_LICENSE_REFERENCE: '   ' }), false);
+  assert.equal(hasIndependentVenueDataRights('kraken', { DRO_KRAKEN_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE: 'approval-123' }), true);
+  assert.equal(hasIndependentVenueDataRights('coinbase', { DRO_COINBASE_AI_AND_EXTERNAL_DISPLAY_LICENSE_REFERENCE: 'approval-456' }), true);
 });
