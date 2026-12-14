@@ -41,6 +41,8 @@ test('walk-forward evaluates all 512 variants and reports independent partitions
   assert.equal(report.policy.totalVariants, 512);
   assert.equal(report.policy.validationOnlySelection, true);
   assert.equal(report.policy.testSetReportingOnly, true);
+  assert.equal(report.policy.multipleComparisonCorrection, 'BONFERRONI_512_VARIANTS');
+  assert.equal(report.policy.confidenceZScore, 3.72);
   assert.equal(report.partitions.trainCandles + report.partitions.validationCandles + report.partitions.testCandles, 900);
   assert.ok(report.partitions.purgedTrainSignals > 0);
   assert.ok(report.partitions.purgedValidationSignals > 0);
