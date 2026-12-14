@@ -81,7 +81,7 @@ export function synthesizeFamilyConsensus(opinions:AnalystOpinion[]) {
  const totalEffectiveWeight=active.reduce((sum,f)=>sum+f.effectiveWeight,0);
  const weightedMean=totalEffectiveWeight>0?active.reduce((sum,f)=>sum+f.score*f.effectiveWeight,0)/totalEffectiveWeight:0;
  const robustMedian=weightedMedian(active.map(f=>({score:f.score,weight:f.effectiveWeight})));
- const weightedScore=totalEffectiveWeight>0?robustMedian*.65+weightedMean*.35:0;
+ const weightedScore=totalEffectiveWeight>0?(Math.abs(weightedMean)<25?weightedMean:robustMedian*.65+weightedMean*.35):0;
  const directionalWeight=active.reduce((sum,f)=>sum+(f.direction==='NEUTRAL'?0:f.effectiveWeight),0);
  const longWeight=active.filter(f=>f.direction==='LONG').reduce((sum,f)=>sum+f.effectiveWeight,0);
  const shortWeight=active.filter(f=>f.direction==='SHORT').reduce((sum,f)=>sum+f.effectiveWeight,0);
