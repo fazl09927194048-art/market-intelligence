@@ -5,6 +5,7 @@ import {
   futuresIntervalMs,
   parseHistoricalFuturesKline,
   validateHistoricalFuturesWindow,
+  validateHistoricalFuturesCandleBatch,
 } from '../lib/historical-futures-data';
 
 const row=(openTime:number,closeTime:number,open=100,close=101)=>[
@@ -35,6 +36,16 @@ test('historical window requires valid UTC candle boundaries and bounded range',
   assert.throws(()=>validateHistoricalFuturesWindow({symbol:'BTCUSDT',interval:'unsupported',startTime:0,endTime:1000,now:200_000}),/Unsupported/);
   assert.doesNotThrow(()=>validateHistoricalFuturesWindow({symbol:'BTCUSDT',interval:'1w',startTime:345_600_000,endTime:604_800_000,now:1_000_000_000}));
   assert.throws(()=>validateHistoricalFuturesWindow({symbol:'BTCUSDT',interval:'1w',startTime:0,endTime:604_800_000,now:1_000_000_000}),/Monday/);
+});
+
+test('persistence batch validator rejects malformed, overlapping and unclosed candles',()=>{
+  const valid = { openTime:0, closeTime:59_999, open:100, high:102, low:99, close:101,
+    volume:10, quoteVolume:200, trades:10, takerBuyBaseVolume:4, takerBuyQuoteVolume:80 };
+  assert.equal(validateHistoricalFuturesCandleBatch({symbol:'btcusdt',interval:'1m',candles:[valid],now:100_000}).symbol,'BTCUSDT');
+  assert.throws(()=>validateHistoricalFuturesCandleBatch({symbol:'BTCUSDT',interval:'1m',candles:[{...valid,high:100}],now:100_000}),/integrity/);
+  assert.throws(()=>validateHistoricalFuturesCandleBatch({symbol:'BTCUSDT',interval:'1m',candles:[{...valid,closeTime:59_998}],now:100_000}),/boundary/);
+  assert.throws(()=>validateHistoricalFuturesCandleBatch({symbol:'BTCUSDT',interval:'1m',candles:[valid,{...valid,openTime:30_000,closeTime:89_999}],now:100_000}),/integrity/);
+  assert.throws(()=>validateHistoricalFuturesCandleBatch({symbol:'BTCUSDT',interval:'1m',candles:[{...valid,closeTime:100_000}],now:200_000}),/integrity/);
 });
 
 test('history fetcher returns only closed, ordered and contiguous Futures candles',async()=>{
