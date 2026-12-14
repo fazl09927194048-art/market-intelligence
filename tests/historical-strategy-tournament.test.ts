@@ -142,3 +142,15 @@ test('sparse auxiliary evidence cannot unlock an evidence-dependent strategy',()
   assert.equal(funding.status,'BLOCKED_MISSING_EVIDENCE');
   assert.deepEqual(funding.missingEvidence,['fundingRate']);
 });
+
+
+test('tournament report discloses validated auxiliary evidence provenance and coverage',()=>{
+  const candles=sampleCandles();
+  const evidence=candles.map(row=>({
+    openTime:row.openTime,sourceId:'funding-archive-A',observedAt:row.closeTime-1000,
+    receivedAt:row.closeTime+1000,validated:true as const,fundingRate:0.001
+  }));
+  const report=runHistoricalStrategyTournament({candles,config,evidence,now:2_000_000_000_000});
+  assert.deepEqual(report.source.evidenceSources,['funding-archive-A']);
+  assert.equal(report.source.evidenceCoveragePct,100);
+});
