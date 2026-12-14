@@ -40,3 +40,33 @@ Allowed intervals are 1m, 3m, 5m, 15m, 30m, 1h, 2h, 4h, 6h, 8h, 12h, 1d, 3d, 1w 
 ## Interpreting results
 
 A strategy with fewer than 30 Validation trades is not eligible for selection. A blocked strategy lacks the required evidence; it must not be interpreted as a losing strategy. Backtest metrics are historical estimates and do not establish future profitability.
+
+
+## Persistent historical Futures pipeline
+
+Before running a tournament, ingest closed Binance USD-M Futures candles into the configured PostgreSQL database:
+
+`POST /api/historical-data/ingest`
+
+Example (timestamps are Unix milliseconds; the requested end must be in the past):
+
+```bash
+curl -X POST "$DRO_URL/api/historical-data/ingest" \
+  -H "Authorization: Bearer $DRO_LEARNING_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"symbol":"BTCUSDT","interval":"15m","startTime":1760000000000,"endTime":1761000000000}'
+```
+
+The endpoint:
+- Requires the learning-write token in production and a configured `DATABASE_URL`.
+- Accepts UTC-aligned ranges and at most 10,000 candles per request.
+- Fetches Binance USD-M Futures klines in pages, rejects malformed or discontinuous data, and excludes still-forming candles.
+- Stores source ID, source version, Futures market type, OHLCV, quote volume, trade count, taker-buy volumes and ingestion time.
+- Uses a composite key on source, symbol, interval and candle open time, so re-ingestion is idempotent.
+- Does not create exchange orders.
+
+The tournament endpoint now reads the persisted Futures dataset, not an ephemeral Spot fallback or a one-off live candle response. It accepts a limit from 120 to 10,000.
+
+## Important Futures cost limitation
+
+The current history store contains OHLCV and trade-flow aggregates, not historical funding payments. The tournament subtracts configured fee and slippage assumptions but does not subtract funding payments. Its performance and ranking are therefore preliminary research outputs, not fee-complete Futures results and not live strategy authorization. Do not compare these results with realized account P/L until historical funding, fee tier and execution/slippage data are incorporated.
