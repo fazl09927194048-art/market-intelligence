@@ -17,6 +17,8 @@ async function main() {
   let reconnectAttempt = 0;
   let queue: unknown[] = [];
   let flushing = false;
+  let retryNotBefore = 0;
+  let retryCount = 0;
   let lastEventAt = 0;
   let received = 0;
   let rejected = 0;
@@ -24,7 +26,7 @@ async function main() {
   const wsUrl = `wss://fstream.binance.com/stream?streams=${streams.join('/')}`;
 
   async function flush(force = false) {
-    if (flushing || (stopped && !force) || queue.length === 0) return;
+    if (flushing || (stopped && !force) || queue.length === 0 || (!force && Date.now() < retryNotBefore)) return;
     flushing = true;
     try {
       // Keep the batch in the queue until the server confirms durable acceptance.
@@ -47,6 +49,14 @@ async function main() {
         if (!response.ok) {
           const retryable = response.status === 408 || response.status === 429 || response.status >= 500;
           log('ingest_rejected', { status: response.status, retryable, queued: queue.length });
+          if (retryable) {
+            retryCount++;
+            const retryHeader = Number(response.headers.get('retry-after'));
+            const delay = response.status === 429 && Number.isFinite(retryHeader) && retryHeader > 0
+              ? Math.min(120_000, retryHeader * 1_000)
+              : Math.min(60_000, 2_000 * 2 ** Math.min(retryCount, 5));
+            retryNotBefore = Date.now() + delay;
+          }
           if (!retryable) throw new Error(`Ingestion endpoint rejected batch with HTTP ${response.status}; stopping to avoid silent data loss.`);
           return;
         }
@@ -55,11 +65,15 @@ async function main() {
           throw new Error('Ingestion endpoint did not confirm the full batch was durably stored.');
         }
         queue = queue.slice(batch.length);
+        retryCount = 0;
+        retryNotBefore = 0;
         log('batch_persisted', { count: batch.length, remaining: queue.length });
       } finally {
         clearTimeout(timeout);
       }
     } catch (error) {
+      retryCount++;
+      retryNotBefore = Date.now() + Math.min(60_000, 2_000 * 2 ** Math.min(retryCount, 5));
       log('ingest_error', { message: error instanceof Error ? error.message : 'unknown', queued: queue.length });
       if (error instanceof Error && error.message.includes('stopping to avoid')) {
         stopped = true;
