@@ -105,7 +105,7 @@ export default function StrategyLabClient() {
       if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs)throw new Error('Choose a valid historical open-interest time range.');
       if(endMs>=Date.now())throw new Error('The end of the open-interest window must be in the past.');
       if(endMs-startMs>30*86_400_000)throw new Error('Binance historical open-interest data is available only for the latest 30 days. Shorten the selected range.');
-      if(interval==='1m')throw new Error('Binance open-interest statistics do not support 1-minute period. Choose 5m or higher.');
+      if(!['5m','15m','30m','1h','2h','4h','6h','12h','1d'].includes(interval))throw new Error('Binance open-interest statistics support 5m, 15m, 30m, 1h, 2h, 4h, 6h, 12h and 1d only. Choose a supported period.');
       const result=await post('/api/historical-data/open-interest/ingest',{symbol,period:interval,startTime:Math.floor(startMs),endTime:Math.floor(endMs)});
       setOpenInterestIngestion(result);
       setMessage('Historical open-interest observations archived. Missing periods are preserved as missing, never filled with invented values.');
