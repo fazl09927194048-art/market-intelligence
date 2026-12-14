@@ -1,6 +1,6 @@
 import {
-  appendFileSync, chmodSync, closeSync, existsSync, fsyncSync, mkdirSync,
-  openSync, readFileSync, renameSync, statSync, writeFileSync,
+  chmodSync, closeSync, existsSync, fsyncSync, mkdirSync,
+  openSync, readFileSync, renameSync, statSync, writeFileSync, writeSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
 
@@ -59,9 +59,10 @@ export class JsonlLiquidationSpool {
 
     const fd = openSync(this.filePath, 'a', 0o600);
     try {
+      const buffer = Buffer.from(line, 'utf8');
       let offset = 0;
-      while (offset < Buffer.byteLength(line)) {
-        offset += writeSync(fd, line, offset, 'utf8');
+      while (offset < buffer.length) {
+        offset += writeSync(fd, buffer, offset, buffer.length - offset, null);
       }
       fsyncSync(fd);
     } finally {
