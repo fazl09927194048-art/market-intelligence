@@ -17,6 +17,7 @@ It does not return exchange credentials, raw event payloads, collector signature
 - `COVERED` means the archive's persisted ingestion receipts cover the requested time window; it does not prove that the upstream exchange never omitted an event.
 - Liquidation data is explicitly `THROTTLED_SNAPSHOTS_NOT_COMPLETE_HISTORY`. A count of zero means no stored observation was found in the queried window, not that no liquidations occurred.
 - A missing or stale synchronized candle-flow sample is unavailable evidence, not neutral market pressure.
+- Derivatives setup analysis requires the latest OI observation to be no older than 10 minutes and the latest funding observation to be no older than 9 hours. These freshness budgets are stricter than the archive query windows; a complete receipt window does not make an old observation fresh.
 - A source marked healthy is not a trade signal, profitability estimate, or execution-readiness certification.
 - The UI refreshes every 60 seconds. Manual refreshes share the same process-local API rate limit. This limit is a load-shedding safeguard, not a global per-user quota.
 
