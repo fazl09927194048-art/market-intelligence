@@ -235,6 +235,38 @@ export function splitWalkForward<T>(
     validationEnd:times[validationEnd-1]??null, testEnd:times.at(-1)??null };
 }
 
+
+export type PurgedWalkForwardSplit<T> = WalkForwardSplit<T> & {
+  purgedTrain: number;
+  purgedValidation: number;
+};
+
+/**
+ * Chronological walk-forward split with label-overlap purging.
+ * Rows whose outcome window reaches into the next partition are removed from
+ * the earlier partition, preventing overlapping forecast horizons from leaking.
+ */
+export function splitPurgedWalkForward<T>(
+  rows: T[],
+  timestampOf: (row: T) => number,
+  labelEndOf: (row: T) => number,
+  ratios = { train: 0.6, validation: 0.2, test: 0.2 },
+): PurgedWalkForwardSplit<T> {
+  const base=splitWalkForward(rows,timestampOf,ratios);
+  const validationStart=timestampOf(base.validation[0]);
+  const testStart=timestampOf(base.test[0]);
+  const train=base.train.filter(row=>Number.isFinite(labelEndOf(row))&&labelEndOf(row)<validationStart);
+  const validation=base.validation.filter(row=>Number.isFinite(labelEndOf(row))&&labelEndOf(row)<testStart);
+  if(!train.length||!validation.length||!base.test.length)
+    throw new Error('Purging removed an entire partition; more observations or shorter horizons are required.');
+  return {...base,train,validation,test:base.test,
+    trainEnd:timestampOf(train[train.length-1]),
+    validationEnd:timestampOf(validation[validation.length-1]),
+    testEnd:timestampOf(base.test[base.test.length-1]),
+    purgedTrain:base.train.length-train.length,
+    purgedValidation:base.validation.length-validation.length};
+}
+
 export function summarizeNetReturns(returns: number[]) {
   const valid=returns.filter(Number.isFinite);
   if(valid.length!==returns.length) throw new Error('Returns must all be finite.');
