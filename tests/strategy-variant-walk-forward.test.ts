@@ -89,6 +89,28 @@ test('changing only sealed TEST candles cannot change the validation research le
   assert.equal(b.selected, null);
 });
 
+test('archived funding mark-price cash flows change simulated net returns', () => {
+  const candles = risingCandles();
+  const fundedCoverage = [{ startTime: 0, endTime: 900 * 60_000 }];
+  const baseline = runStrategyVariantWalkForward({
+    candles, config: { ...config, fundingCoverage: fundedCoverage }, now: 2_000_000_000_000,
+  });
+  const trend = baseline.results.find(row => row.family === 'trend-following' && row.trades.length > 0)!;
+  const fundingEvents = [...new Set(trend.trades.map(trade => trade.exitAt))].map(fundingTime => ({
+    symbol: 'BTCUSDT', fundingTime, fundingRate: 0.001, markPrice: 100,
+  }));
+  const withFunding = runStrategyVariantWalkForward({
+    candles,
+    config: { ...config, fundingCoverage: fundedCoverage, fundingEvents },
+    now: 2_000_000_000_000,
+  });
+  const fundedTrend = withFunding.results.find(row => row.strategyId === trend.strategyId)!;
+  assert.ok(fundedTrend.trades.some(trade => trade.fundingReturnPct !== null && trade.fundingReturnPct < 0));
+  const baselineTrade = trend.trades.find(trade => trade.exitAt === fundingEvents[0].fundingTime)!;
+  const fundedTrade = fundedTrend.trades.find(trade => trade.exitAt === fundingEvents[0].fundingTime)!;
+  assert.ok(fundedTrade.netReturnPct < baselineTrade.netReturnPct);
+});
+
 test('invalid, gapped and future candles are rejected before any variant can rank', () => {
   const gap = risingCandles();
   gap[100] = { ...gap[100], openTime: gap[100].openTime + 1 };
