@@ -88,7 +88,7 @@ export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:str
   const fit=clamp(d.fit(c),0,100);
   const history=(input.history??[]).filter(h=>h.strategyId===d.id&&h.regime===c.regime&&h.symbol===input.symbol.toUpperCase()&&h.interval===input.interval&&!h.testSetUsedForSelection).sort((a,b)=>b.samples-a.samples)[0];
   const samples=Math.max(0,Math.floor(history?.samples??0));
-  const shrinkage=samples/(samples+30);
+  const shrinkage=Math.min(0.4,samples/(samples+30));
   const expectancy=Number.isFinite(history?.validationExpectancyPct)?Number(history?.validationExpectancyPct):null;
   const pf=Number.isFinite(history?.validationProfitFactor)?Number(history?.validationProfitFactor):null;
   const dd=Number.isFinite(history?.validationMaxDrawdownPct)?Number(history?.validationMaxDrawdownPct):null;
