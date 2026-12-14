@@ -13,9 +13,13 @@ export async function executeStrategyTournament(input: {
   config: TournamentConfig;
   evidence?: TournamentEvidence[];
   now?: number;
+  ingestOutcomes?: boolean;
 }) {
   const report = runHistoricalStrategyTournament(input);
+  if (input.ingestOutcomes === false) {
+    return { report, ingestion: { recorded: 0, duplicates: 0, rejected: 0, persisted: 0, runtimeOnly: 0, skipped: true as const, reason: 'OUTCOME_INGESTION_DISABLED_FOR_INCOMPLETE_COST_MODEL' } };
+  }
   const outcomes = toStrategyOutcomeRecords(report);
   const ingestion = await recordStrategyTournamentOutcomes(outcomes, report.source.sourceId);
-  return { report, ingestion };
+  return { report, ingestion: { ...ingestion, skipped: false as const } };
 }
