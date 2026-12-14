@@ -28,3 +28,25 @@ The worker opens symbol-specific combined streams, validates envelope shape and 
 - The endpoint requires both the learning token and HMAC signature and reports `liveOrdersCreated: false`.
 - The worker is not provisioned by this repository change. Configure it as a Render Background Worker only after approving the additional service/plan and setting the two secrets privately in Render. Do not put secret values in `render.yaml`, GitHub, logs, or chat.
 - The process needs a Node runtime that exposes the built-in `WebSocket` global. Verify this runtime prerequisite in the selected Render Node version before provisioning.
+
+
+## Durable collector health reporting
+
+The worker also posts a signed heartbeat to
+`/api/historical-data/liquidations/health` immediately at startup and every 60 seconds.
+It uses the same `DRO_LEARNING_TOKEN` and HMAC secret as the ingestion endpoint.
+The heartbeat persists collector identity, connection state, queue depth, aggregate
+received/rejected counters, and per-symbol event counters plus each symbol's last event
+timestamp. Set `DRO_LIQUIDATION_COLLECTOR_ID` to a stable, non-secret identifier when
+running more than one collector; the default is `render-liquidation-collector`.
+
+The health endpoint accepts only a bounded, fresh heartbeat with a valid signature and
+persists it transactionally. Health lookups fail closed when no row exists, the heartbeat
+is older than 90 seconds, the queue is at/above the safety threshold, the stream is
+disconnected, or that symbol has no recent observed event. A quiet symbol is therefore
+reported as **unverified**, never as zero liquidation activity.
+
+The stored-event loader is limited to one symbol, a maximum 24-hour query window, and
+5,000 rows. It reports the observed time span and always marks complete historical
+coverage as false: Binance `forceOrder` remains a throttled snapshot stream. Neither
+heartbeat persistence nor the loader is wired to live trading approval.
