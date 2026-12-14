@@ -36,7 +36,9 @@ export default function StrategyLabClient() {
   const [lastAction,setLastAction]=useState<'ingest'|'tournament'|null>(null);
   const activeInterval=intervals.find(item=>item.value===interval)!;
     const post=async(path:string,body:unknown)=>{
-    const headers: Record<string,string> = {'Content-Type':'application/json'};\n    if(token.trim()) headers.Authorization='Bearer '+token.trim();\n    const response=await fetch(path,{method:'POST',headers,cache:'no-store',body:JSON.stringify(body)});
+    const headers: Record<string,string> = {'Content-Type':'application/json'};
+    if(token.trim()) headers.Authorization='Bearer '+token.trim();
+    const response=await fetch(path,{method:'POST',headers,cache:'no-store',body:JSON.stringify(body)});
     const data=await response.json().catch(()=>({error:'Invalid server response.'}));
     if(!response.ok||!data.ok)throw new Error(data.error||'Request failed with HTTP '+response.status);
     return data;
