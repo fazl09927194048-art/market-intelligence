@@ -23,8 +23,8 @@ async function main() {
   const streams = config.symbols.map(symbol => `${symbol.toLowerCase()}@forceOrder`);
   const wsUrl = `wss://fstream.binance.com/stream?streams=${streams.join('/')}`;
 
-  async function flush() {
-    if (flushing || stopped || queue.length === 0) return;
+  async function flush(force = false) {
+    if (flushing || (stopped && !force) || queue.length === 0) return;
     flushing = true;
     try {
       // Keep the batch in the queue until the server confirms durable acceptance.
@@ -143,9 +143,7 @@ async function main() {
     // Give the final durable batch a bounded chance to persist.
     const deadline = Date.now() + 15_000;
     while (queue.length && Date.now() < deadline) {
-      stopped = false;
-      await flush();
-      stopped = true;
+      await flush(true);
       if (queue.length) await new Promise(resolve => setTimeout(resolve, 500));
     }
     log('shutdown_finished', { remainingQueued: queue.length });
