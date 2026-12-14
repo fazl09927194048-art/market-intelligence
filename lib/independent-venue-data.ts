@@ -1,6 +1,6 @@
 import type { Candle } from './market-advanced';
 
-export type IndependentVenue = 'coinbase' | 'kraken';
+export type IndependentVenue = 'coinbase' | 'kraken' | 'bybit' | 'okx';
 export type IndependentVenueSnapshot = {
   candles: Candle[];
   source: string;
@@ -13,21 +13,27 @@ export type IndependentVenueSnapshot = {
 
 const TIMEOUT_MS = 4_500;
 const CACHE_TTL_MS = 10_000;
-const snapshotCache = new Map<string, { at: number; value: { coinbase: IndependentVenueSnapshot; kraken: IndependentVenueSnapshot } }>();
-const snapshotInFlight = new Map<string, Promise<{ coinbase: IndependentVenueSnapshot; kraken: IndependentVenueSnapshot }>>();
+const snapshotCache = new Map<string, { at: number; value: Record<IndependentVenue, IndependentVenueSnapshot> }>();
+const snapshotInFlight = new Map<string, Promise<Record<IndependentVenue, IndependentVenueSnapshot>>>();
 const GRANULARITY: Record<string, { coinbase: number; kraken: number }> = {
-  '1m': { coinbase: 60, kraken: 1 },
-  '5m': { coinbase: 300, kraken: 5 },
-  '15m': { coinbase: 900, kraken: 15 },
-  '1h': { coinbase: 3600, kraken: 60 },
-  '1d': { coinbase: 86400, kraken: 1440 },
+  '1m': { coinbase: 60, kraken: 1, bybit: '1', okx: '1m' },
+  '5m': { coinbase: 300, kraken: 5, bybit: '5', okx: '5m' },
+  '15m': { coinbase: 900, kraken: 15, bybit: '15', okx: '15m' },
+  '1h': { coinbase: 3600, kraken: 60, bybit: '60', okx: '1H' },
+  '1d': { coinbase: 86400, kraken: 1440, bybit: 'D', okx: '1D' },
 };
 
 export function hasIndependentVenueDataRights(provider: IndependentVenue, env: Record<string, string | undefined> = process.env): boolean {
-  const reference = provider === 'coinbase'
-    ? env.DRO_COINBASE_AI_AND_EXTERNAL_DISPLAY_LICENSE_REFERENCE
-    : env.DRO_KRAKEN_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE;
-  return typeof reference === 'string' && reference.trim().length > 0;
+  const names: Record<IndependentVenue, string> = {
+    coinbase: 'DRO_COINBASE_AI_AND_EXTERNAL_DISPLAY_LICENSE_REFERENCE',
+    kraken: 'DRO_KRAKEN_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE',
+    bybit: 'DRO_BYBIT_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE',
+    okx: 'DRO_OKX_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE',
+  };
+  const reference = env[names[provider]];
+  // This is an operator attestation pointer only, not proof or a grant of rights.
+  // Production operators must verify the executed agreement covers AI processing and intended display.
+  return typeof reference === 'string' && /^https:\/\//i.test(reference.trim());
 }
 
 function number(value: unknown): number | null {
@@ -98,6 +104,35 @@ export function parseKrakenCandles(payload: unknown, intervalMinutes: number, no
   }).sort((a, b) => a.openTime - b.openTime);
 }
 
+
+const INTERVAL_MS: Record<string, number> = { '1m': 60_000, '5m': 300_000, '15m': 900_000, '1h': 3_600_000, '1d': 86_400_000 };
+function parseVenueRows(rows: unknown, intervalMs: number, nowMs: number, order: 'newest-first'|'oldest-first', confirmIndex?: number): Candle[] {
+  if (!Array.isArray(rows)) return [];
+  const source = order === 'newest-first' ? [...rows].reverse() : rows;
+  return source.flatMap((row): Candle[] => {
+    if (!Array.isArray(row) || row.length < 6) return [];
+    if (confirmIndex !== undefined && String(row[confirmIndex]) !== '1') return [];
+    const [ts, open, high, low, close, volume] = row.map(number);
+    if ([ts, open, high, low, close, volume].some(v => v === null)) return [];
+    const candle = validCandle(ts as number, open as number, high as number, low as number, close as number, volume as number, intervalMs, nowMs);
+    return candle ? [candle] : [];
+  }).sort((a,b)=>a.openTime-b.openTime);
+}
+/** Bybit V5 spot kline: [start, open, high, low, close, volume, turnover]. */
+export function parseBybitCandles(payload: unknown, intervalMs: number, nowMs: number): Candle[] {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+  const root=payload as Record<string,unknown>, result=root.result as Record<string,unknown>|undefined;
+  if (root.retCode!==0 || !result) return [];
+  return parseVenueRows(result.list,intervalMs,nowMs,'newest-first');
+}
+/** OKX spot candle: [ts, open, high, low, close, vol, volCcy, volCcyQuote, confirm]. */
+export function parseOkxCandles(payload: unknown, intervalMs: number, nowMs: number): Candle[] {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return [];
+  const root=payload as Record<string,unknown>;
+  if (root.code!=='0') return [];
+  return parseVenueRows(root.data,intervalMs,nowMs,'newest-first',8);
+}
+
 async function requestJson(url: string): Promise<unknown> {
   const response = await fetch(url, {
     cache: 'no-store',
@@ -142,6 +177,20 @@ async function loadKraken(symbol: string, interval: number, now: number): Promis
   } catch (error) {
     return { candles: [], source: 'kraken-spot-ohlc', providerId: 'kraken', observedAt: null, receivedAt: Date.now(), status: 'down', warning: error instanceof Error ? error.message : 'Unknown Kraken feed error.' };
   }
+}
+
+
+async function loadBybit(symbol: string, interval: string, now: number): Promise<IndependentVenueSnapshot> {
+ const receivedAt=Date.now(), source='bybit-v5-spot-kline';
+ if(!hasIndependentVenueDataRights('bybit'))return{candles:[],source,providerId:'bybit',observedAt:null,receivedAt,status:'down',warning:'Disabled: written commercial/AI market-data permission reference is not configured.'};
+ try{const ms=INTERVAL_MS[Object.keys(GRANULARITY).find(k=>GRANULARITY[k].bybit===interval)??''];if(!ms)throw new Error('Unsupported Bybit interval.');const payload=await requestJson('https://api.bybit.com/v5/market/kline?category=spot&symbol='+encodeURIComponent(safeSymbol(symbol))+'&interval='+encodeURIComponent(interval)+'&limit=200');const candles=parseBybitCandles(payload,ms,now),latest=candles[candles.length-1];if(!latest)throw new Error('No valid closed Bybit candles returned.');return{candles,source,providerId:'bybit',observedAt:latest.closeTime,receivedAt:Date.now(),status:'healthy'};}catch(error){return{candles:[],source,providerId:'bybit',observedAt:null,receivedAt:Date.now(),status:'down',warning:error instanceof Error?error.message:'Unknown Bybit feed error.'};}
+}
+async function loadOkx(symbol: string, bar: string, now: number): Promise<IndependentVenueSnapshot> {
+ const receivedAt=Date.now(), source='okx-v5-spot-candles';
+ if(!hasIndependentVenueDataRights('okx'))return{candles:[],source,providerId:'okx',observedAt:null,receivedAt,status:'down',warning:'Disabled: written commercial/AI market-data permission reference is not configured.'};
+ const normalized=safeSymbol(symbol);if(!normalized.endsWith('USDT'))return{candles:[],source,providerId:'okx',observedAt:null,receivedAt,status:'down',warning:'Unsupported quote asset for OKX USDT reference feed.'};
+ const base=normalized.slice(0,-4),instId=base+'-USDT';
+ try{const ms=INTERVAL_MS[Object.keys(GRANULARITY).find(k=>GRANULARITY[k].okx===bar)??''];if(!ms)throw new Error('Unsupported OKX interval.');const payload=await requestJson('https://www.okx.com/api/v5/market/candles?instId='+encodeURIComponent(instId)+'&bar='+encodeURIComponent(bar)+'&limit=200');const candles=parseOkxCandles(payload,ms,now),latest=candles[candles.length-1];if(!latest)throw new Error('No confirmed OKX candles returned.');return{candles,source,providerId:'okx',observedAt:latest.closeTime,receivedAt:Date.now(),status:'healthy'};}catch(error){return{candles:[],source,providerId:'okx',observedAt:null,receivedAt:Date.now(),status:'down',warning:error instanceof Error?error.message:'Unknown OKX feed error.'};}
 }
 
 /**
