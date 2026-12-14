@@ -87,16 +87,17 @@ This is a conservative first integration. It can increase `NO TRADE` frequency u
 
 ## Independent venue validation — 14 December 2026
 
-The first multi-provider market-data increment adds Coinbase Exchange and Kraken public OHLC endpoints as independent USD-quoted Spot reference venues.
+The first multi-provider adapter increment implements Coinbase Exchange and Kraken public OHLC parsers as independent USD-quoted Spot reference venues. Both live fetches are DISABLED by default and remain disabled until the required written data-use permission references are configured server-side.
 
 - Coinbase candle rows are parsed using the exchange field order; Kraken's result envelope is unwrapped and its final still-forming OHLC row is excluded.
 - Both parsers reject malformed timestamps, non-finite/non-positive prices, negative volume, invalid OHLC ranges and candles that have not closed at decision time.
 - The adapter records each venue under its own provider identity, source endpoint, exchange observation time, local receipt time, quote currency, market type and provenance.
 - These records are explicitly USD_reference_spot_candle. They are not relabeled as Binance Futures data and are never substituted for Futures execution prices.
-- The Cognitive Core can now see three genuinely distinct venue identities when Binance Futures, Coinbase Spot and Kraken Spot are all healthy. If either independent venue is unavailable, the source-diversity gate continues to veto directional approval.
+- The Cognitive Core can see three distinct venue identities only after Binance Futures, Coinbase Spot and Kraken Spot feeds are both licensed for this AI/external-display use and healthy. Without the required permission references, no requests are sent to Coinbase or Kraken and the source-diversity gate continues to veto directional approval.
 - Two independent USD Spot reference venues that disagree by more than 2.00% trigger the high-severity CROSS_VENUE_PRICE_DIVERGENCE critic challenge and veto.
 - Independent venue requests are cached for 10 seconds and concurrent requests for the same symbol/timeframe are deduplicated to reduce rate-limit pressure. Evidence freshness is still measured from the exchange candle close timestamp, not from cache receipt time.
+- Coinbase activation requires the server-only environment variable DRO_COINBASE_AI_AND_EXTERNAL_DISPLAY_LICENSE_REFERENCE, which must refer to written permission covering AI processing, derived analytics and external display. Kraken activation requires DRO_KRAKEN_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE. A non-empty value is an operator attestation, not a substitute for actually obtaining and reviewing the provider agreement.
 
 The first supported reference timeframes are 1m, 5m, 15m, 1h and 1d. Symbols must have a USDT quote on the requested instrument; reference feeds are mapped to the corresponding USD product/pair. Unsupported pairs/timeframes remain unavailable rather than being approximated.
 
-This is cross-venue validation, not yet full independent multi-source Futures coverage. Funding, OI history, synchronized order books, liquidations and verified news remain separate work items.
+Coinbase's published Market Data Terms restrict third-party display/redistribution of data and derived works and prohibit using its data to develop, validate or improve AI systems absent express written consent. Kraken's API Center says prior permission is required for certain non-personal commercial uses of public endpoint data. Therefore these integrations remain disabled unless the applicable written permissions are obtained and confirmed. This is cross-venue validation, not yet full independent multi-source Futures coverage. Funding, OI history, synchronized order books, liquidations and verified news remain separate work items.
