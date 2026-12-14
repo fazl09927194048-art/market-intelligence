@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasIndependentVenueDataRights, parseCoinbaseCandles, parseKrakenCandles } from '../lib/independent-venue-data';
+import { hasIndependentVenueDataRights, parseCoinbaseCandles, parseKrakenCandles, parseBybitCandles, parseOkxCandles } from '../lib/independent-venue-data';
 import { buildMarketEvidencePacket } from '../lib/dro-cognitive-core/market-evidence-adapter';
 import type { AdvancedMarketData } from '../lib/market-advanced';
 
@@ -64,10 +64,12 @@ test('adds Coinbase and Kraken as separate provider identities without relabelin
   base.independentVenues = {
     coinbase: { candles: [candle], source: 'coinbase-exchange-candles', providerId: 'coinbase', observedAt: candle.closeTime, receivedAt: now, status: 'healthy' },
     kraken: { candles: [candle], source: 'kraken-spot-ohlc', providerId: 'kraken', observedAt: candle.closeTime, receivedAt: now, status: 'healthy' },
+    bybit: { candles: [candle], source: 'bybit-v5-spot-kline', providerId: 'bybit', observedAt: candle.closeTime, receivedAt: now, status: 'healthy' },
+    okx: { candles: [candle], source: 'okx-v5-spot-candles', providerId: 'okx', observedAt: candle.closeTime, receivedAt: now, status: 'healthy' },
   };
   const packet = buildMarketEvidencePacket({ data: base, technical: {} as any, news: [], scenarios: [], symbol: 'BTCUSDT', timeframe: '1m', nowMs: now });
   const independent = packet.records.filter(record => record.key === 'cross_venue.ohlcv' && record.status === 'VALID');
-  assert.deepEqual(independent.map(record => record.providerId).sort(), ['coinbase', 'kraken']);
+  assert.deepEqual(independent.map(record => record.providerId).sort(), ['bybit', 'coinbase', 'kraken', 'okx']);
   assert.ok(independent.every(record => record.unit === 'USD_reference_spot_candle'));
   assert.ok(independent.every(record => record.provenance.some(item => item.includes('not a Futures execution price'))));
 });
@@ -76,6 +78,34 @@ test('keeps independent exchange feeds disabled without explicit data-use permis
   assert.equal(hasIndependentVenueDataRights('coinbase', {}), false);
   assert.equal(hasIndependentVenueDataRights('kraken', {}), false);
   assert.equal(hasIndependentVenueDataRights('coinbase', { DRO_COINBASE_AI_AND_EXTERNAL_DISPLAY_LICENSE_REFERENCE: '   ' }), false);
-  assert.equal(hasIndependentVenueDataRights('kraken', { DRO_KRAKEN_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE: 'approval-123' }), true);
-  assert.equal(hasIndependentVenueDataRights('coinbase', { DRO_COINBASE_AI_AND_EXTERNAL_DISPLAY_LICENSE_REFERENCE: 'approval-456' }), true);
+  assert.equal(hasIndependentVenueDataRights('kraken', { DRO_KRAKEN_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE: 'approval-123' }), false);
+  assert.equal(hasIndependentVenueDataRights('coinbase', { DRO_COINBASE_AI_AND_EXTERNAL_DISPLAY_LICENSE_REFERENCE: 'approval-456' }), false);
+  assert.equal(hasIndependentVenueDataRights('bybit', { DRO_BYBIT_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE: 'https://licenses.example/bybit' }), true);
+  assert.equal(hasIndependentVenueDataRights('okx', { DRO_OKX_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE: 'https://licenses.example/okx' }), true);
+});
+
+test('parses only closed Bybit V5 spot candles and rejects exchange errors', () => {
+  const start = now - 3 * minute;
+  const payload = { retCode: 0, result: { list: [
+    [String(start + 2 * minute), '102', '104', '101', '103', '9', '927'],
+    [String(start + minute), '101', '103', '100', '102', '8', '816'],
+    [String(start), '100', '102', '99', '101', '7', '707'],
+  ] } };
+  const candles = parseBybitCandles(payload, minute, now);
+  assert.equal(candles.length, 3);
+  assert.ok(candles.every(c => c.closeTime <= now));
+  assert.deepEqual(parseBybitCandles({ retCode: 10001, result: { list: [] } }, minute, now), []);
+});
+
+test('parses only confirmed OKX V5 spot candles', () => {
+  const start = now - 3 * minute;
+  const payload = { code: '0', data: [
+    [String(start + 2 * minute), '102', '104', '101', '103', '9', '9', '927', '1'],
+    [String(start + minute), '101', '103', '100', '102', '8', '8', '816', '0'],
+    [String(start), '100', '102', '99', '101', '7', '7', '707', '1'],
+  ] };
+  const candles = parseOkxCandles(payload, minute, now);
+  assert.equal(candles.length, 2);
+  assert.ok(candles.every(c => c.closeTime <= now));
+  assert.deepEqual(parseOkxCandles({ code: '50000', data: [] }, minute, now), []);
 });
