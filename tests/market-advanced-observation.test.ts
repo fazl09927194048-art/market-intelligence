@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCandleObservation, parseOpenInterestObservation } from '../lib/market-advanced';
+import { parseCandleObservation, parseOpenInterestObservation, parseOrderBookLevel } from '../lib/market-advanced';
 
 test('uses the exchange observation timestamp for open interest', () => {
   const observedAt = 1_797_120_000_000;
@@ -37,4 +37,12 @@ test('rejects malformed OHLC ranges and invalid candle time windows', () => {
   assert.equal(parseCandleObservation([base[0], 100, 105, 102, 103, 42, base[6]]), null);
   assert.equal(parseCandleObservation([base[0], 100, 105, 98, 103, 42, base[0]]), null);
   assert.equal(parseCandleObservation([base[0], 100, 105, 98, 103, -1, base[6]]), null);
+});
+
+test('requires a strictly positive order-book price while allowing zero size', () => {
+  assert.deepEqual(parseOrderBookLevel(['100.5', '2']), { price: 100.5, quantity: 2 });
+  assert.deepEqual(parseOrderBookLevel(['100.5', '0']), { price: 100.5, quantity: 0 });
+  assert.equal(parseOrderBookLevel(['0', '2']), null);
+  assert.equal(parseOrderBookLevel(['-1', '2']), null);
+  assert.equal(parseOrderBookLevel(['not-a-price', '2']), null);
 });
