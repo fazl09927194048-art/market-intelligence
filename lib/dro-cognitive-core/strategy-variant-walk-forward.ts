@@ -60,6 +60,8 @@ export type VariantWalkForwardRow = {
   test: VariantMetrics;
   selectionScore: number | null;
   trades: { split: 'TRAIN' | 'VALIDATION' | 'TEST'; signalAt: number; entryAt: number; exitAt: number; side: 'LONG' | 'SHORT'; netReturnPct: number }[];
+  purgedTrainSignals: number;
+  purgedValidationSignals: number;
 };
 
 export type VariantWalkForwardReport = {
@@ -145,9 +147,8 @@ function midpoint(candles: VariantCandle[], period: number, end: number): number
   return (highest(candles, end - period + 1, end) + lowest(candles, end - period + 1, end)) / 2;
 }
 
-function signal(blueprint: StrategyBlueprint, candles: VariantCandle[], index: number): 'LONG' | 'SHORT' | null {
+function signal(blueprint: StrategyBlueprint, candles: VariantCandle[], closes: number[], index: number): 'LONG' | 'SHORT' | null {
   const p = blueprint.parameters;
-  const closes = candles.map(c => c.close);
   const fast = ema(closes, p.fastPeriod, index);
   const slow = ema(closes, p.slowPeriod, index);
   const strength = rsi(closes, p.rsiPeriod, index);
@@ -253,11 +254,13 @@ function evaluateBlueprint(input: {
   if (missingEvidence.length) {
     return { strategyId: blueprint.id, family: blueprint.family, parameters: blueprint.parameters,
       status: unsupported ? 'RESEARCH_ONLY' : 'BLOCKED_MISSING_EVIDENCE', missingEvidence,
-      train: empty, validation: empty, test: empty, selectionScore: null, trades: [] };
+      train: empty, validation: empty, test: empty, selectionScore: null, trades: [], purgedTrainSignals: 0, purgedValidationSignals: 0 };
   }
 
   const trades: Trade[] = [];
   let nextAllowed = 0;
+  let purgedTrainSignals = 0, purgedValidationSignals = 0;
+  const closes = candles.map(c => c.close);
   const warmup = Math.max(40, blueprint.parameters.slowPeriod + 2);
   let purgedTrainSignals = 0, purgedValidationSignals = 0;
   for (let i = warmup; i < candles.length - horizon - 1; i++) {
@@ -271,7 +274,7 @@ function evaluateBlueprint(input: {
       if (split === 'VALIDATION') purgedValidationSignals++;
       continue;
     }
-    const side = signal(blueprint, candles, i);
+    const side = signal(blueprint, candles, closes, i);
     if (!side) continue;
     const volatility = atr(candles, 14, i);
     if (volatility === null) continue;
@@ -361,16 +364,13 @@ export function runStrategyVariantWalkForward(input: {
   const ranked = results.filter(row => row.status === 'RANKED')
     .sort((a,b) => (b.selectionScore ?? -Infinity) - (a.selectionScore ?? -Infinity) || a.strategyId.localeCompare(b.strategyId));
   const selected = ranked[0] ?? null;
-  const firstSplit = results[0]?.trades ?? [];
-  const purgedTrainSignals = Math.min(...results.filter(x => x.trades.length).map(x => x.trades.filter(t => t.split === 'TRAIN').length ? 0 : 0));
-  const purgedValidationSignals = Math.min(...results.filter(x => x.trades.length).map(x => x.trades.filter(t => t.split === 'VALIDATION').length ? 0 : 0));
-  void firstSplit; void purgedTrainSignals; void purgedValidationSignals;
   return {
     version: 'dro-variant-walk-forward-v1', generatedAt: now,
     source: { sourceId: config.sourceId.trim(), symbol: config.symbol.toUpperCase(), interval: config.interval, candleCount: candles.length },
     partitions: {
       trainCandles: trainEnd, validationCandles: validationEnd - trainEnd, testCandles: candles.length - validationEnd,
-      purgedTrainSignals: horizon + 1, purgedValidationSignals: horizon + 1,
+      purgedTrainSignals: results.reduce((sum,row) => sum + row.purgedTrainSignals, 0),
+      purgedValidationSignals: results.reduce((sum,row) => sum + row.purgedValidationSignals, 0),
     },
     execution: { entry: 'NEXT_CANDLE_OPEN', ambiguousIntrabar: 'STOP_FIRST', horizonBars: horizon,
       feeBpsPerSide: fee, slippageBpsPerSide: slippage, stopAtrMultiple },
