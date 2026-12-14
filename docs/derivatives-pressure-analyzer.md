@@ -59,3 +59,17 @@ remains throttled snapshots and is always marked as incomplete historical covera
 The endpoint therefore reports source health and coverage metadata separately from the
 heuristic pressure score. A `SETUP_CANDIDATE` is still not directional approval, a
 calibrated win probability, or an executable trade.
+
+
+## Cognitive decision governance adapter
+
+The derivatives-pressure gate is a veto-only adapter used by the Cognitive Decision Packet.
+When a snapshot is attached to a directional proposal, it must be fresh (default 90 seconds),
+match the decision symbol, contain no missing required evidence, report
+`SETUP_CANDIDATE`, and have a bias matching the proposed direction. Otherwise the
+directional proposal is forced to `NO_TRADE` and the veto reason is recorded in the packet.
+
+A passing snapshot is only corroborating context. It does not set directional approval,
+bypass the Critic/Verifier/scenario checks, or create orders. If no derivatives snapshot
+is attached, this adapter reports `NOT_PROVIDED`; existing decision behavior is preserved
+until the caller explicitly wires the persisted snapshot into the decision cycle.
