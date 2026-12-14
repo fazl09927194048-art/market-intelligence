@@ -18,6 +18,10 @@ export type TournamentStrategyId =
 
 export type TournamentEvidence = {
   openTime: number;
+  sourceId: string;
+  observedAt: number;
+  receivedAt: number;
+  validated: true;
   orderBookImbalance?: number;
   tradesDelta?: number;
   fundingRate?: number;
@@ -39,7 +43,8 @@ export type TournamentConfig = {
   validationRatio?: number;
   testRatio?: number;
   minimumValidationSamples?: number;
-  horizonBars?: number;\n  evidenceMaxAgeMs?: number;
+  horizonBars?: number;
+  evidenceMaxAgeMs?: number;
   stopAtrMultiple?: number;
   targetAtrMultiple?: number;
 };
@@ -201,7 +206,9 @@ export function runHistoricalStrategyTournament(input:{
   const {candles,config}=input; const now=input.now??Date.now(); validateCandles(candles,now);
   if(!config.sourceId?.trim()||! /^[A-Z0-9]{2,30}$/.test(config.symbol.toUpperCase())||!config.interval.trim())throw new Error('A valid source identity, symbol and interval are required.');
   const fee=config.feeBpsPerSide??5,slippage=config.slippageBpsPerSide??2;
-  const horizon=Math.max(2,Math.min(100,Math.floor(config.horizonBars??12)));\n  const evidenceMaxAgeMs=config.evidenceMaxAgeMs??600_000;\n  if(!Number.isFinite(evidenceMaxAgeMs)||evidenceMaxAgeMs<=0)throw new Error('Evidence freshness budget must be positive.');
+  const horizon=Math.max(2,Math.min(100,Math.floor(config.horizonBars??12)));
+  const evidenceMaxAgeMs=config.evidenceMaxAgeMs??600_000;
+  if(!Number.isFinite(evidenceMaxAgeMs)||evidenceMaxAgeMs<=0)throw new Error('Evidence freshness budget must be positive.');
   const stopMult=config.stopAtrMultiple??1.5,targetMult=config.targetAtrMultiple??2.25;
   if(![fee,slippage,stopMult,targetMult].every(Number.isFinite)||fee<0||slippage<0||stopMult<=0||targetMult<=0)throw new Error('Execution cost and risk parameters are invalid.');
   const minSamples=Math.max(2,Math.floor(config.minimumValidationSamples??30));
