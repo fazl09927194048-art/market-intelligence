@@ -22,3 +22,28 @@ jobs:
       - run: npm test
       - run: npm run typecheck
       - run: npm run build
+      - name: Smoke test DRO chat and image-scan routes
+        run: |
+          set -euo pipefail
+          ./node_modules/.bin/next start -p 3000 > /tmp/dro-next-smoke.log 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          ready=0
+          for attempt in $(seq 1 40); do
+            if curl --silent --fail http://127.0.0.1:3000/api/chat > /tmp/dro-chat-health.json; then
+              ready=1
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" -ne 1 ]; then
+            cat /tmp/dro-next-smoke.log
+            exit 1
+          fi
+          node -e "const d=require('/tmp/dro-chat-health.json'); if(!d.ok || d.apiKeyRequired !== false || d.provider !== 'internal-engine') process.exit(1)"
+          curl --silent --show-error --fail http://127.0.0.1:3000/dro > /dev/null
+          image_status=$(curl --silent --show-error -o /tmp/dro-image-error.json -w '%{http_code}' -X POST http://127.0.0.1:3000/api/image-scan -H 'content-type: application/json' --data '{"imageData":"not-a-data-url"}')
+          test "$image_status" = "400"
+          node -e "const d=require('/tmp/dro-image-error.json'); if(d.error !== 'SUPPORTED_IMAGE_DATA_URL_REQUIRED') process.exit(1)"
+          chat_status=$(curl --silent --show-error -o /tmp/dro-chat-error.json -w '%{http_code}' -X POST http://127.0.0.1:3000/api/chat -H 'content-type: application/json' --data '{}')
+          test "$chat_status" = "400"
