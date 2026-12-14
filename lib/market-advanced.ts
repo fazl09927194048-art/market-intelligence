@@ -13,6 +13,10 @@ export type Trade = { id: number; price: number; quantity: number; time: number;
 export type Liquidation = { symbol: string; side: 'BUY' | 'SELL'; price: number; quantity: number; time: number };
 
 export type AdvancedMarketData = {
+  independentVenues?: {
+    coinbase: import('./independent-venue-data').IndependentVenueSnapshot;
+    kraken: import('./independent-venue-data').IndependentVenueSnapshot;
+  };
   symbol: string;
   spot: {
     price: number | null;
@@ -49,6 +53,7 @@ export type AdvancedMarketData = {
 };
 
 const TIMEOUT = 5000;
+import { getIndependentVenueSnapshots } from './independent-venue-data';
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
 
@@ -99,7 +104,7 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
   const parsedLimit = Number(rawLimit); const limit = Math.min(MAX_LIMIT, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : DEFAULT_LIMIT));
   const spotBase = 'https://api.binance.com/api/v3'; const futuresBase = 'https://fapi.binance.com/fapi/v1';
   const warnings: string[] = []; const sourceHealth: Record<string, 'healthy' | 'degraded' | 'down'> = {};
-  const [spotPrice, spotCandles, orderBook, trades, futuresPrice, futuresCandles, futuresOrderBook, futuresTrades, funding, oi, liquidations] = await Promise.all([
+  const [spotPrice, spotCandles, orderBook, trades, futuresPrice, futuresCandles, futuresOrderBook, futuresTrades, funding, oi, liquidations, independentVenues] = await Promise.all([
     safe('Binance Spot Price', async () => n((await getJson(`${spotBase}/ticker/price?symbol=${symbol}`))?.price), null, warnings, sourceHealth),
     safe('Binance Spot OHLCV', async () => (await getJson(`${spotBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`)).map(parseCandleObservation).filter(Boolean) as Candle[], [], warnings, sourceHealth),
     safe('Binance Spot Order Book', async () => { const data = await getJson(`${spotBase}/depth?symbol=${symbol}&limit=100`); return { bids: (data?.bids ?? []).map(parseOrderBookLevel).filter(Boolean) as OrderBookLevel[], asks: (data?.asks ?? []).map(parseOrderBookLevel).filter(Boolean) as OrderBookLevel[], lastUpdateId: n(data?.lastUpdateId) }; }, { bids: [], asks: [], lastUpdateId: null }, warnings, sourceHealth),
@@ -111,7 +116,19 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
     safe<{ rate: number | null; time: number | null }>('Binance Futures Funding', async () => { const r = await getJson(`${futuresBase}/premiumIndex?symbol=${symbol}`); return { rate: n(r?.lastFundingRate), time: n(r?.nextFundingTime) }; }, { rate: null, time: null }, warnings, sourceHealth),
     safe<{ value: number | null; time: number | null }>('Binance Futures Open Interest', async () => parseOpenInterestObservation(await getJson(`${futuresBase}/openInterest?symbol=${symbol}`)), { value: null, time: null }, warnings, sourceHealth),
     (async () => { sourceHealth['Binance Futures Liquidations'] = 'degraded'; warnings.push('Binance Futures liquidation stream is not connected; liquidation-based evidence is unavailable, not zero.'); return [] as Liquidation[]; })(),
-
+    getIndependentVenueSnapshots(symbol, interval).then(result => {
+      sourceHealth['Coinbase Independent OHLCV'] = result.coinbase.status;
+      sourceHealth['Kraken Independent OHLCV'] = result.kraken.status;
+      for (const [name, snapshot] of Object.entries(result)) if (snapshot.warning) warnings.push(name + ' reference feed unavailable: ' + snapshot.warning);
+      return result;
+    }).catch(error => {
+      const message = error instanceof Error ? error.message : 'unknown error';
+      warnings.push('Independent venue validation unavailable: ' + message);
+      const failed = (providerId: 'coinbase' | 'kraken', source: string) => ({ candles: [], source, providerId, observedAt: null, receivedAt: Date.now(), status: 'down' as const, warning: message });
+      sourceHealth['Coinbase Independent OHLCV'] = 'down';
+      sourceHealth['Kraken Independent OHLCV'] = 'down';
+      return { coinbase: failed('coinbase', 'coinbase-exchange-candles'), kraken: failed('kraken', 'kraken-spot-ohlc') };
+    }),
   ]);
 
   const activeOrderBook = futuresOrderBook.bids.length && futuresOrderBook.asks.length ? futuresOrderBook : orderBook;
@@ -129,6 +146,7 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
   const derivativesBasis = spotRef && spotRef > 0 && futuresPrice !== null ? ((futuresPrice - spotRef) / spotRef) * 100 : null;
   return {
     symbol,
+    independentVenues,
     spot: { price: spotPrice, candles: spotCandles, orderBook, trades },
     futures: { price: futuresPrice, candles: futuresCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
     microstructure: { spreadPct, orderBookImbalance, buyNotional, sellNotional, deltaNotional: buyNotional - sellNotional, tradeCount: activeTrades.length, liquidationBuyNotional, liquidationSellNotional, liquidationNetNotional: liquidationBuyNotional - liquidationSellNotional },
