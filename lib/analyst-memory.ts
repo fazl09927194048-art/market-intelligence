@@ -121,7 +121,7 @@ export function recordStrategyOutcome(input:{
   const tradeTag=input.tradeId ? 'tournamentTradeId:'+input.tradeId : null;
   if(tradeTag&&records.some(r=>r.kind==='OUTCOME'&&r.evidence.includes(tradeTag)))return null;
   return remember({analystId:'strategy:'+input.strategyId,kind:'OUTCOME',symbol:input.symbol.toUpperCase(),regime:input.regime,
-    summary:'STRATEGY '+input.strategyId+' '+input.split+': '+input.netReturnPct.toFixed(5)+'% net ['+input.sourceId+']',
+    summary:'STRATEGY '+input.strategyId+' '+input.split+': '+input.netReturnPct.toFixed(5)+'% net ['+input.sourceId+']'+(input.tradeId?' trade:'+input.tradeId:''),
     evidence:['strategyId:'+input.strategyId,'split:'+input.split,'interval:'+input.interval,
       'sourceId:'+input.sourceId,'sourceTimestamp:'+at,'maturedAt:'+maturedAt,...(tradeTag?[tradeTag]:[])],
     tags:['strategy:'+input.strategyId,'split:'+input.split,'interval:'+input.interval,input.regime],
