@@ -59,8 +59,12 @@ export function applyAnalystEvidenceContracts(opinions:AnalystOpinion[],packet:E
  const annotated=opinions.map(opinion=>{
   const contract=getAnalystContract(opinion.id);
   if(!contract||contract.roleType==='GOVERNANCE')return {...opinion,evidenceStatus:'READY' as const,evidenceIds:[]};
-  const missing=contract.requiredEvidence.filter(key=>!packet.records.some(record=>record.key===key&&record.status==='VALID'));
-  const evidenceIds=packet.records.filter(record=>contract.requiredEvidence.includes(record.key as any)&&record.status==='VALID').map(record=>record.id);
+  const meetsContractFreshness=(record:EvidencePacket['records'][number],key:string)=>{
+   const maxAgeMs=contract.maxAgeMs[key as keyof typeof contract.maxAgeMs];
+   return record.key===key&&record.status==='VALID'&&(maxAgeMs===undefined||(record.ageMs!==null&&record.ageMs<=maxAgeMs));
+  };
+  const missing=contract.requiredEvidence.filter(key=>!packet.records.some(record=>meetsContractFreshness(record,key)));
+  const evidenceIds=packet.records.filter(record=>contract.requiredEvidence.some(key=>meetsContractFreshness(record,key))).map(record=>record.id);
   if(missing.length===0)return {...opinion,evidenceStatus:'READY' as const,evidenceIds,missingEvidence:[]};
   return {...opinion,direction:'NEUTRAL' as const,score:0,confidence:0,evidenceStatus:'NO_DATA' as const,evidenceIds,missingEvidence:missing,conflicts:[...opinion.conflicts,'Cognitive Core NO_DATA: required evidence unavailable or not source-verified ('+missing.join(', ')+').']};
  });
