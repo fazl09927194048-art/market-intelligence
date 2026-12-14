@@ -246,7 +246,7 @@ export function runHistoricalStrategyTournament(input:{
         }
         const gross=side==='LONG'?(exit-entry)/entry*100:(entry-exit)/entry*100;
         const net=gross-2*(fee+slippage)/100;
-        trades.push({id:`${config.symbol.toUpperCase()}:${config.interval}:${def.id}:${candles[i].openTime}`,strategyId:def.id,symbol:config.symbol.toUpperCase(),interval:config.interval,split,regime:regimeAt(candles,i),signalAt:candles[i].closeTime,entryAt:candles[entryIndex].openTime,exitAt:candles[exitIndex].closeTime,side,entryPrice:entry,exitPrice:exit,exitReason:reason,grossReturnPct:Number(gross.toFixed(6)),netReturnPct:Number(net.toFixed(6)),feeBpsPerSide:fee,slippageBpsPerSide:slippage});
+        trades.push({id:`${config.sourceId.trim()}:${config.symbol.toUpperCase()}:${config.interval}:${def.id}:${candles[i].openTime}`,strategyId:def.id,symbol:config.symbol.toUpperCase(),interval:config.interval,split,regime:regimeAt(candles,i),signalAt:candles[i].closeTime,entryAt:candles[entryIndex].openTime,exitAt:candles[exitIndex].closeTime,side,entryPrice:entry,exitPrice:exit,exitReason:reason,grossReturnPct:Number(gross.toFixed(6)),netReturnPct:Number(net.toFixed(6)),feeBpsPerSide:fee,slippageBpsPerSide:slippage});
         nextAllowed=exitIndex+1;
       }
     }
