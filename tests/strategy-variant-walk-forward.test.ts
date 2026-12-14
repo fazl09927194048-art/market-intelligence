@@ -53,12 +53,14 @@ test('a sufficiently supported OHLCV variant can be selected from validation onl
     config,
     now: 2_000_000_000_000,
   });
-  assert.equal(report.status, 'RANKED');
-  assert.ok(report.selected);
-  assert.equal(report.selected!.family, 'trend-following');
-  assert.ok(report.selected!.validation.samples >= 30);
-  assert.ok((report.selected!.validation.expectancyPct ?? 0) > 0);
-  assert.ok((report.selected!.selectionScore ?? 0) > 0);
+  assert.equal(report.status, 'FUNDING_COSTS_INCOMPLETE');
+  assert.equal(report.selected, null);
+  assert.ok(report.researchLeader);
+  assert.equal(report.researchLeader!.family, 'trend-following');
+  assert.ok(report.researchLeader!.validation.samples >= 30);
+  assert.ok((report.researchLeader!.validation.expectancyPct ?? 0) > 0);
+  assert.ok((report.researchLeader!.researchScore ?? 0) > 0);
+  assert.equal(report.researchLeader!.selectionScore, null);
 });
 
 test('changing only the sealed TEST candles cannot change the selected validation variant', () => {
@@ -79,8 +81,10 @@ test('changing only the sealed TEST candles cannot change the selected validatio
   }
   const a = runStrategyVariantWalkForward({ candles: original, config, now: 2_000_000_000_000 });
   const b = runStrategyVariantWalkForward({ candles: changed, config, now: 2_000_000_000_000 });
-  assert.equal(a.selected?.strategyId, b.selected?.strategyId);
-  assert.deepEqual(a.selected?.validation, b.selected?.validation);
+  assert.equal(a.researchLeader?.strategyId, b.researchLeader?.strategyId);
+  assert.deepEqual(a.researchLeader?.validation, b.researchLeader?.validation);
+  assert.equal(a.selected, null);
+  assert.equal(b.selected, null);
 });
 
 test('invalid, gapped and future candles are rejected before any variant can rank', () => {
