@@ -77,6 +77,7 @@ export type TournamentStrategyResult = {
   validation: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
   test: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
   selectionScore: number | null;
+  regimeBreakdown: { regime: TournamentTrade['regime']; train: ReturnType<typeof metrics>; validation: ReturnType<typeof metrics>; test: ReturnType<typeof metrics> }[];
   trades: TournamentTrade[];
 };
 
@@ -282,7 +283,8 @@ export function runHistoricalStrategyTournament(input:{
     const lcb=se===null?null:(validation.expectancyPct??0)-1.96*se;
     const pf=validation.profitFactor===null?0:Math.min(3,validation.profitFactor);
     const score=eligible?Number(Math.max(-5,Math.min(5,((lcb??0)+Math.max(-1,Math.min(1,(pf-1)*.35))-(validation.maxDrawdownPct??0)*.18)*Math.min(.4,validation.samples/(validation.samples+30)))).toFixed(5)):null;
-    return {strategyId:def.id,status:missing.length?'BLOCKED_MISSING_EVIDENCE':eligible?'EVALUATED':'INSUFFICIENT_VALIDATION',missingEvidence:missing,train,validation,test,selectionScore:score,trades} as TournamentStrategyResult;
+    const regimeBreakdown=[...new Set(trades.map(t=>t.regime))].sort().map(regime=>{const scoped=trades.filter(t=>t.regime===regime);return {regime,train:metrics(scoped.filter(t=>t.split==='TRAIN')),validation:metrics(scoped.filter(t=>t.split==='VALIDATION')),test:metrics(scoped.filter(t=>t.split==='TEST'))};});
+    return {strategyId:def.id,status:missing.length?'BLOCKED_MISSING_EVIDENCE':eligible?'EVALUATED':'INSUFFICIENT_VALIDATION',missingEvidence:missing,train,validation,test,selectionScore:score,regimeBreakdown,trades} as TournamentStrategyResult;
   }).sort((a,b)=>(b.selectionScore??-Infinity)-(a.selectionScore??-Infinity)||a.strategyId.localeCompare(b.strategyId));
   return {version:'dro-historical-strategy-tournament-v1',generatedAt:input.now??Date.now(),
     source:{sourceId:config.sourceId.trim(),symbol:config.symbol.toUpperCase(),interval:config.interval,candleCount:n,firstOpenTime:candles[0].openTime,lastCloseTime:candles[n-1].closeTime},
