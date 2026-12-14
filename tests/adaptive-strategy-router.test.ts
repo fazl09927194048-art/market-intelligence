@@ -63,3 +63,17 @@ test('regime and symbol-specific history cannot leak across contexts',()=>{
  assert.equal(trend.historicalEvidence.samples,0);
  assert.equal(trend.historicalEvidence.expectancyPct,null);
 });
+test('malformed validation history is excluded before it can affect strategy ranking',()=>{
+ const malformed=[
+  {strategyId:'trend-following',regime:'TREND_UP',symbol:'BTCUSDT',interval:'15m',samples:-4,validationExpectancyPct:90,validationProfitFactor:5,validationMaxDrawdownPct:1},
+  {strategyId:'trend-following',regime:'TREND_UP',symbol:'BTCUSDT',interval:'15m',samples:40,validationExpectancyPct:90,validationProfitFactor:-1,validationMaxDrawdownPct:1},
+  {strategyId:'trend-following',regime:'TREND_UP',symbol:'BTCUSDT',interval:'15m',samples:40,validationExpectancyPct:90,validationProfitFactor:2,validationMaxDrawdownPct:-1},
+  {strategyId:'trend-following',regime:'TREND_UP',symbol:'BTCUSDT',interval:'15m',samples:40,validationExpectancyPct:90,validationProfitFactor:2,validationMaxDrawdownPct:101},
+  {strategyId:'trend-following',regime:'TREND_UP',symbol:'BTCUSDT',interval:'15m',samples:40,validationExpectancyPct:90,validationProfitFactor:2,validationMaxDrawdownPct:1,testSetUsedForSelection:true},
+ ];
+ const result=selectAdaptiveStrategy({context:base,symbol:'BTCUSDT',interval:'15m',history:malformed});
+ const trend=result.candidates.find(x=>x.id==='trend-following')!;
+ assert.equal(trend.historicalEvidence.samples,0);
+ assert.equal(trend.historicalEvidence.expectancyPct,null);
+ assert.equal(trend.historicalEvidence.profitFactor,null);
+});
