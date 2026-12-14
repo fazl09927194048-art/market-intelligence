@@ -96,7 +96,11 @@ async function main() {
       log('ingest_error', { message: error instanceof Error ? error.message : 'unknown', queued: queue.length });
       if (error instanceof Error && error.message.includes('stopping to avoid')) {
         stopped = true;
+        clearInterval(flushTimer);
+        clearInterval(healthTimer);
+        if (reconnectTimer) clearTimeout(reconnectTimer);
         socket?.close(1008, 'Ingestion configuration rejected');
+        process.exitCode = 1;
       }
     } finally {
       flushing = false;
