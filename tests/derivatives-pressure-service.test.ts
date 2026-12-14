@@ -6,7 +6,7 @@ import { hasCompleteOpenInterestCoverage } from '../lib/historical-futures-open-
 const now = 1_800_000_000_000;
 const interval = 5 * 60_000;
 function candles() {
-  const firstOpen = now - interval * 3 - 1_000;
+  const firstOpen = now - interval * 3;
   return [0, 1, 2].map((step) => ({
     openTime: firstOpen + step * interval,
     closeTime: firstOpen + step * interval + interval - 1,
