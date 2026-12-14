@@ -35,6 +35,14 @@ The evaluator loads archived events and coverage for the candle window. Funding 
 
 Even when funding coverage is complete, `selected` remains null and `selectionScore` remains null. Independent TEST review and execution-governance checks are still required before any final selection. This is not a trading recommendation and is not connected to live execution.
 
+## Historical open-interest archive
+
+`lib/historical-futures-open-interest.ts` retrieves Binance USD-M historical Open Interest Statistics from `/futures/data/openInterestHist` for supported periods (5m, 15m, 30m, 1h, 2h, 4h, 6h, 12h, 1d). It validates symbol, timestamps, positive open-interest quantity and notional value, strict ordering, bounded pagination and the exchange's latest-month retention window. Observations are persisted with source/version provenance and idempotent keys.
+
+POST `/api/historical-data/open-interest/ingest` is protected by the existing DRO learning-write authorization, rate-limited, body-size guarded and requires PostgreSQL. Strategy Lab exposes an `ARCHIVE HISTORICAL OPEN INTEREST` action.
+
+**Important data-quality caveat:** Binance documents that periods with no trades may have no observation and are omitted. Therefore a successfully archived request window is not proof that every interval has a data point. The system preserves these gaps; it does not interpolate or fabricate OI. This archive is currently stored and validated but is not yet used to qualify or rank OI-dependent strategy families. That integration requires explicit timestamp alignment and missing-observation vetoes.
+
 ## Protected API
 
 POST `/api/strategy-variant-walk-forward`
@@ -54,10 +62,10 @@ The endpoint accepts 180 to 10,000 persisted, fully closed Futures candles, is r
 
 ## Next steps
 
-1. Add automated coverage monitoring and scheduled backfills for the funding archive.
-2. Add synchronized historical open interest, liquidations, order book, verified news and multi-timeframe archives.
-3. Add realistic fill, spread, partial-fill and fee-tier models, then independently review TEST results.
-4. Add per-variant result persistence with immutable dataset fingerprints and reproducible run IDs.
-5. Keep final selection and live execution disabled until the full evidence and governance gates pass.
+1. Add timestamp-aligned OI features with explicit missing-point vetoes; do not treat the query window as dense coverage.
+2. Add liquidation archive ingestion with documented retention limits and source-quality checks.
+3. Add automated coverage monitoring and scheduled backfills for funding and OI archives.
+4. Add realistic fill, spread, partial-fill and fee-tier models, then independently review TEST results.
+5. Add per-variant result persistence with immutable dataset fingerprints and reproducible run IDs; keep final selection and live execution disabled until all evidence and governance gates pass.
 
 CI and a production deployment must pass before the API is considered available on the live website.
