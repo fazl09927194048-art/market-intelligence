@@ -42,6 +42,9 @@ jobs:
           fi
           node -e "const d=require('/tmp/dro-chat-health.json'); if(!d.ok || d.apiKeyRequired !== false || d.provider !== 'internal-engine' || d.chatProviderConfigured !== false || d.visionProviderConfigured !== false) process.exit(1)"
           curl --silent --show-error --fail http://127.0.0.1:3000/dro > /dev/null
+          greeting_status=$(curl --silent --show-error -o /tmp/dro-chat-greeting.json -w '%{http_code}' -X POST http://127.0.0.1:3000/api/chat -H 'content-type: application/json' --data '{"message":"سلام","history":[]}')
+          test "$greeting_status" = "200"
+          node -e "const d=require('/tmp/dro-chat-greeting.json'); if(!d.ok || d.generationMode !== 'rules' || d.apiKeyRequired !== false || !d.text.includes('سلام')) process.exit(1)"
           image_status=$(curl --silent --show-error -o /tmp/dro-image-error.json -w '%{http_code}' -X POST http://127.0.0.1:3000/api/image-scan -H 'content-type: application/json' --data '{"imageData":"not-a-data-url"}')
           test "$image_status" = "400"
           node -e "const d=require('/tmp/dro-image-error.json'); if(d.error !== 'SUPPORTED_IMAGE_DATA_URL_REQUIRED') process.exit(1)"
