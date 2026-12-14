@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import { prepareChartImage } from '@/lib/browser-chart-image';
 
 type Message = { role: 'user' | 'assistant'; text: string; time: number };
 const starters = [
@@ -26,7 +27,6 @@ export default function DROChatPage() {
   const endRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const imageReaderRef = useRef<FileReader | null>(null);
   const imageSelectionRef = useRef(0);
 
   useEffect(() => {
@@ -59,27 +59,20 @@ export default function DROChatPage() {
       setMessages(prev => [...prev, { role: 'assistant' as const, text: fa ? 'این درخواست کامل نشد. خطا را بررسی کن و دوباره تلاش کن.' : 'This request did not complete. Check the error below and try again.', time: Date.now() }].slice(-80));
     } finally { setBusy(false); inputRef.current?.focus(); }
   };
-  const clear = () => { if (busy) return; imageSelectionRef.current += 1; imageReaderRef.current?.abort(); imageReaderRef.current = null; setMessages([]); setError(''); setImageData(''); setImageName(''); try { localStorage.removeItem('dro-full-chat-history'); } catch {} };
-  const attach = (file?: File) => {
+  const clear = () => { if (busy) return; imageSelectionRef.current += 1; setMessages([]); setError(''); setImageData(''); setImageName(''); try { localStorage.removeItem('dro-full-chat-history'); } catch {} };
+  const attach = async (file?: File) => {
     if (!file) return;
-    if (!['image/png','image/jpeg','image/webp'].includes(file.type)) { setError(fa ? 'فقط PNG، JPG یا WebP پشتیبانی می‌شود.' : 'Only PNG, JPG, or WebP images are supported.'); return; }
-    if (file.size > 5 * 1024 * 1024) { setError(fa ? 'برای جلوگیری از خطای درخواست، اندازه تصویر باید حداکثر ۵ مگابایت باشد.' : 'To avoid request-size errors, images must be 5 MB or smaller.'); return; }
     imageSelectionRef.current += 1;
     const selection = imageSelectionRef.current;
-    imageReaderRef.current?.abort();
-    const reader = new FileReader();
-    imageReaderRef.current = reader;
-    reader.onload = () => {
-      if (selection !== imageSelectionRef.current || imageReaderRef.current !== reader) return;
-      setImageData(String(reader.result || '')); setImageName(file.name); setError('');
-      imageReaderRef.current = null;
-    };
-    reader.onerror = () => {
+    setError('');
+    try {
+      const encoded = await prepareChartImage(file, { maxInputBytes: 12 * 1024 * 1024, maxDataUrlChars: 5_800_000, maxDimension: 2200 });
       if (selection !== imageSelectionRef.current) return;
-      setError('Could not read image.'); imageReaderRef.current = null;
-    };
-    reader.onabort = () => { if (imageReaderRef.current === reader) imageReaderRef.current = null; };
-    reader.readAsDataURL(file);
+      setImageData(encoded); setImageName(file.name);
+    } catch (e) {
+      if (selection !== imageSelectionRef.current) return;
+      setError(e instanceof Error ? e.message : (fa ? 'آماده‌سازی تصویر ناموفق بود.' : 'Could not prepare the image.'));
+    }
   };
   const side: React.CSSProperties = { background: '#171717', padding: 14, display: 'flex', flexDirection: 'column', gap: 14, borderRight: '1px solid #303030' };
   const panel: React.CSSProperties = { border: '1px solid #414141', background: '#252525', color: '#eee', borderRadius: 14, padding: 14, textAlign: 'left', cursor: 'pointer', display: 'flex', gap: 12, alignItems: 'flex-start' };
@@ -109,7 +102,7 @@ export default function DROChatPage() {
         <div style={{ width: 'min(820px,100%)', margin: '0 auto', border: '1px solid #4b4b4b', borderRadius: 22, background: '#303030', padding: '12px 13px 9px', boxShadow: '0 8px 32px #0003' }}>
           {imageName && <div style={{ color: '#9bf0b4', fontSize: 11, padding: '4px 4px 10px' }}>▧ {imageName} <button style={{ ...btn, padding: '2px 7px' }} onClick={() => { setImageData(''); setImageName(''); }}>×</button></div>}
           <textarea ref={inputRef} value={input} onChange={e => setInput(e.currentTarget.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }} placeholder={fa ? 'از DRO هر چیزی بپرس…' : 'Message DRO…'} aria-label="Message DRO" style={{ display: 'block', width: '100%', minHeight: 56, maxHeight: 180, resize: 'vertical', border: 0, outline: 0, background: 'transparent', color: '#f1f1f1', fontSize: 14, lineHeight: 1.6, padding: '4px 4px 9px' }}/>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap' }}><div style={{ display: 'flex', alignItems: 'center', gap: 7 }}><button style={btn} onClick={() => fileRef.current?.click()}>＋ {fa ? 'تصویر' : 'Attach'}</button><input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { attach(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }}/><select aria-label="Market symbol" value={symbol} onChange={e => setSymbol(e.currentTarget.value)} style={{ ...btn, maxWidth: 115, padding: 8 }}><option>BTCUSDT</option><option>ETHUSDT</option><option>SOLUSDT</option><option>BNBUSDT</option><option>XRPUSDT</option><option>ADAUSDT</option></select><select aria-label="Timeframe" value={interval} onChange={e => setIntervalValue(e.currentTarget.value)} style={{ ...btn, maxWidth: 76, padding: 8 }}><option>5m</option><option>15m</option><option>1h</option><option>4h</option><option>1d</option></select></div><button disabled={busy || (!input.trim() && !imageData)} onClick={() => void send()} aria-label="Send message" style={{ ...btn, width: 38, height: 38, padding: 0, background: '#f0f0f0', color: '#151515', fontSize: 21, opacity: busy || (!input.trim() && !imageData) ? .35 : 1 }}>{busy ? '…' : '↑'}</button></div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', flexWrap: 'wrap' }}><div style={{ display: 'flex', alignItems: 'center', gap: 7 }}><button style={btn} onClick={() => fileRef.current?.click()}>＋ {fa ? 'تصویر' : 'Attach'}</button><input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={e => { const input = e.currentTarget; void attach(input.files?.[0]); input.value = ''; }}/><select aria-label="Market symbol" value={symbol} onChange={e => setSymbol(e.currentTarget.value)} style={{ ...btn, maxWidth: 115, padding: 8 }}><option>BTCUSDT</option><option>ETHUSDT</option><option>SOLUSDT</option><option>BNBUSDT</option><option>XRPUSDT</option><option>ADAUSDT</option></select><select aria-label="Timeframe" value={interval} onChange={e => setIntervalValue(e.currentTarget.value)} style={{ ...btn, maxWidth: 76, padding: 8 }}><option>5m</option><option>15m</option><option>1h</option><option>4h</option><option>1d</option></select></div><button disabled={busy || (!input.trim() && !imageData)} onClick={() => void send()} aria-label="Send message" style={{ ...btn, width: 38, height: 38, padding: 0, background: '#f0f0f0', color: '#151515', fontSize: 21, opacity: busy || (!input.trim() && !imageData) ? .35 : 1 }}>{busy ? '…' : '↑'}</button></div>
         </div><div style={{ width: 'min(820px,100%)', margin: '8px auto 0', textAlign: 'center', color: '#858585', fontSize: 10, lineHeight: 1.5 }}>{fa ? 'DRO ممکن است اشتباه کند؛ اطلاعات مهم را بررسی کن. قابلیت‌ها به مدل‌ها و ابزارهای متصل وابسته‌اند.' : 'DRO can make mistakes. Verify important information; available features depend on connected models and tools.'}</div>
       </div>
     </section>
