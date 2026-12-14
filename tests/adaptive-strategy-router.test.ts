@@ -77,13 +77,20 @@ test('malformed validation history is excluded before it can affect strategy ran
  assert.equal(trend.historicalEvidence.expectancyPct,null);
  assert.equal(trend.historicalEvidence.profitFactor,null);
 });
-test('open-interest strategy is blocked when the availability flag has no finite percentage value',()=>{
- for(const value of [null,undefined,Number.NaN,Number.POSITIVE_INFINITY]){
+test('open-interest strategy blocks absent percentages and rejects non-finite percentages',()=>{
+ for(const value of [null,undefined]){
   const context={...base,openInterestChangeAvailable:true,openInterestChangePct:value as number|null|undefined};
   const result=selectAdaptiveStrategy({context,symbol:'BTCUSDT',interval:'15m'});
   const candidate=result.candidates.find(x=>x.id==='open-interest-breakout')!;
   assert.equal(candidate.readiness,'BLOCKED');
   assert.ok(candidate.missingEvidence.includes('open-interest change percentage'));
+ }
+ for(const value of [Number.NaN,Number.POSITIVE_INFINITY]){
+  const result=selectAdaptiveStrategy({context:{...base,openInterestChangeAvailable:true,openInterestChangePct:value},symbol:'BTCUSDT',interval:'15m'});
+  assert.equal(result.status,'NO_TRADE');
+  assert.equal(result.selected,null);
+  assert.equal(result.candidates.length,0);
+  assert.ok(result.abstentionReasons.some(x=>x.includes('Invalid strategy context')));
  }
 });
 test('invalid numeric context fails closed before any strategy score is computed',()=>{
@@ -109,7 +116,7 @@ test('invalid risk score fails closed instead of ranking strategies with a non-f
   assert.equal(result.status,'NO_TRADE');
   assert.equal(result.selected,null);
   assert.equal(result.candidates.length,0);
-  assert.ok(result.abstentionReasons.some(x=>x.includes('Invalid or out-of-range risk score')));
+  assert.ok(result.abstentionReasons.some(x=>x.includes('Invalid strategy context')));
  }
 });
 test('open-interest expansion strategy requires fresh positive archived change and trade flow',()=>{
