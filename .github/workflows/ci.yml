@@ -40,13 +40,20 @@ jobs:
             cat /tmp/dro-next-smoke.log
             exit 1
           fi
-          node -e "const d=require('/tmp/dro-chat-health.json'); if(!d.ok || d.apiKeyRequired !== false || d.provider !== 'internal-engine' || d.chatProviderConfigured !== false || d.visionProviderConfigured !== false) process.exit(1)"
-          curl --silent --show-error --fail http://127.0.0.1:3000/dro > /dev/null
+          cat /tmp/dro-chat-health.json
+          node -e "const d=require('/tmp/dro-chat-health.json'); if(!d.ok || d.apiKeyRequired !== false || d.provider !== 'internal-engine' || d.chatProviderConfigured !== false || d.visionProviderConfigured !== false) { console.error(d); process.exit(1) }"
+          page_status=$(curl --silent --show-error -o /tmp/dro-page.html -w '%{http_code}' http://127.0.0.1:3000/dro)
+          echo "DRO page HTTP status: $page_status"
+          test "$page_status" = "200"
           greeting_status=$(curl --silent --show-error -o /tmp/dro-chat-greeting.json -w '%{http_code}' -X POST http://127.0.0.1:3000/api/chat -H 'content-type: application/json' --data '{"message":"سلام","history":[]}')
           test "$greeting_status" = "200"
           node -e "const d=require('/tmp/dro-chat-greeting.json'); if(!d.ok || d.generationMode !== 'rules' || d.apiKeyRequired !== false || !d.text.includes('سلام')) process.exit(1)"
           image_status=$(curl --silent --show-error -o /tmp/dro-image-error.json -w '%{http_code}' -X POST http://127.0.0.1:3000/api/image-scan -H 'content-type: application/json' --data '{"imageData":"not-a-data-url"}')
+          echo "Image scan invalid-data status: $image_status"
+          cat /tmp/dro-image-error.json
           test "$image_status" = "400"
-          node -e "const d=require('/tmp/dro-image-error.json'); if(d.error !== 'SUPPORTED_IMAGE_DATA_URL_REQUIRED') process.exit(1)"
+          node -e "const d=require('/tmp/dro-image-error.json'); if(d.error !== 'SUPPORTED_IMAGE_DATA_URL_REQUIRED') { console.error(d); process.exit(1) }"
           chat_status=$(curl --silent --show-error -o /tmp/dro-chat-error.json -w '%{http_code}' -X POST http://127.0.0.1:3000/api/chat -H 'content-type: application/json' --data '{}')
+          echo "Chat empty-payload status: $chat_status"
+          cat /tmp/dro-chat-error.json
           test "$chat_status" = "400"
