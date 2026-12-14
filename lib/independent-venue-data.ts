@@ -12,6 +12,9 @@ export type IndependentVenueSnapshot = {
 };
 
 const TIMEOUT_MS = 4_500;
+const CACHE_TTL_MS = 10_000;
+const snapshotCache = new Map<string, { at: number; value: { coinbase: IndependentVenueSnapshot; kraken: IndependentVenueSnapshot } }>();
+const snapshotInFlight = new Map<string, Promise<{ coinbase: IndependentVenueSnapshot; kraken: IndependentVenueSnapshot }>>();
 const GRANULARITY: Record<string, { coinbase: number; kraken: number }> = {
   '1m': { coinbase: 60, kraken: 1 },
   '5m': { coinbase: 300, kraken: 5 },
@@ -138,6 +141,27 @@ async function loadKraken(symbol: string, interval: number, now: number): Promis
  * These USD-quoted Spot observations are never substituted for Futures execution prices.
  */
 export async function getIndependentVenueSnapshots(symbol: string, timeframe: string, nowMs = Date.now()): Promise<{
+  coinbase: IndependentVenueSnapshot;
+  kraken: IndependentVenueSnapshot;
+}> {
+  const cacheKey = safeSymbol(symbol) + ':' + timeframe;
+  const cached = snapshotCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
+  const pending = snapshotInFlight.get(cacheKey);
+  if (pending) return pending;
+  const request = loadIndependentSnapshots(symbol, timeframe, nowMs).then(value => {
+    snapshotCache.set(cacheKey, { at: Date.now(), value });
+    if (snapshotCache.size > 64) {
+      const oldest = [...snapshotCache.entries()].sort((a, b) => a[1].at - b[1].at)[0];
+      if (oldest) snapshotCache.delete(oldest[0]);
+    }
+    return value;
+  }).finally(() => snapshotInFlight.delete(cacheKey));
+  snapshotInFlight.set(cacheKey, request);
+  return request;
+}
+
+async function loadIndependentSnapshots(symbol: string, timeframe: string, nowMs: number): Promise<{
   coinbase: IndependentVenueSnapshot;
   kraken: IndependentVenueSnapshot;
 }> {
