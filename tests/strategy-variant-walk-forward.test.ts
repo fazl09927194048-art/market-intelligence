@@ -51,20 +51,17 @@ test('walk-forward evaluates all 512 variants and reports independent partitions
   assert.ok(report.results.every(row => row.train.samples >= 0 && row.validation.samples >= 0 && row.test.samples >= 0));
 });
 
-test('a sufficiently supported OHLCV variant becomes a non-selectable research leader while funding is missing', () => {
+test('missing funding coverage blocks research ranking and final selection', () => {
   const report = runStrategyVariantWalkForward({
     candles: risingCandles(),
     config,
     now: 2_000_000_000_000,
   });
-  assert.equal(report.status, 'FUNDING_COSTS_INCOMPLETE');
+  assert.equal(report.status, 'FUNDING_COVERAGE_INCOMPLETE');
   assert.equal(report.selected, null);
-  assert.ok(report.researchLeader);
-  assert.equal(report.researchLeader!.family, 'trend-following');
-  assert.ok(report.researchLeader!.validation.samples >= 30);
-  assert.ok((report.researchLeader!.validation.expectancyPct ?? 0) > 0);
-  assert.ok((report.researchLeader!.researchScore ?? 0) > 0);
-  assert.equal(report.researchLeader!.selectionScore, null);
+  assert.equal(report.researchLeader, null);
+  assert.ok(report.funding.uncoveredTradeCount > 0);
+  assert.ok(report.results.every(row => row.researchScore === null));
 });
 
 test('changing only sealed TEST candles cannot change the validation research leader', () => {
@@ -83,8 +80,9 @@ test('changing only sealed TEST candles cannot change the validation research le
     };
     price = close;
   }
-  const a = runStrategyVariantWalkForward({ candles: original, config, now: 2_000_000_000_000 });
-  const b = runStrategyVariantWalkForward({ candles: changed, config, now: 2_000_000_000_000 });
+  const fundedConfig = { ...config, fundingCoverage: [{ startTime: 0, endTime: 900 * 60_000 }] };
+  const a = runStrategyVariantWalkForward({ candles: original, config: fundedConfig, now: 2_000_000_000_000 });
+  const b = runStrategyVariantWalkForward({ candles: changed, config: fundedConfig, now: 2_000_000_000_000 });
   assert.equal(a.researchLeader?.strategyId, b.researchLeader?.strategyId);
   assert.deepEqual(a.researchLeader?.validation, b.researchLeader?.validation);
   assert.equal(a.selected, null);
