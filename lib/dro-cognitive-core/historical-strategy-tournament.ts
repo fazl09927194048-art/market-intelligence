@@ -6,6 +6,7 @@
  * validated evidence series is supplied; this engine never fabricates it.
  */
 import type { EvaluationCandle } from './walk-forward-evaluator';
+import type { StrategyOutcomeRecord } from './strategy-competition';
 
 export type TournamentCandle = EvaluationCandle & { volume: number };
 export type TournamentSplit = 'TRAIN' | 'VALIDATION' | 'TEST';
@@ -266,4 +267,22 @@ export function runHistoricalStrategyTournament(input:{
     partitions:{train:trainEnd,validation:validationEnd-trainEnd,test:n-validationEnd,purgedTrain:0,purgedValidation:0},
     policy:{selectionUses:'VALIDATION_ONLY',testSetIsReportingOnly:true,minimumValidationSamples:minSamples},results,
     warnings:['No live orders are created.','Strategies requiring absent evidence are blocked, not approximated.','Trade labels crossing a partition boundary are discarded; TEST results never affect selection.','Costs are explicit simulation assumptions, not exchange fills.']};
+}
+
+
+/** Converts matured tournament trades into the existing strategy ledger format.
+ * The chronological split is copied verbatim; this function never infers it.
+ */
+export function toStrategyOutcomeRecords(report: TournamentReport): StrategyOutcomeRecord[] {
+  return report.results.flatMap(result => result.trades.map(trade => ({
+    id: trade.id,
+    strategyId: trade.strategyId,
+    symbol: trade.symbol,
+    interval: trade.interval,
+    regime: trade.regime,
+    timestamp: trade.signalAt,
+    maturedAt: trade.exitAt,
+    split: trade.split,
+    netReturnPct: trade.netReturnPct,
+  })));
 }
