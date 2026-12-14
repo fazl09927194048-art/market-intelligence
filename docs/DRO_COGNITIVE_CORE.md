@@ -74,3 +74,5 @@ This is a conservative first integration. It can increase `NO TRADE` frequency u
 - An empty evidence packet is `BLOCKED`, even when the caller supplied no explicit required-key list.
 - RSS rows retain an explicit normalized publisher identity but remain `DEGRADED` until publisher/body verification and corroboration are implemented.
 - Latest regression coverage includes missing provider, invalid health label, malformed receipt time, empty packet and timeframe/unit-aware deduplication.
+
+- The Futures open-interest REST adapter now preserves only the exchange-provided observation timestamp; missing or malformed timestamps remain `null` rather than being replaced with local `Date.now()`. Regression tests cover valid, absent and malformed payloads.
