@@ -5,6 +5,7 @@ import {
   hasCompleteFundingCoverage,
   parseHistoricalFundingEvent,
   validateFundingWindow,
+  persistHistoricalFuturesFunding,
 } from '../lib/historical-futures-funding';
 
 const base = {
@@ -44,6 +45,12 @@ test('funding coverage accepts adjacent archived windows but rejects a gap', () 
     { startTime: 1_501, endTime: 4_000 },
   ], 1_000, 3_000), false);
   assert.equal(hasCompleteFundingCoverage([], 1_000, 1_000), true);
+});
+
+test('funding persistence refuses future archive windows before writing coverage',async()=>{
+  await assert.rejects(()=>persistHistoricalFuturesFunding({
+    symbol:'BTCUSDT',startTime:1_000,endTime:Date.now()+60_000,events:[],
+  }),/Invalid historical Futures funding window/);
 });
 
 test('funding source rows and request windows reject malformed or future data', () => {
