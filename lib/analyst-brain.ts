@@ -4,7 +4,7 @@ import type { NewsItem } from './news-intelligence';
 import { ANALYSTS } from './analysts';
 import { buildMemoryContext, initializePersistentMemory, getAdaptiveAnalystWeight } from './analyst-memory';
 import { detectMarketRegime } from './market-regime';
-import type { ChartVisionContext } from './signal';
+import { isChartVisionDirectionallyEligible, type ChartVisionContext } from './signal';
 
 export type AnalystOpinion = { id:string; name:string; thesis:string; direction:'LONG'|'SHORT'|'NEUTRAL'; score:number; confidence:number; evidence:string[]; conflicts:string[]; independentMethod:string; memory?:{observations:number;evaluatedPredictions:number;winRate:number|null;averageReturnPct:number|null;currentWeight:number;confidenceReliability?:number;brierScore?:number|null;calibrationError?:number|null;recentLessons:string[]}; evidenceStatus?:'READY'|'NO_DATA'; evidenceIds?:string[]; missingEvidence?:string[]; };
 const clamp=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
@@ -60,13 +60,14 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
     const rawScoreBeforeVision=s;
     const visionDirection=vision?.direction==='BULLISH'?'LONG':vision?.direction==='BEARISH'?'SHORT':'NEUTRAL';
     const visionConfidence=clamp(Number(vision?.confidence??0),0,100);
-    if(vision && visionDirection!=='NEUTRAL' && visionConfidence>=55){
+    const visionDirectionEligible=isChartVisionDirectionallyEligible(vision);
+    if(visionDirectionEligible){
       const familyVisual=['trend','structure','support','resistance','pattern','breakout','fibonacci'].includes(a.id)?0.22:['volume','liquidity','orderflow'].includes(a.id)?0.14:0.06;
       const visualSigned=(visionDirection==='LONG'?1:-1)*visionConfidence*familyVisual;
       s += visualSigned;
     }
     if(vision?.available===false && a.id==='verifier') conflicts.push('Semantic chart vision is unavailable; no visual facts were promoted to verified evidence.');
-    if(vision && a.id==='critic' && visionDirection!=='NEUTRAL' && Math.abs(rawScoreBeforeVision)>20 && ((rawScoreBeforeVision>0)!==(visionDirection==='LONG'))) conflicts.push('Visual evidence conflicts with the analyst\'s deterministic directional evidence.');
+    if(visionDirectionEligible && a.id==='critic' && Math.abs(rawScoreBeforeVision)>20 && ((rawScoreBeforeVision>0)!==(visionDirection==='LONG'))) conflicts.push('Visual evidence conflicts with the analyst\'s deterministic directional evidence.');
     const effectiveWeight=memory.effectiveWeight;
     evidence.push(`Adaptive weighting: ${regimeSnapshot.regime} × symbol/timeframe performance, recency and sample-size gate.`);
     // Keep the analyst opinion raw. Adaptive performance weighting is applied once in consensus/audit.
