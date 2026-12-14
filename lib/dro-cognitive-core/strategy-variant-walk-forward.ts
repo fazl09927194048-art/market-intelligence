@@ -223,7 +223,7 @@ function calculateMetrics(trades: Trade[]): VariantMetrics {
     samples: returns.length, wins: wins.length, losses: losses.length,
     winRatePct: Number((wins.length / returns.length * 100).toFixed(4)),
     expectancyPct: Number(mean.toFixed(6)),
-    profitFactor: grossLosses > 0 ? Number((grossWins / grossLosses).toFixed(5)) : grossWins > 0 ? null : 0,
+    profitFactor: grossLosses > 0 ? Number((grossWins / grossLosses).toFixed(5)) : grossWins > 0 ? 999 : 0,
     maxDrawdownPct: Number(drawdown.toFixed(5)),
     standardErrorPct: standardError === null ? null : Number(standardError.toFixed(6)),
     expectancyLowerBoundPct: standardError === null ? null : Number((mean - 1.96 * standardError).toFixed(6)),
