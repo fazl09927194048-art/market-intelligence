@@ -1,4 +1,5 @@
 import { parseCollectorConfig, signLiquidationBatch, unwrapAllowedForceOrderEnvelope } from '../lib/dro-liquidation-collector-config';
+import { JsonlLiquidationSpool } from '../lib/dro-liquidation-spool';
 
 const MAX_QUEUE = 20_000;
 const MAX_BATCH = 500;
@@ -19,7 +20,14 @@ async function main() {
   let socket: WebSocket | null = null;
   let reconnectTimer: NodeJS.Timeout | null = null;
   let reconnectAttempt = 0;
-  let queue: unknown[] = [];
+  const spoolFile = process.env.DRO_LIQUIDATION_SPOOL_FILE?.trim();
+  const spool = spoolFile ? new JsonlLiquidationSpool(spoolFile, MAX_QUEUE) : null;
+  let queue: unknown[] = spool ? spool.load() : [];
+  if (queue.some(item => !unwrapAllowedForceOrderEnvelope(item, config.symbols))) {
+    throw new Error('Persistent spool contains an invalid or disallowed Binance event; refusing to discard queued data.');
+  }
+  if (queue.length) log('spool_recovered', { queued: queue.length });
+  if (!spool) log('durability_warning', { message: 'No persistent spool configured; queued events may be lost on process crash.' });
   let flushing = false;
   let retryNotBefore = 0;
   let retryCount = 0;
@@ -73,6 +81,8 @@ async function main() {
         if (result.ok !== true || result.receivedEvents !== batch.length || result.storage !== 'DATABASE') {
           throw new Error('Ingestion endpoint did not confirm the full batch was durably stored.');
         }
+        // Remove the acknowledged prefix from durable disk before memory; retries remain idempotent if this fails.
+        spool?.acknowledge(batch.length);
         queue = queue.slice(batch.length);
         retryCount = 0;
         retryNotBefore = 0;
@@ -114,6 +124,13 @@ async function main() {
         if (queue.length >= MAX_QUEUE) {
           log('queue_capacity_reached', { queued: queue.length });
           current.close(1013, 'Collector queue full; backpressure');
+          return;
+        }
+        // Persist locally before acknowledging receipt into the in-memory queue.
+        try { spool?.append(allowedEnvelope); }
+        catch (error) {
+          log('spool_write_failed', { message: error instanceof Error ? error.message : 'unknown' });
+          current.close(1013, 'Persistent spool unavailable');
           return;
         }
         // API validates the full { stream, data: { e, E, o } } envelope.
