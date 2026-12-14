@@ -77,7 +77,7 @@ export type TournamentStrategyResult = {
 export type TournamentReport = {
   version: 'dro-historical-strategy-tournament-v1';
   generatedAt: number;
-  source: { symbol: string; interval: string; candleCount: number; firstOpenTime: number; lastCloseTime: number };
+  source: { sourceId: string; symbol: string; interval: string; candleCount: number; firstOpenTime: number; lastCloseTime: number };
   execution: { entry: 'NEXT_CANDLE_OPEN'; ambiguousIntrabar: 'STOP_FIRST'; feeBpsPerSide: number; slippageBpsPerSide: number; horizonBars: number; stopAtrMultiple: number; targetAtrMultiple: number };
   partitions: { train: number; validation: number; test: number; purgedTrain: number; purgedValidation: number };
   policy: { selectionUses: 'VALIDATION_ONLY'; testSetIsReportingOnly: true; minimumValidationSamples: number };
@@ -101,13 +101,13 @@ const STRATEGIES: { id: TournamentStrategyId; needs: string[] }[] = [
 ];
 
 const positive = (n: number) => Number.isFinite(n) && n > 0;
-function validateCandles(candles: TournamentCandle[]) {
+function validateCandles(candles: TournamentCandle[], now: number) {
   if (candles.length < 120) throw new Error('At least 120 closed candles are required for a meaningful tournament.');
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
     if (![c.openTime,c.closeTime,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite) ||
         !Number.isSafeInteger(c.openTime) || !Number.isSafeInteger(c.closeTime) ||
-        c.openTime < 0 || c.closeTime <= c.openTime ||
+        c.openTime < 0 || c.closeTime <= c.openTime || c.closeTime >= now ||
         !positive(c.open) || !positive(c.high) || !positive(c.low) || !positive(c.close) ||
         c.volume < 0 || c.high < Math.max(c.open,c.close) ||
         c.low > Math.min(c.open,c.close) || c.high < c.low)
@@ -197,8 +197,8 @@ export function runHistoricalStrategyTournament(input:{
   evidence?:TournamentEvidence[];
   now?:number;
 }):TournamentReport{
-  const {candles,config}=input; validateCandles(candles);
-  if(!/^[A-Z0-9]{2,30}$/.test(config.symbol.toUpperCase())||!config.interval.trim())throw new Error('A valid symbol and interval are required.');
+  const {candles,config}=input; const now=input.now??Date.now(); validateCandles(candles,now);
+  if(!config.sourceId?.trim()||! /^[A-Z0-9]{2,30}$/.test(config.symbol.toUpperCase())||!config.interval.trim())throw new Error('A valid symbol and interval are required.');
   const fee=config.feeBpsPerSide??5,slippage=config.slippageBpsPerSide??2;
   const horizon=Math.max(2,Math.min(100,Math.floor(config.horizonBars??12)));
   const stopMult=config.stopAtrMultiple??1.5,targetMult=config.targetAtrMultiple??2.25;
