@@ -77,3 +77,30 @@ test('future or still-open candles are rejected and source identity is mandatory
   assert.throws(()=>runHistoricalStrategyTournament({candles,config,now:candles[200].closeTime}),/Malformed/);
   assert.throws(()=>runHistoricalStrategyTournament({candles,config:{...config,sourceId:' '},now:2_000_000_000_000}),/source/i);
 });
+
+
+test('derivatives evidence is blocked unless source, validation and freshness metadata are valid',()=>{
+  const candles=sampleCandles();
+  const staleEvidence=candles.map(row=>({
+    openTime:row.openTime,sourceId:'funding-provider-a',observedAt:row.closeTime-1000,
+    receivedAt:row.closeTime+700_000,validated:true as const,fundingRate:0.001
+  }));
+  const stale=runHistoricalStrategyTournament({candles,config,evidence:staleEvidence,now:2_000_000_000_000});
+  const staleRow=stale.results.find(x=>x.strategyId==='funding-contrarian')!;
+  assert.equal(staleRow.status,'BLOCKED_MISSING_EVIDENCE');
+  assert.deepEqual(staleRow.missingEvidence,['fundingRate']);
+
+  const freshEvidence=candles.map(row=>({
+    openTime:row.openTime,sourceId:'funding-provider-a',observedAt:row.closeTime-1000,
+    receivedAt:row.closeTime+1000,validated:true as const,fundingRate:0.001
+  }));
+  const fresh=runHistoricalStrategyTournament({candles,config,evidence:freshEvidence,now:2_000_000_000_000});
+  const freshRow=fresh.results.find(x=>x.strategyId==='funding-contrarian')!;
+  assert.notEqual(freshRow.status,'BLOCKED_MISSING_EVIDENCE');
+});
+
+test('partition report accounts for horizon observations purged at boundaries',()=>{
+  const report=runHistoricalStrategyTournament({candles:sampleCandles(),config:{...config,horizonBars:8},now:2_000_000_000_000});
+  assert.equal(report.partitions.purgedTrain,9);
+  assert.equal(report.partitions.purgedValidation,9);
+});
