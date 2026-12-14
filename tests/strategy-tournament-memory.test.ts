@@ -19,6 +19,7 @@ test('tournament memory ingestion preserves source time, maturity time and split
   const rows=getAnalystMemory('strategy:'+strategyId,20);
   const stored=rows.find(row=>row.evidence.includes('tournamentTradeId:'+tradeId));
   assert.ok(stored);
+  assert.equal(stored!.id,'strategy-outcome:'+tradeId);
   assert.ok(stored!.evidence.includes('sourceTimestamp:1730000000000'));
   assert.ok(stored!.evidence.includes('maturedAt:1730000480000'));
   assert.ok(stored!.evidence.includes('split:VALIDATION'));
