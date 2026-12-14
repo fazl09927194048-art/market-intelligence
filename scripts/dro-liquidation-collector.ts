@@ -1,11 +1,9 @@
-import { parseCollectorConfig, signLiquidationBatch } from '../lib/dro-liquidation-collector-config';
+import { parseCollectorConfig, signLiquidationBatch, unwrapAllowedForceOrderEnvelope } from '../lib/dro-liquidation-collector-config';
 
 const MAX_QUEUE = 20_000;
 const MAX_BATCH = 500;
 const FLUSH_MS = 7_000;
 const POST_TIMEOUT_MS = 10_000;
-type BinanceEnvelope = { stream?: string; data?: unknown };
-
 function log(event: string, details: Record<string, unknown> = {}) {
   // Never log tokens, signatures, raw payloads or full request headers.
   process.stdout.write(JSON.stringify({ component: 'dro-liquidation-collector', event, at: new Date().toISOString(), ...details }) + '\n');
@@ -102,27 +100,21 @@ async function main() {
     });
     current.addEventListener('message', event => {
       try {
-        const parsed = JSON.parse(String(event.data)) as BinanceEnvelope;
-        if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') {
+        const parsed: unknown = JSON.parse(String(event.data));
+        const allowedEnvelope = unwrapAllowedForceOrderEnvelope(parsed, config.symbols);
+        if (!allowedEnvelope) {
           rejected++;
           return;
         }
-        const data = parsed.data as Record<string, unknown>;
-        if (data.e !== 'forceOrder' || !data.o || typeof data.o !== 'object') {
-          rejected++;
-          return;
-        }
-        const symbol = String((data.o as Record<string, unknown>).s || '').toUpperCase();
-        if (!config.symbols.includes(symbol)) {
-          rejected++;
-          return;
-        }
+        const data = allowedEnvelope.data as Record<string, unknown>;
+        const symbol = String((data.o as Record<string, unknown>).s).toUpperCase();
         if (queue.length >= MAX_QUEUE) {
           log('queue_capacity_reached', { queued: queue.length });
           current.close(1013, 'Collector queue full; backpressure');
           return;
         }
-        queue.push(data);
+        // API validates the full { stream, data: { e, E, o } } envelope.
+        queue.push(allowedEnvelope);
         received++;
         receivedBySymbol[symbol]++;
         const eventTime = Number(data.E);
