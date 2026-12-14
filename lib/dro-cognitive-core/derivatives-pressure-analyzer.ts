@@ -50,6 +50,8 @@ export type DerivativesPressureReport = {
 
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
+const OPEN_INTEREST_MAX_AGE_MS = 10 * 60_000;
+const FUNDING_MAX_AGE_MS = 9 * 60 * 60_000;
 
 /**
  * Deterministic derivatives context analyzer. It is not a trade executor or
@@ -74,20 +76,21 @@ export function analyzeDerivativesPressure(input: DerivativesPressureInput): Der
   if (matchingOi.length >= 2) {
     const first = matchingOi[0];
     const last = matchingOi[matchingOi.length - 1];
-    if (last.timestamp > first.timestamp && last.timestamp - first.timestamp <= 15 * 60_000 && last.sumOpenInterest > 0) {
+    if (last.timestamp > first.timestamp && last.timestamp - first.timestamp <= 15 * 60_000 &&
+        now - last.timestamp <= OPEN_INTEREST_MAX_AGE_MS && last.sumOpenInterest > 0) {
       openInterestChangePct = ((last.sumOpenInterest - first.sumOpenInterest) / first.sumOpenInterest) * 100;
       evidence.push('Open interest changed ' + openInterestChangePct.toFixed(2) + '% across the available recent 5m samples.');
     }
   }
-  if (openInterestChangePct === null) missingEvidence.push('At least two fresh, ordered 5m open-interest observations.');
+  if (openInterestChangePct === null) missingEvidence.push('At least two ordered 5m open-interest observations, with the latest no older than 10 minutes.');
 
   const matchingFunding = input.funding
     .filter(x => x.symbol === symbol && Number.isSafeInteger(x.fundingTime) && finite(x.fundingRate) &&
-      finite(x.markPrice) && x.markPrice > 0 && x.fundingTime <= now && now - x.fundingTime <= 24 * 60 * 60_000)
+      finite(x.markPrice) && x.markPrice > 0 && x.fundingTime <= now && now - x.fundingTime <= FUNDING_MAX_AGE_MS)
     .sort((a, b) => a.fundingTime - b.fundingTime);
   const latestFunding = matchingFunding[matchingFunding.length - 1] ?? null;
   const fundingRate = latestFunding?.fundingRate ?? null;
-  if (fundingRate === null) missingEvidence.push('A fresh validated Futures funding observation.');
+  if (fundingRate === null) missingEvidence.push('A validated Futures funding observation no older than 9 hours.');
   else evidence.push('Latest funding rate is ' + (fundingRate * 100).toFixed(4) + '%; this is a crowding input, not a directional trigger.');
 
   const collectorFresh = input.collector.connected &&
