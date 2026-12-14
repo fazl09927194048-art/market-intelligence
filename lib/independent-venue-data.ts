@@ -195,7 +195,7 @@ async function loadOkx(symbol: string, bar: string, now: number): Promise<Indepe
 
 /**
  * Fetches independent venue candles for cross-venue validation only.
- * These USD-quoted Spot observations are never substituted for Futures execution prices.
+ * These USD/USDT-quoted Spot observations are never substituted for Futures execution prices.
  */
 export async function getIndependentVenueSnapshots(symbol: string, timeframe: string, nowMs = Date.now()): Promise<Record<IndependentVenue, IndependentVenueSnapshot>> {
   const cacheKey = safeSymbol(symbol) + ':' + timeframe;
