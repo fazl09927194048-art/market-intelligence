@@ -50,6 +50,21 @@ test('synchronized candle flow rejects bars whose close boundary does not match 
   assert.equal(deriveSynchronizedCandleFlow(malformed, now), null);
 });
 
+test('synchronized candle flow rejects invalid OHLCV invariants and unaligned UTC opens', () => {
+  const invalidHigh = candles();
+  invalidHigh[1] = { ...invalidHigh[1], high: 100 };
+  assert.equal(deriveSynchronizedCandleFlow(invalidHigh, now), null);
+  const invalidLow = candles();
+  invalidLow[1] = { ...invalidLow[1], low: 104 };
+  assert.equal(deriveSynchronizedCandleFlow(invalidLow, now), null);
+  const invalidBaseFlow = candles();
+  invalidBaseFlow[1] = { ...invalidBaseFlow[1], takerBuyBaseVolume: 11 };
+  assert.equal(deriveSynchronizedCandleFlow(invalidBaseFlow, now), null);
+  const unaligned = candles();
+  unaligned[0] = { ...unaligned[0], openTime: unaligned[0].openTime + 1, closeTime: unaligned[0].closeTime + 1 };
+  assert.equal(deriveSynchronizedCandleFlow(unaligned, now), null);
+});
+
 test('synchronized candle flow rejects zero sell flow and insufficient samples', () => {
   const allBuy = candles().map(x => ({ ...x, takerBuyQuoteVolume: x.quoteVolume }));
   assert.equal(deriveSynchronizedCandleFlow(allBuy, now), null);
