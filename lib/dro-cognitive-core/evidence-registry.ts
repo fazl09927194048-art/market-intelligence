@@ -10,7 +10,7 @@ function parseTimestamp(value:string|number|null|undefined):number|null { if(typ
 function isUsableValue(value:unknown,depth=0):boolean { if(depth>8||value===null||value===undefined)return false; if(typeof value==='number')return Number.isFinite(value); if(typeof value==='string')return value.trim().length>0; if(typeof value==='boolean')return true; if(Array.isArray(value))return value.length>0&&value.every(item=>isUsableValue(item,depth+1)); if(typeof value==='object'){const entries=Object.entries(value as Record<string,unknown>);return entries.length>0&&entries.every(([key,item])=>key.trim().length>0&&isUsableValue(item,depth+1));} return false; }
 function stableValue(value:unknown):string { if(value===null||typeof value!=='object')return String(value); if(Array.isArray(value))return '['+value.map(stableValue).join(',')+']'; return '{'+Object.entries(value as Record<string,unknown>).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>k+':'+stableValue(v)).join(',')+'}'; }
 function hash(value:string):string { let h=2166136261; for(let i=0;i<value.length;i++)h=Math.imul(h^value.charCodeAt(i),16777619); return (h>>>0).toString(36); }
-function recordId(input:EvidenceInput):string { return 'ev_'+hash([input.key,input.providerId,input.source,input.symbol.toUpperCase(),input.timeframe??'',String(input.observedAt??''),stableValue(input.value)].join('|')); }
+function recordId(input:EvidenceInput):string { return 'ev_'+hash([input.key,input.providerId,input.source,input.symbol.toUpperCase(),input.timeframe??'',input.unit??'',String(input.observedAt??''),stableValue(input.value)].join('|')); }
 function numericOutOfBounds(value:unknown,bounds?:{min?:number;max?:number}):boolean { return !!bounds&&typeof value==='number'&&((bounds.min!==undefined&&value<bounds.min)||(bounds.max!==undefined&&value>bounds.max)); }
 export function buildEvidencePacket(inputs:EvidenceInput[],symbol:string,timeframe:string|null=null,policy:EvidencePolicy={}):EvidencePacket {
  const now=policy.nowMs??Date.now(), required=[...new Set((policy.requiredKeys??[]).map(key=>key.trim()).filter(Boolean))], records:EvidenceRecord[]=[], seen=new Set<string>(), warnings:string[]=[];
@@ -29,7 +29,7 @@ export function buildEvidencePacket(inputs:EvidenceInput[],symbol:string,timefra
   else if(!input.sourceStatus){status='INVALID';confidence=0;reasons.push('Explicit source-health status is required.');}
   else if(input.sourceStatus==='down'){status='MISSING';confidence=0;reasons.push('Source is reported down.');}
   else if(input.sourceStatus==='degraded'){status='DEGRADED';confidence=55;reasons.push('Source is degraded and must be down-weighted.');}
-  const id=recordId(input), duplicateKey=[key,providerId,source,inputSymbol,String(observedMs??''),stableValue(input.value)].join('|');
+  const id=recordId(input), duplicateKey=[key,providerId,source,inputSymbol,String(input.timeframe??''),String(input.unit??''),String(observedMs??''),stableValue(input.value)].join('|');
   if(seen.has(duplicateKey)){status='DUPLICATE';confidence=0;reasons.push('Duplicate evidence must not be counted twice.');}else seen.add(duplicateKey);
   records.push({id,key,source,providerId:providerId||'unknown',symbol:inputSymbol,timeframe:input.timeframe??null,observedAt:observedMs===null?null:new Date(observedMs).toISOString(),receivedAt:new Date(receivedMs).toISOString(),ageMs,value:['MISSING','STALE','INVALID','DUPLICATE'].includes(status)?null:input.value,unit:input.unit??null,status,confidence,reasons,provenance:Array.isArray(input.provenance)?input.provenance.filter(x=>typeof x==='string').slice(0,20):[]});
  }
@@ -37,7 +37,8 @@ export function buildEvidencePacket(inputs:EvidenceInput[],symbol:string,timefra
  const coverage={supplied:records.length,valid:records.filter(x=>x.status==='VALID').length,degraded:records.filter(x=>x.status==='DEGRADED').length,missing:records.filter(x=>x.status==='MISSING').length,stale:records.filter(x=>x.status==='STALE').length,invalid:records.filter(x=>x.status==='INVALID').length,duplicate:records.filter(x=>x.status==='DUPLICATE').length};
  const requiredMissing=required.filter(key=>!records.some(r=>r.key===key&&r.status==='VALID')), quality=records.length?Math.round(records.reduce((sum,r)=>sum+r.confidence,0)/records.length):0;
  const hasRequiredFailure=requiredMissing.length>0, hasAnyFailure=records.some(r=>['MISSING','STALE','INVALID','DUPLICATE'].includes(r.status));
- const status:EvidencePacketStatus=hasRequiredFailure?'BLOCKED':hasAnyFailure||coverage.degraded>0?'DEGRADED':'READY';
+ if(records.length===0)warnings.push('No evidence records were supplied; a decision cannot be supported.');
+ const status:EvidencePacketStatus=hasRequiredFailure||records.length===0?'BLOCKED':hasAnyFailure||coverage.degraded>0?'DEGRADED':'READY';
  return {version:'dro-evidence-v1',createdAt:new Date(now).toISOString(),symbol:symbol.trim().toUpperCase(),timeframe,status,quality,coverage,requiredMissing,records,warnings};
 }
 export function getUsableEvidence<T=unknown>(packet:EvidencePacket,key:string):EvidenceRecord<T>[] { return packet.records.filter(r=>r.key===key&&(r.status==='VALID'||r.status==='DEGRADED')) as EvidenceRecord<T>[]; }
