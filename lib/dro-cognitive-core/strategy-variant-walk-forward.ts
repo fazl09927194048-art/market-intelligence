@@ -404,7 +404,7 @@ export function runStrategyVariantWalkForward(input: {
       eventsLoaded: config.fundingEvents?.length ?? 0,
       coveredTradeCount: results.reduce((sum, row) => sum + row.trades.filter(trade => trade.fundingCoverageComplete).length, 0),
       uncoveredTradeCount: results.reduce((sum, row) => sum + row.trades.filter(trade => !trade.fundingCoverageComplete).length, 0),
-      coverageComplete: results.some(row => row.researchScore !== null) && results.filter(row => row.trades.length > 0).every(row => row.fundingCoverageComplete),
+      coverageComplete: results.some(row => row.trades.length > 0) && results.filter(row => row.trades.length > 0).every(row => row.fundingCoverageComplete),
     },
     selected: null,
     researchLeader,
