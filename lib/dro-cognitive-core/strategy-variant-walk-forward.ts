@@ -317,7 +317,8 @@ function evaluateBlueprint(input: {
     (validation.maxDrawdownPct ?? 0) * .35) * shrinkage).toFixed(5)) : null;
   return { strategyId: blueprint.id, family: blueprint.family, parameters: blueprint.parameters,
     status: eligible && score !== null && score > 0 ? 'RANKED' : 'INSUFFICIENT_VALIDATION',
-    missingEvidence: [], train, validation, test, selectionScore: eligible && score !== null && score > 0 ? score : null, trades };
+    missingEvidence: [], train, validation, test, selectionScore: eligible && score !== null && score > 0 ? score : null, trades,
+    purgedTrainSignals, purgedValidationSignals };
 }
 
 export function runStrategyVariantWalkForward(input: {
