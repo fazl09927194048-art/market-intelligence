@@ -24,8 +24,19 @@ function timeframeDurationMs(timeframe:string):number|null {
  return Number.isSafeInteger(duration)&&duration>0?duration:null;
 }
 function timeframeFreshnessMs(timeframe:string):number {
- const duration=timeframeDurationMs(timeframe);
+ const duration=timeframe==='1M'?32*86_400_000:timeframeDurationMs(timeframe);
  return duration===null?180_000:Math.max(180_000,duration+30_000);
+}
+function isClosedTimeframeCandle(candle:{openTime:number;closeTime:number},timeframe:string):boolean {
+ if(!Number.isSafeInteger(candle.openTime)||!Number.isSafeInteger(candle.closeTime))return false;
+ if(timeframe==='1M'){
+  const open=new Date(candle.openTime);
+  const next=new Date(Date.UTC(open.getUTCFullYear(),open.getUTCMonth()+1,1));
+  return open.getUTCDate()===1&&open.getUTCHours()===0&&open.getUTCMinutes()===0&&
+   open.getUTCSeconds()===0&&open.getUTCMilliseconds()===0&&candle.closeTime===next.getTime()-1;
+ }
+ const duration=timeframeDurationMs(timeframe);
+ return duration!==null&&candle.closeTime===candle.openTime+duration-1;
 }
 
 /**
@@ -49,7 +60,7 @@ export function buildMarketEvidencePacket(input:{
  const candleFreshnessMs=timeframeFreshnessMs(timeframe);
  const closedCandles=data.futures.candles.filter(c=>
   Number.isSafeInteger(c.openTime)&&Number.isSafeInteger(c.closeTime)&&
-  c.closeTime<=now&&c.closeTime===c.openTime+(timeframeDurationMs(timeframe)??0)-1&&
+  c.closeTime<=now&&isClosedTimeframeCandle(c,timeframe)&&
   now-c.closeTime<=candleFreshnessMs&&
   [c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&
   c.open>0&&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close)&&
@@ -70,7 +81,7 @@ export function buildMarketEvidencePacket(input:{
   for(const venue of [independentVenues.coinbase,independentVenues.kraken,independentVenues.bybit,independentVenues.okx]){
    const candle=venue.candles.filter(item=>
     Number.isSafeInteger(item.openTime)&&Number.isSafeInteger(item.closeTime)&&
-    item.closeTime<=now&&item.closeTime===item.openTime+(timeframeDurationMs(timeframe)??0)-1&&
+    item.closeTime<=now&&isClosedTimeframeCandle(item,timeframe)&&
     now-item.closeTime<=candleFreshnessMs&&
     [item.open,item.high,item.low,item.close,item.volume].every(Number.isFinite)&&
     item.open>0&&item.high>=Math.max(item.open,item.close)&&item.low<=Math.min(item.open,item.close)&&
