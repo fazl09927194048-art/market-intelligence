@@ -1,3 +1,4 @@
+import { recordStrategyOutcome, getStrategyTrackRecords } from '../lib/analyst-memory';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildStrategyCompetitionReport, toStrategyTrackRecords, type StrategyOutcomeRecord } from '../lib/dro-cognitive-core/strategy-competition';
@@ -63,4 +64,16 @@ test('test-only strategies are never eligible for selection',()=>{
  assert.equal(report.rows[0].test.samples,40);
  assert.equal(report.rows[0].validation.samples,0);
  assert.equal(report.rows[0].eligibility,'INSUFFICIENT_VALIDATION');
+});
+
+test('persisted strategy memory feeds only explicit validation records into the router adapter',()=>{
+ const strategyId='test-persisted-strategy-'+Date.now();
+ for(let i=0;i<30;i++)recordStrategyOutcome({strategyId,symbol:'BTCUSDT',regime:'TREND_UP',interval:'15m',split:'VALIDATION',netReturnPct:.35,sourceId:'validation-trade-'+i});
+ for(let i=0;i<40;i++)recordStrategyOutcome({strategyId:'test-only-'+strategyId,symbol:'BTCUSDT',regime:'TREND_UP',interval:'15m',split:'TEST',netReturnPct:5,sourceId:'test-trade-'+i});
+ const history=getStrategyTrackRecords('BTCUSDT','15m','TREND_UP');
+ const validation=history.find(x=>x.strategyId===strategyId);
+ assert.ok(validation);
+ assert.equal(validation!.samples,30);
+ assert.equal(validation!.validationExpectancyPct,.35);
+ assert.equal(history.some(x=>x.strategyId==='test-only-'+strategyId),false);
 });
