@@ -1,18 +1,16 @@
 'use client';
 import React,{useState} from 'react';
+import { prepareChartImage } from '@/lib/browser-chart-image';
 
 export default function ImageScanner({symbol,interval,fa}:{symbol:string;interval:string;fa:boolean}){
   const [imageData,setImageData]=useState('');
   const [result,setResult]=useState<any>(null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState('');
-  const read=(file:File)=>{
-    if(!['image/png','image/jpeg','image/webp'].includes(file.type)){setError(fa?'فقط PNG، JPEG و WebP پشتیبانی می‌شوند.':'Supported formats: PNG, JPEG and WebP.');return;}
-    if(file.size>10*1024*1024){setError(fa?'حجم تصویر نباید بیشتر از ۱۰ مگابایت باشد.':'Image must be 10MB or smaller.');return;}
-    setError('');setResult(null);
-    const reader=new FileReader();
-    reader.onload=()=>setImageData(String(reader.result||''));
-    reader.readAsDataURL(file);
+  const read=async(file:File)=>{
+    setError('');setResult(null);setImageData('');
+    try{setImageData(await prepareChartImage(file,{maxInputBytes:12*1024*1024,maxDataUrlChars:14_000_000,maxDimension:2400}));}
+    catch(e){setError(e instanceof Error?e.message:(fa?'خطا در آماده‌سازی تصویر.':'Could not prepare the image.'));}
   };
   const scan=async()=>{
     if(!imageData)return;
@@ -29,7 +27,7 @@ export default function ImageScanner({symbol,interval,fa}:{symbol:string;interva
   return <section className="section imageScanner" id="image-scan">
     <div className="sectionHead"><h2>{fa?'اسکن کامل نمودار':'FULL CHART SCAN'}</h2><small>{fa?'تصویر → بینایی → ۳۳ تحلیلگر → DRO':'IMAGE → VISION → 33 ANALYSTS → DRO'}</small></div>
     <div className="body">
-      <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const f=e.target.files?.[0];if(f)read(f)}} />
+      <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const input=e.currentTarget;const f=input.files?.[0];if(f)void read(f);input.value=''}} />
       {imageData&&<img src={imageData} alt="Chart preview" style={{maxWidth:'100%',maxHeight:420,display:'block',margin:'14px 0',borderRadius:12}} />}
       <button className="deep" onClick={scan} disabled={!imageData||loading}>{loading?(fa?'در حال اسکن…':'SCANNING…'):(fa?'اسکن تصویر':'SCAN IMAGE')}</button>
       {error&&<p className="bullet">{error}</p>}
