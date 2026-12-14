@@ -70,7 +70,7 @@ export function buildMarketEvidencePacket(input:{
  }
  const packet=buildEvidencePacket(rows,symbol,timeframe,{
   nowMs:now,
-  maxAgeMsByKey:{'futures.ohlcv':Math.max(180_000,Number(input.technical?.confidence??0)*0+180_000),'futures.volume':180_000,'futures.trades':30_000,'news.verified':7_200_000},
+  maxAgeMsByKey:{'futures.ohlcv':Math.max(180_000,Number(input.technical?.confidence??0)*0+180_000),'futures.volume':180_000,'futures.trades':30_000,'news.verified':7_200_000,'cross_venue.ohlcv':180_000},
  });
  return packet;
 }
