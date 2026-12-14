@@ -67,6 +67,18 @@ type Definition = {
   why: (c: StrategyContext) => string[];
 };
 const clamp=(n:number,min:number,max:number)=>Math.max(min,Math.min(max,n));
+function isEligibleHistoryRecord(h: StrategyTrackRecord, strategyId: string, context: StrategyContext, symbol: string, interval: string): boolean {
+  return h.strategyId === strategyId &&
+    h.regime === context.regime &&
+    h.symbol === symbol &&
+    h.interval === interval &&
+    h.testSetUsedForSelection !== true &&
+    Number.isSafeInteger(h.samples) && h.samples >= 1 &&
+    typeof h.validationExpectancyPct === 'number' && Number.isFinite(h.validationExpectancyPct) && h.validationExpectancyPct > -100 &&
+    typeof h.validationProfitFactor === 'number' && Number.isFinite(h.validationProfitFactor) && h.validationProfitFactor >= 0 &&
+    typeof h.validationMaxDrawdownPct === 'number' && Number.isFinite(h.validationMaxDrawdownPct) &&
+    h.validationMaxDrawdownPct >= 0 && h.validationMaxDrawdownPct <= 100;
+}
 const defs:Definition[]=[
  {id:'trend-following',name:'Trend Following',family:'trend',requires:['trend'],direction:c=>c.trend==='UP'?'LONG':c.trend==='DOWN'?'SHORT':'NEUTRAL',fit:c=>c.trend==='UP'||c.trend==='DOWN'?82:18,why:c=>[c.trend==='UP'||c.trend==='DOWN'?'Directional structure is established.':'No directional trend is established.']},
  {id:'momentum-continuation',name:'Momentum Continuation',family:'momentum',requires:['rsi','trend'],direction:c=>c.rsi!==null&&c.rsi>=55&&c.rsi<78&&c.trend!=='DOWN'?'LONG':c.rsi!==null&&c.rsi<=45&&c.rsi>22&&c.trend!=='UP'?'SHORT':'NEUTRAL',fit:c=>c.rsi===null?0:c.rsi>=55&&c.rsi<78&&c.trend!=='DOWN'||c.rsi<=45&&c.rsi>22&&c.trend!=='UP'?78:25,why:c=>[c.rsi===null?'RSI unavailable.':`RSI context: ${c.rsi.toFixed(1)}.`] },
@@ -88,7 +100,7 @@ export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:str
   const missingEvidence=d.requires.filter(k=>{const v=c[k];return v===null||v===false||v==='UNKNOWN'||v==='INSIDE'&&k==='priceOutsideBand';}).map(k=>evidenceName[k]);
   const ready=missingEvidence.length===0;
   const fit=clamp(d.fit(c),0,100);
-  const history=(input.history??[]).filter(h=>h.strategyId===d.id&&h.regime===c.regime&&h.symbol===input.symbol.toUpperCase()&&h.interval===input.interval&&!h.testSetUsedForSelection).sort((a,b)=>b.samples-a.samples)[0];
+  const history=(Array.isArray(input.history)?input.history:[]).filter(h=>h&&isEligibleHistoryRecord(h,d.id,c,input.symbol.toUpperCase(),input.interval)).sort((a,b)=>b.samples-a.samples)[0];
   const samples=Math.max(0,Math.floor(history?.samples??0));
   const shrinkage=Math.min(0.4,samples/(samples+30));
   const expectancy=Number.isFinite(history?.validationExpectancyPct)?Number(history?.validationExpectancyPct):null;
