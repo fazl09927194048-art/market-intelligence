@@ -39,7 +39,7 @@ function database(): Pool | null {
   });
   return pool;
 }
-function validateHeartbeat(raw: unknown, now = Date.now()): LiquidationCollectorHeartbeat {
+export function parseLiquidationCollectorHeartbeat(raw: unknown, now = Date.now()): LiquidationCollectorHeartbeat {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Malformed collector heartbeat.');
   const value = raw as Record<string, unknown>;
   const collectorId = typeof value.collectorId === 'string' ? value.collectorId.trim() : '';
@@ -94,7 +94,7 @@ async function ensureSchema(db: Pool) {
 }
 
 export async function persistLiquidationCollectorHeartbeat(raw: unknown, now = Date.now()) {
-  const heartbeat = validateHeartbeat(raw, now);
+  const heartbeat = parseLiquidationCollectorHeartbeat(raw, now);
   const db = database();
   if (!db) return { configured: false as const, symbolsPersisted: 0 };
   await ensureSchema(db);
