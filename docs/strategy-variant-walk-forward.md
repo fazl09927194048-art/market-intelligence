@@ -15,6 +15,7 @@ The evaluator currently has executable OHLCV signal implementations for trend-fo
 - Fees and slippage are explicit configurable assumptions, currently 5 bps and 2 bps per side in the API.
 - Minimum 30 matured validation trades by default, positive expectancy, profit factor above one, positive 95% lower expectancy bound and drawdown at or below 20% are required for a research candidate.
 - TEST metrics are reporting-only and cannot affect the validation research leader.
+- The validation lower confidence bound uses a conservative one-sided Bonferroni correction across all 512 catalogue variants (z = 3.72), reducing winner's-curse risk from testing many parameter combinations.
 
 ## Funding limitation is an intentional hard gate
 
