@@ -41,17 +41,13 @@ export async function runImageEvidencePipeline(input: { imageData: string; symbo
   if (vision.indicatorContext) evidence.push('Visible indicators: ' + vision.indicatorContext);
 
   let cycle: ImageEvidencePacket['cycle'] = null;
+  // A price read from a chart screenshot is visual evidence, not an independent
+  // market quote. Never inject it as a verified browser-price feed into the engine.
+  if (vision.lastVisiblePrice !== null && vision.lastVisiblePrice !== undefined) {
+    warnings.push('The visible chart price is image-derived and is not treated as a live market quote; DRO must cross-check it against independent market data.');
+  }
   try {
-    cycle = await runIntelligenceCycle(symbol, interval, {
-      source: 'browser',
-      symbol,
-      interval,
-      pagePrice: vision.lastVisiblePrice ?? null,
-      observedAt: receivedAt,
-      extraction: 'none',
-      quality: vision.available ? 'verified' : 'none',
-      ageMs: 0,
-    }, vision);
+    cycle = await runIntelligenceCycle(symbol, interval, null, vision);
   } catch (error) {
     warnings.push(error instanceof Error ? error.message : 'INTELLIGENCE_CYCLE_FAILED');
   }
