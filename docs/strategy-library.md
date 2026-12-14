@@ -37,3 +37,9 @@ The historical tournament still suppresses selection scores and learning-memory 
 4. Connect the router to the library as a two-stage selector: choose a valid archetype, then choose a validated parameter variant for the exact symbol, interval and regime.
 5. Add additional data-dependent families only when their evidence sources are synchronized, licensed and historically available.
 6. Validate on paper and exchange testnet before considering any live-trading enablement.
+
+## Variant-level evaluator update
+
+A first 512-variant chronological Walk-Forward evaluator now exists in `lib/dro-cognitive-core/strategy-variant-walk-forward.ts`, with a protected API at `POST /api/strategy-variant-walk-forward`. It evaluates all catalogue entries against the same persisted Futures OHLCV sample, separates TRAIN / VALIDATION / TEST, purges horizon-crossing opportunities, and reports per-variant metrics. The endpoint requires 180–10,000 stored closed candles and the existing learning-write authorization.
+
+The evaluator deliberately does **not** select a live or final best strategy yet. Since historical funding cash flows are not included, all actionable `selectionScore` values are suppressed and `selected` remains null. A validation-only `researchLeader` may be shown for diagnostics, clearly marked as research-only. See `docs/strategy-variant-walk-forward.md` for the exact contract.
