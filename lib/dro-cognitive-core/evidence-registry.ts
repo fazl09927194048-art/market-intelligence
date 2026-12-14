@@ -1,7 +1,7 @@
 export type EvidenceStatus = 'VALID' | 'DEGRADED' | 'MISSING' | 'STALE' | 'INVALID' | 'DUPLICATE';
 export type EvidenceSourceStatus = 'healthy' | 'degraded' | 'down';
 export type EvidencePacketStatus = 'READY' | 'DEGRADED' | 'BLOCKED';
-export type EvidenceInput<T = unknown> = { key:string; source:string; providerId?:string; symbol:string; timeframe?:string; observedAt:string|number|null; receivedAt:string|number; value:T; unit?:string; sourceStatus:EvidenceSourceStatus; provenance?:string[] };
+export type EvidenceInput<T = unknown> = { key:string; source:string; providerId:string; symbol:string; timeframe?:string; observedAt:string|number|null; receivedAt:string|number; value:T; unit?:string; sourceStatus:EvidenceSourceStatus; provenance?:string[] };
 export type EvidenceRecord<T = unknown> = { id:string; key:string; source:string; providerId:string; symbol:string; timeframe:string|null; observedAt:string|null; receivedAt:string; ageMs:number|null; value:T|null; unit:string|null; status:EvidenceStatus; confidence:number; reasons:string[]; provenance:string[] };
 export type EvidencePolicy = { requiredKeys?:string[]; maxAgeMsByKey?:Record<string,number>; numericBoundsByKey?:Record<string,{min?:number;max?:number}>; maxFutureSkewMs?:number; nowMs?:number };
 export type EvidencePacket = { version:'dro-evidence-v1'; createdAt:string; symbol:string; timeframe:string|null; status:EvidencePacketStatus; quality:number; coverage:{supplied:number;valid:number;degraded:number;missing:number;stale:number;invalid:number;duplicate:number}; requiredMissing:string[]; records:EvidenceRecord[]; warnings:string[] };
@@ -27,7 +27,7 @@ export function buildEvidencePacket(inputs:EvidenceInput[],symbol:string,timefra
   else if(!input.sourceStatus){status='INVALID';confidence=0;reasons.push('Explicit source-health status is required.');}
   else if(input.sourceStatus==='down'){status='MISSING';confidence=0;reasons.push('Source is reported down.');}
   else if(input.sourceStatus==='degraded'){status='DEGRADED';confidence=55;reasons.push('Source is degraded and must be down-weighted.');}
-  const id=recordId(input), duplicateKey=[key,source,inputSymbol,String(observedMs??''),stableValue(input.value)].join('|');
+  const id=recordId(input), duplicateKey=[key,providerId,source,inputSymbol,String(observedMs??''),stableValue(input.value)].join('|');
   if(seen.has(duplicateKey)){status='DUPLICATE';confidence=0;reasons.push('Duplicate evidence must not be counted twice.');}else seen.add(duplicateKey);
   records.push({id,key,source,providerId:providerId||'unknown',symbol:inputSymbol,timeframe:input.timeframe??null,observedAt:observedMs===null?null:new Date(observedMs).toISOString(),receivedAt:new Date(receivedMs).toISOString(),ageMs,value:['MISSING','STALE','INVALID','DUPLICATE'].includes(status)?null:input.value,unit:input.unit??null,status,confidence,reasons,provenance:Array.isArray(input.provenance)?input.provenance.filter(x=>typeof x==='string').slice(0,20):[]});
  }
