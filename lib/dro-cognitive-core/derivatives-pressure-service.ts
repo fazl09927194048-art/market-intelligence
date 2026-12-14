@@ -38,7 +38,7 @@ export function deriveSynchronizedCandleFlow(
       !Number.isSafeInteger(candle.openTime) || !Number.isSafeInteger(candle.closeTime) ||
       candle.open <= 0 || candle.close <= 0 || candle.quoteVolume <= 0 ||
       candle.takerBuyQuoteVolume < 0 || candle.takerBuyQuoteVolume > candle.quoteVolume ||
-      candle.closeTime >= now || candle.closeTime < candle.openTime ||
+      candle.closeTime >= now || candle.closeTime !== candle.openTime + FIVE_MINUTES - 1 ||
       (i > 0 && candle.openTime - recent[i - 1].openTime !== FIVE_MINUTES)) return null;
   }
   const first = recent[0];
