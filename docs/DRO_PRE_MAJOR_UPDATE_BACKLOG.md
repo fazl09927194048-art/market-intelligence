@@ -1,0 +1,110 @@
+# DRO Pre-Major-Update Release Readiness Backlog
+
+Audit date: 2026-12-14
+Repository: `fazl09927194048-art/market-intelligence`
+Integration branch: `integration/dro-site-completion`
+Current integration head at audit: `23d0562681ff8b4df60c632963403c7a2a021b79`
+Production Render branch: `feature/dro-chat-workspace`
+Production commit: `f719ca27b9fc2d6b3a4fe3065c47f51491ba5606`
+
+This is a pre-release inventory, not a declaration that all items are implemented or production-ready. Preserve existing behavior; do not delete or replace features with mock behavior. Production deploy, PR merge, live-trading enablement and paid infrastructure remain separate explicit approvals.
+
+## Verified release facts
+
+- PR #5 (`integration/dro-site-completion` → `main`) is open and Draft; not merged.
+- Latest integration head `23d05626` passed CI: npm install, tests, TypeScript typecheck and production build. Runs:
+  - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49369981226
+  - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49369991467
+- Render service `market-intelligence` is configured to auto-deploy from `feature/dro-chat-workspace`, not the integration branch. Its latest Live deploy is commit `f719ca27` (2026-11-08). The integration branch has not been deployed.
+- PR #2 (`fix/phone-control-webrtc-v2`) is open/Draft and unmerged.
+- PR #3 (`feature/dro-digital-lab-v1`) is open, not Draft, and unmerged.
+- The only published GitHub release found is `dro-latest`, named “DRO Browser Extension — Latest”, with `dro-extension.zip` and `SHA256SUMS.txt`; it contains no APK. Settings currently links to `xXx-DRO-latest/xXx-DRO.apk`. APK release/link workflow must be reconciled before public release.
+- The old `docs/DRO_BRAIN_AUDIT.md` is dated 2026-12-12 and contains findings that later integration work has partly addressed. It must be refreshed against current code and runtime before using its percentages or remaining-work list as current truth.
+
+## P0 — Must complete before a major website update
+
+### A. Release integration and regression control
+- [ ] Reconcile PR #5 with current `main`; review complete diff and merge conflicts.
+- [ ] Reconcile overlapping changes in PR #2 and PR #3 with PR #5 before merging any of them. Avoid overwriting Android or phone-control work.
+- [ ] Run CI on the exact final merge candidate and verify npm tests, TypeScript, production build and Android builds independently.
+- [ ] Verify Render environment-variable presence by key name only; never expose or copy secret values.
+- [ ] Confirm database migrations/schema compatibility and backup/rollback plan.
+- [ ] Deploy only after explicit release approval; verify live health, key routes and logs after deployment.
+
+### B. DRO chat, image scan and core UX
+- [ ] End-to-end test `/api/chat` and `/dro`: Persian/English, follow-up context, provider-free mode, error handling and no silent empty replies.
+- [ ] Test image attach, image scanner, vision-provider optional behavior, malformed/large image handling and chart evidence provenance.
+- [ ] Verify Deep Scan end-to-end; the prior issue reported client-side failure. Do not mark complete based on UI presence alone.
+- [ ] Confirm upload/scan controls remain visible and usable on mobile.
+- [ ] Test conversation history persistence, clearing, reload and symbol/timeframe context.
+- [ ] Audit every visible Settings control. Current `SettingsPanel.tsx` contains static/default controls and no-op handlers (including analysis depth, forecast horizon, several intelligence/chart toggles, tracked symbols, trading profile and security display toggles). Wire each to a real persisted behavior or clearly mark it informational/disabled; do not leave misleading interactive controls.
+- [ ] Replace the Settings APK download URL with a verified release asset; verify the asset can actually be downloaded and installed.
+
+### C. Futures data and Cognitive Core
+- [ ] Validate every market adapter against live responses, including HTTP-200 empty/null payloads, malformed rows, stale timestamps, rate limits and provider outages.
+- [ ] Add/verify synchronized Futures depth stream with sequence-gap recovery and timestamped trade-flow aggregates. Current order-book REST snapshots are not equivalent to a synchronized depth stream.
+- [ ] Connect and validate multiple independent Futures data sources. Coinbase/Kraken Spot reference feeds remain disabled pending actual written data-use permission; permission-reference environment strings are operator attestations, not legal permission.
+- [ ] Verify source diversity gate behavior under healthy, degraded, duplicate and conflicting providers. Do not weaken the three-distinct-provider veto to increase signal frequency.
+- [ ] Complete cross-venue divergence handling and ensure Spot references never become Futures execution prices.
+- [ ] Verify all 33 analyst roles have unique evidence contracts, correct NO_DATA behavior, provenance and non-duplicated evidence-family weighting.
+- [ ] Review Critic challenge packets and Verifier findings for real falsifiable challenges, timestamp/source consistency and veto reasons.
+- [ ] Verify scenario/confidence calibration is described honestly; heuristic scores must not be presented as win probabilities.
+
+### D. Historical data, learning and strategy selection
+- [ ] Confirm production PostgreSQL schema, migrations, retention and scheduled archive ingestion for Futures candles, OI and Funding.
+- [ ] Wire timestamp-aligned historical OI features into eligible analyst/strategy contracts, with explicit missing-observation vetoes. OI archive currently validates and stores observations but documentation says it is not yet used to qualify/rank OI-dependent strategy families.
+- [ ] Verify Funding archive coverage and funding-aware PnL end-to-end on representative long/short trades and missing-coverage cases.
+- [ ] Operate the liquidation collector on a durable persistent disk; verify heartbeat, reconnects, capture gaps, symbol coverage, retention and ingestion acknowledgements. The spool code exists, but no live collector heartbeat/worker deployment has been verified. ForceOrder data are throttled snapshots, not complete liquidation history.
+- [ ] Wire scheduled coverage monitoring/backfills for OI and Funding; alert on stale/missing archives.
+- [ ] Persist reproducible per-variant results with immutable dataset fingerprints and run IDs.
+- [ ] Connect the adaptive router to validated per-variant results for the exact symbol/timeframe/regime. The 512 catalogue entries are parameter configurations, not 512 unique strategy concepts; no “best strategy” claim until validation and independent TEST review are complete.
+- [ ] Finish independent TEST review and realistic fill/spread/partial-fill/fee-tier models. Keep TEST outcomes reporting-only.
+- [ ] Verify analyst-memory persistence/hydration errors are observable and do not silently fall back to process-only history.
+- [ ] Verify scheduled forecast evaluation and outcome learning run continuously in production; an API route alone is not proof of a scheduler.
+- [ ] Unify prediction, analyst-memory, forecast-snapshot and trade-outcome pathways with exact horizons, OHLC path, fees, funding and execution provenance.
+
+### E. Trading safety and exchange execution
+- [ ] Keep `FLI_LIVE_TRADING_ENABLED` disabled.
+- [ ] Complete Binance Testnet scenarios for entry, stop/TP protection placement and verification, partial fills, rejected protection, close/partial close, fees, position-side handling, reduce-only semantics and reconciliation.
+- [ ] Complete the CONFIRM-mode preview-to-confirm-to-submit workflow only after the above tests; README currently says CONFIRM is preview-only.
+- [ ] Complete Futures protection/stop adjustment and Binance Hedge Mode auto-close with correct `positionSide` and `reduceOnly` semantics.
+- [ ] Verify exchange state is the source of truth; detect unprotected positions, stale local state and reconciliation-required states.
+- [ ] Verify emergency stop and risk-limit behavior through integration tests and controlled Testnet runs.
+
+### F. Android and Phone Control
+- [ ] Reconcile PR #2 and PR #3 with PR #5; both remain unmerged.
+- [ ] Build debug and release APK/AAB from the final merged source; verify package ID, version, signing, checksum and installation on a real Android device.
+- [ ] End-to-end test pairing, trusted device/session, TURN/STUN, WebRTC in portrait and landscape, reconnect/ICE restart, live video, command acknowledgements, Back/Home/Recent, tap/swipe/scroll and emergency disconnect.
+- [ ] Implement and test screenshot capture; current `/phone-control` UI explicitly shows “SCREENSHOT · COMING SOON”.
+- [ ] Verify Android Chat, Settings and shared watchlist sync from PR #3, including PostgreSQL persistence and no-database fallback.
+- [ ] Verify accessibility permissions and user-consent boundaries; no hidden or unapproved control.
+- [ ] Publish a real APK release asset and fix all download links. Do not call the Android release complete while the release contains only the browser extension.
+
+## P1 — High-value work after P0
+- [ ] Improve regime detection with historical ATR percentiles, ADX, volatility clustering and robust multi-timeframe state.
+- [ ] Add real cross-asset correlation, BTC dominance, market breadth and altcoin relative strength.
+- [ ] Add verified news-body/event extraction, publisher identity, corroboration, multilingual coverage and deduplication.
+- [ ] Add on-chain flows/entity/whale activity only after a validated licensed source is selected.
+- [ ] Add a DRO Brain dashboard with source freshness, analyst evidence, family consensus, critic challenges, verifier findings and invalidation codes.
+- [ ] Publish reproducible benchmark reports by symbol, timeframe and regime.
+- [ ] Run long-duration Paper and shadow-mode reports with complete net PnL and risk metrics.
+- [ ] Version rule releases with dataset fingerprints, rollback and audit history.
+
+## P2 — Product polish and release verification
+- [ ] Verify PWA installability, manifest, icons, offline behavior and mobile layout on supported browsers.
+- [ ] Audit navigation and all routes for 404s, hydration errors, console errors and API failures.
+- [ ] Verify bilingual Persian/English layouts, RTL/LTR, accessibility and responsive behavior.
+- [ ] Verify diagnostics show actual backend state rather than hard-coded “LIVE” labels.
+- [ ] Check security headers, auth/session expiry, rate limits, CSRF/origin boundaries and secret handling.
+- [ ] Verify privacy-safe logs and remove any accidental sensitive payloads.
+
+## Release gate
+
+A major website update is ready only when:
+1. The final candidate is merged only after review and all required CI checks pass.
+2. Chat, image scan, Deep Scan, dashboard, Settings, market APIs and mobile routes pass end-to-end smoke tests.
+3. Data-source and learning limitations are visible and do not generate fabricated evidence.
+4. Android APK links point to a real, tested release asset.
+5. Trading remains safely gated; Testnet validation is complete before any live-trading approval.
+6. Render deployment is verified against the intended commit, with health/log checks and rollback plan.
+7. User explicitly approves production deployment. Live trading and paid infrastructure require separate approval.
