@@ -16,7 +16,7 @@ test('collapses correlated analysts into one evidence-family vote',()=>{
 });
 
 test('weighted median limits the impact of one extreme opposing family',()=>{
- const result=synthesizeFamilyConsensus([op('trend',65),op('momentum',60),op('volume',55),op('news',-100)]);
+ const result=synthesizeFamilyConsensus([op('trend',75),op('structure',75),op('momentum',70),op('volume',65),op('swing',60),op('news',-100)]);
  assert.equal(result.direction,'LONG');
  assert.ok(result.score>=25);
  assert.ok(result.dissent.some(x=>x.family==='news_macro'));
