@@ -17,6 +17,8 @@ export type AdvancedMarketData = {
   independentVenues?: {
     coinbase: import('./independent-venue-data').IndependentVenueSnapshot;
     kraken: import('./independent-venue-data').IndependentVenueSnapshot;
+    bybit: import('./independent-venue-data').IndependentVenueSnapshot;
+    okx: import('./independent-venue-data').IndependentVenueSnapshot;
   };
 
 
@@ -132,15 +134,19 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
     getIndependentVenueSnapshots(symbol, interval).then(result => {
       sourceHealth['Coinbase Independent OHLCV'] = result.coinbase.status;
       sourceHealth['Kraken Independent OHLCV'] = result.kraken.status;
+      sourceHealth['Bybit Independent OHLCV'] = result.bybit.status;
+      sourceHealth['OKX Independent OHLCV'] = result.okx.status;
       for (const [name, snapshot] of Object.entries(result)) if (snapshot.warning) warnings.push(name + ' reference feed unavailable: ' + snapshot.warning);
       return result;
     }).catch(error => {
       const message = error instanceof Error ? error.message : 'unknown error';
       warnings.push('Independent venue validation unavailable: ' + message);
-      const failed = (providerId: 'coinbase' | 'kraken', source: string) => ({ candles: [], source, providerId, observedAt: null, receivedAt: Date.now(), status: 'down' as const, warning: message });
+      const failed = (providerId: 'coinbase' | 'kraken' | 'bybit' | 'okx', source: string) => ({ candles: [], source, providerId, observedAt: null, receivedAt: Date.now(), status: 'down' as const, warning: message });
       sourceHealth['Coinbase Independent OHLCV'] = 'down';
       sourceHealth['Kraken Independent OHLCV'] = 'down';
-      return { coinbase: failed('coinbase', 'coinbase-exchange-candles'), kraken: failed('kraken', 'kraken-spot-ohlc') };
+      sourceHealth['Bybit Independent OHLCV'] = 'down';
+      sourceHealth['OKX Independent OHLCV'] = 'down';
+      return { coinbase: failed('coinbase', 'coinbase-exchange-candles'), kraken: failed('kraken', 'kraken-spot-ohlc'), bybit: failed('bybit', 'bybit-v5-spot-kline'), okx: failed('okx', 'okx-v5-spot-candles') };
     }),
   ]);
 
