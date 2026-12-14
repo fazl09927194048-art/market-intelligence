@@ -54,3 +54,47 @@ export async function POST(request: Request) {
     );
   }
 }
+
+
+/** Authenticated diagnostic read; never returns secrets or raw event payloads. */
+export async function GET(request: Request) {
+  const access = checkLearningWriteAccess(request);
+  if (!access.allowed) return NextResponse.json(
+    { ok: false, error: access.configured ? 'Unauthorized' : 'Learning access token is not configured.' },
+    { status: access.configured ? 401 : 503, headers: { 'Cache-Control': 'no-store' } },
+  );
+  const guard = consumeRateLimit(request, 'historical-futures-liquidations-health-read', 30);
+  if (!guard.allowed) return NextResponse.json(
+    { ok: false, error: 'Collector health read rate limit reached.' },
+    { status: 429, headers: { 'Cache-Control': 'no-store', 'Retry-After': String(guard.retryAfter) } },
+  );
+  const url = new URL(request.url);
+  const symbol = (url.searchParams.get('symbol') || '').trim().toUpperCase();
+  const collectorId = url.searchParams.get('collectorId') || undefined;
+  if (!/^[A-Z0-9]{2,20}$/.test(symbol) ||
+      (collectorId !== undefined && !/^[a-zA-Z0-9._-]{1,80}$/.test(collectorId))) {
+    return NextResponse.json(
+      { ok: false, error: 'A valid symbol and optional collectorId are required.' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+  try {
+    const { loadStoredLiquidationCollectorHealth } = await import('@/lib/dro-liquidation-collector-health');
+    const health = await loadStoredLiquidationCollectorHealth({ symbol, collectorId });
+    return NextResponse.json({
+      ok: true,
+      source: 'PERSISTED_COLLECTOR_HEARTBEAT',
+      health,
+      interpretation: {
+        healthy: health.healthy,
+        noRecentEventMeans: 'UNKNOWN_ACTIVITY_NOT_ZERO_LIQUIDATIONS',
+        liveOrdersCreated: false,
+      },
+    }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch {
+    return NextResponse.json(
+      { ok: false, error: 'Collector health lookup failed safely.' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+}
