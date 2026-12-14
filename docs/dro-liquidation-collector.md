@@ -50,3 +50,20 @@ The stored-event loader is limited to one symbol, a maximum 24-hour query window
 5,000 rows. It reports the observed time span and always marks complete historical
 coverage as false: Binance `forceOrder` remains a throttled snapshot stream. Neither
 heartbeat persistence nor the loader is wired to live trading approval.
+
+
+## Optional persistent disk spool
+
+For production worker deployments, set `DRO_LIQUIDATION_SPOOL_FILE` to an absolute path
+on a **persistent mounted disk**, for example
+`/var/data/dro-liquidations/events.jsonl`. The collector replays this append-only JSONL
+queue on startup, writes each validated event to disk before adding it to memory, and
+removes acknowledged batches atomically only after the API confirms database persistence.
+Retries remain safe because the ingestion table uses idempotent event keys.
+
+The spool is bounded by the same 20,000-event capacity and a 64 MiB file limit. If a
+record is malformed, the spool is full, or a disk write fails, the worker refuses to
+silently discard the event and closes the stream for backpressure. Without this setting,
+the worker uses its bounded in-memory queue and logs a durability warning. Do not point
+the spool at an ephemeral filesystem and assume it survives restarts; provision a
+persistent disk and monitor its free space before relying on restart recovery.
