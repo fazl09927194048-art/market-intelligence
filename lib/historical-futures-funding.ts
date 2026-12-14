@@ -198,13 +198,13 @@ export async function loadStoredHistoricalFuturesFunding(input: {
   const [eventResult, coverageResult] = await Promise.all([
     db.query(
       'SELECT symbol,funding_time,funding_rate,mark_price FROM dro_historical_futures_funding' +
-      ' WHERE source_id=$1 AND symbol=$2 AND funding_time > $3 AND funding_time <= $4 ORDER BY funding_time ASC',
-      [FUNDING_SOURCE_ID, validated.symbol, validated.startTime, validated.endTime],
+      ' WHERE source_id=$1 AND source_version=$2 AND symbol=$3 AND funding_time > $4 AND funding_time <= $5 ORDER BY funding_time ASC',
+      [FUNDING_SOURCE_ID, SOURCE_VERSION, validated.symbol, validated.startTime, validated.endTime],
     ),
     db.query(
       'SELECT start_time,end_time FROM dro_historical_futures_funding_coverage' +
-      ' WHERE source_id=$1 AND symbol=$2 AND start_time <= $4 AND end_time >= $3 ORDER BY start_time ASC',
-      [FUNDING_SOURCE_ID, validated.symbol, validated.startTime, validated.endTime],
+      ' WHERE source_id=$1 AND source_version=$2 AND symbol=$3 AND start_time <= $5 AND end_time >= $4 ORDER BY start_time ASC',
+      [FUNDING_SOURCE_ID, SOURCE_VERSION, validated.symbol, validated.startTime, validated.endTime],
     ),
   ]);
   const events = eventResult.rows.map(row => {
