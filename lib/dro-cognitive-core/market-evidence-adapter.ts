@@ -55,7 +55,7 @@ export function buildMarketEvidencePacket(input:{
     observedAt:venue.observedAt,
     receivedAt:venue.receivedAt,
     value:{open:candle.open,high:candle.high,low:candle.low,close:candle.close,volume:candle.volume,openTime:candle.openTime,closeTime:candle.closeTime,quoteCurrency:'USD',marketType:'SPOT_REFERENCE'},
-    unit:'USD_reference_spot_candle',
+    unit:venue.providerId==='coinbase'||venue.providerId==='kraken'?'USD_reference_spot_candle':'USDT_reference_spot_candle',
     sourceStatus:venue.status,
     provenance:[venue.providerId+' public exchange OHLCV endpoint','Closed candle only','Independent USD-quoted Spot reference; not a Futures execution price'],
    });
