@@ -23,6 +23,15 @@ export function buildCriticReport(opinions:AnalystOpinion[],packet:EvidencePacke
  const providerIds=new Set(validProviders);
  const independentSources=providerIds.size;
  if(independentSources<3)challenges.push({code:'LOW_SOURCE_DIVERSITY',severity:'HIGH',message:'Only '+independentSources+' independent valid provider(s) are represented after endpoint aliases are consolidated; at least three are required before directional approval.',analystIds:[],evidenceIds:packet.records.filter(x=>x.status==='VALID').map(x=>x.id)});
+ const venueCloses=packet.records.filter(record=>record.key==='cross_venue.ohlcv'&&record.status==='VALID'&&record.unit==='USD_reference_spot_candle'&&record.value&&typeof record.value==='object'&&typeof (record.value as Record<string,unknown>).close==='number')
+  .map(record=>({providerId:canonicalProviderId(record.providerId),close:Number((record.value as Record<string,unknown>).close),id:record.id}))
+  .filter((record):record is {providerId:string;close:number;id:string}=>record.providerId!==null&&Number.isFinite(record.close)&&record.close>0);
+ const uniqueVenueCloses=[...new Map(venueCloses.map(record=>[record.providerId,record])).values()];
+ if(uniqueVenueCloses.length>=2){
+  const prices=uniqueVenueCloses.map(record=>record.close);
+  const reference=(Math.max(...prices)-Math.min(...prices))/((Math.max(...prices)+Math.min(...prices))/2);
+  if(reference>0.02)challenges.push({code:'CROSS_VENUE_PRICE_DIVERGENCE',severity:'HIGH',message:'Independent USD Spot reference venues disagree by '+(reference*100).toFixed(2)+'%; cross-venue price divergence exceeds the 2.00% safety threshold.',analystIds:[],evidenceIds:uniqueVenueCloses.map(record=>record.id)});
+ }
  if(consensus.activeFamilies<3)challenges.push({code:'LOW_FAMILY_DIVERSITY',severity:consensus.activeFamilies<2?'HIGH':'MEDIUM',message:'Only '+consensus.activeFamilies+' evidence families currently contribute; the decision may be concentrated in a narrow evidence domain.',analystIds:[],evidenceIds:[]});
  const directional=opinions.filter(x=>!['critic','verifier','consensus'].includes(x.id)&&x.direction!=='NEUTRAL');
  const dissent=directional.filter(x=>x.confidence>=80&&x.direction!==consensus.direction);
