@@ -115,8 +115,14 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const eligibleAnalysts=analystReadiness.eligible;
   const currentPrice = advanced.futures.price ?? advanced.spot.price;
   const regime = marketRegime.regime;
-  rememberAnalystOpinions(safeSymbol, regime, eligibleAnalysts, currentPrice ?? undefined, safeInterval);
-  const outcomeLearning = currentPrice && Number.isFinite(currentPrice) ? evaluateMaturedPredictions(safeSymbol, safeInterval, currentPrice, regime) : { evaluated: 0, skipped: 0 };
+  const latestFuturesCandle = advanced.futures.candles.at(-1);
+  // Anchor each paper forecast to the next Futures candle boundary, never to a
+  // partially elapsed candle. Outcome evaluation uses Futures history only.
+  const forecastPathStartAt = latestFuturesCandle ? latestFuturesCandle.closeTime + 1 : undefined;
+  rememberAnalystOpinions(safeSymbol, regime, eligibleAnalysts, currentPrice ?? undefined, safeInterval, forecastPathStartAt);
+  const outcomeLearning = advanced.futures.candles.length
+    ? evaluateMaturedPredictions(safeSymbol, safeInterval, advanced.futures.candles, regime)
+    : { evaluated: 0, skipped: 0, incomplete: 0, method: 'closed-candle-fixed-horizon-v1', warning: 'Futures candle history unavailable; forecasts remain unevaluated.' };
   const legacyConsensus = synthesizeOpinions(eligibleAnalysts, safeSymbol, marketRegime.regime, safeInterval);
   const familyConsensus = synthesizeFamilyConsensus(eligibleAnalysts);
   const consensus = {...legacyConsensus,...familyConsensus,confidence:familyConsensus.confidence};
