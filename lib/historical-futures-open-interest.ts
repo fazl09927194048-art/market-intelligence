@@ -133,9 +133,10 @@ export async function persistHistoricalFuturesOpenInterest(input: {
   points: HistoricalOpenInterestPoint[];
 }) {
   const window = validateOpenInterestWindow({ ...input, now: Date.now() });
-  if (input.points.some((point, index) => point.symbol !== window.symbol || point.period !== window.period ||
+  if (!Array.isArray(input.points) || input.points.length > MAX_POINTS_PER_INGEST ||
+      input.points.some((point, index) => !point || point.symbol !== window.symbol || point.period !== window.period ||
       !Number.isSafeInteger(point.timestamp) || point.timestamp < window.startTime || point.timestamp > window.endTime ||
-      (index > 0 && point.timestamp <= input.points[index - 1].timestamp) ||
+      point.timestamp >= window.now || (index > 0 && point.timestamp <= input.points[index - 1].timestamp) ||
       !Number.isFinite(point.sumOpenInterest) || point.sumOpenInterest <= 0 ||
       !Number.isFinite(point.sumOpenInterestValue) || point.sumOpenInterestValue <= 0)) {
     throw new Error('Open-interest archive batch failed persistence validation.');
