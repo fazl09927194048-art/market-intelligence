@@ -3,6 +3,7 @@ import type { EvidencePacket } from './evidence-registry';
 import { synthesizeFamilyConsensus } from './family-consensus';
 import { buildCriticReport } from './critic';
 import { verifyCognitiveDecision, type ProposedAction } from './verifier';
+import { assessScenarioCoherence, type ScenarioAssessment, type ScenarioPath } from './scenario-adjudicator';
 
 export type CognitiveDecisionPacket = {
  version:'dro-decision-v1';
@@ -14,6 +15,7 @@ export type CognitiveDecisionPacket = {
  approvedAction:ProposedAction;
  consensus:ReturnType<typeof synthesizeFamilyConsensus>;
  critic:ReturnType<typeof buildCriticReport>;
+ scenarioAssessment:ScenarioAssessment;
  verification:ReturnType<typeof verifyCognitiveDecision>;
  evidenceIds:string[];
  analystCount:number;
@@ -36,7 +38,8 @@ export function evaluateCognitiveDecision(input:{
 }):CognitiveDecisionPacket {
  const consensus=synthesizeFamilyConsensus(input.opinions);
  const critic=buildCriticReport(input.opinions,input.packet,consensus);
- const verification=verifyCognitiveDecision({packet:input.packet,opinions:input.opinions,consensus,critic,action:input.proposedAction,requiredEvidence:input.requiredEvidence});
+ const scenarioAssessment=assessScenarioCoherence({scenarios:input.scenarios?.scenarios??[],dominant:input.scenarios?.dominant??'',consensusDirection:consensus.direction,action:input.proposedAction});
+ const verification=verifyCognitiveDecision({packet:input.packet,opinions:input.opinions,consensus,critic,scenarioAssessment,action:input.proposedAction,requiredEvidence:input.requiredEvidence});
  const approvedAction:ProposedAction=input.proposedAction!=='NO_TRADE'&&verification.ok&&!critic.veto?input.proposedAction:'NO_TRADE';
  const abstentionReasons=[...new Set([
   ...(!verification.ok?verification.checks.filter(x=>!x.passed).map(x=>x.code+': '+x.message):[]),
@@ -47,7 +50,7 @@ export function evaluateCognitiveDecision(input:{
  const identity=[input.packet.symbol,input.packet.timeframe??'',createdAt,input.proposedAction,input.packet.records.map(x=>x.id).join(','),input.opinions.map(x=>x.id+':'+x.score+':'+x.confidence).join(',')].join('|');
  return {
   version:'dro-decision-v1',decisionId:'dro_'+hash(identity),createdAt,symbol:input.packet.symbol,timeframe:input.packet.timeframe,
-  proposedAction:input.proposedAction,approvedAction,consensus,critic,verification,
+  proposedAction:input.proposedAction,approvedAction,consensus,critic,scenarioAssessment,verification,
   evidenceIds:input.packet.records.filter(x=>x.status==='VALID').map(x=>x.id),
   analystCount:input.opinions.filter(x=>!['critic','verifier','consensus'].includes(x.id)).length,
   governanceStatus:approvedAction!=='NO_TRADE'?'APPROVED':input.proposedAction==='NO_TRADE'?'ABSTAINED':verification.veto||critic.veto?'VETOED':'ABSTAINED',
