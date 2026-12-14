@@ -5,7 +5,7 @@ import { selectAdaptiveStrategy, type StrategyContext } from '../lib/dro-cogniti
 const base:StrategyContext={
  regime:'TREND_UP',trend:'UP',rsi:61,volatilityHigh:false,volumeExpansion:true,priceOutsideBand:'UPPER',
  orderBookAvailable:true,orderBookImbalance:.24,tradesAvailable:true,fundingAvailable:true,fundingRate:0.0001,
- openInterestChangeAvailable:false,liquidationFeedAvailable:false,newsAvailable:true,breakingNews:false,
+ openInterestChangeAvailable:false,openInterestChangePct:null,liquidationFeedAvailable:false,newsAvailable:true,breakingNews:false,
  multiTimeframeConflict:false,scenarioDirection:'LONG',riskScore:12,
 };
 
@@ -76,4 +76,15 @@ test('malformed validation history is excluded before it can affect strategy ran
  assert.equal(trend.historicalEvidence.samples,0);
  assert.equal(trend.historicalEvidence.expectancyPct,null);
  assert.equal(trend.historicalEvidence.profitFactor,null);
+});
+test('open-interest expansion strategy requires fresh positive archived change and trade flow',()=>{
+ const valid=selectAdaptiveStrategy({context:{...base,openInterestChangeAvailable:true,openInterestChangePct:0.2},symbol:'BTCUSDT',interval:'15m'});
+ const candidate=valid.candidates.find(x=>x.id==='open-interest-breakout')!;
+ assert.equal(candidate.readiness,'READY');
+ assert.equal(candidate.direction,'LONG');
+ assert.equal(candidate.fitScore,78);
+ const contraction=selectAdaptiveStrategy({context:{...base,openInterestChangeAvailable:true,openInterestChangePct:-0.2},symbol:'BTCUSDT',interval:'15m'});
+ assert.equal(contraction.candidates.find(x=>x.id==='open-interest-breakout')!.direction,'NEUTRAL');
+ const missingFlow=selectAdaptiveStrategy({context:{...base,openInterestChangeAvailable:true,openInterestChangePct:0.2,tradesAvailable:false},symbol:'BTCUSDT',interval:'15m'});
+ assert.equal(missingFlow.candidates.find(x=>x.id==='open-interest-breakout')!.readiness,'BLOCKED');
 });
