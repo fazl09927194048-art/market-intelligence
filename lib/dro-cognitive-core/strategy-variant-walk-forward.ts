@@ -59,6 +59,7 @@ export type VariantWalkForwardRow = {
   validation: VariantMetrics;
   test: VariantMetrics;
   selectionScore: number | null;
+  researchScore: number | null;
   trades: { split: 'TRAIN' | 'VALIDATION' | 'TEST'; signalAt: number; entryAt: number; exitAt: number; side: 'LONG' | 'SHORT'; netReturnPct: number }[];
   purgedTrainSignals: number;
   purgedValidationSignals: number;
@@ -71,8 +72,9 @@ export type VariantWalkForwardReport = {
   partitions: { trainCandles: number; validationCandles: number; testCandles: number; purgedTrainSignals: number; purgedValidationSignals: number };
   execution: { entry: 'NEXT_CANDLE_OPEN'; ambiguousIntrabar: 'STOP_FIRST'; horizonBars: number; feeBpsPerSide: number; slippageBpsPerSide: number; stopAtrMultiple: number };
   policy: { totalVariants: number; validationOnlySelection: true; testSetReportingOnly: true; minimumValidationSamples: number; maximumDrawdownPct: number };
-  status: 'RANKED' | 'NO_VALIDATED_VARIANT';
-  selected: VariantWalkForwardRow | null;
+  status: 'FUNDING_COSTS_INCOMPLETE' | 'NO_VALIDATED_VARIANT';
+  selected: null;
+  researchLeader: VariantWalkForwardRow | null;
   results: VariantWalkForwardRow[];
   warnings: string[];
 };
@@ -254,7 +256,7 @@ function evaluateBlueprint(input: {
   if (missingEvidence.length) {
     return { strategyId: blueprint.id, family: blueprint.family, parameters: blueprint.parameters,
       status: unsupported ? 'RESEARCH_ONLY' : 'BLOCKED_MISSING_EVIDENCE', missingEvidence,
-      train: empty, validation: empty, test: empty, selectionScore: null, trades: [], purgedTrainSignals: 0, purgedValidationSignals: 0 };
+      train: empty, validation: empty, test: empty, selectionScore: null, researchScore: null, trades: [], purgedTrainSignals: 0, purgedValidationSignals: 0 };
   }
 
   const trades: Trade[] = [];
@@ -314,9 +316,11 @@ function evaluateBlueprint(input: {
   const score = eligible ? Number((((validation.expectancyLowerBoundPct ?? 0) * 8 +
     Math.min(3, validation.profitFactor ?? 0) * 2 -
     (validation.maxDrawdownPct ?? 0) * .35) * shrinkage).toFixed(5)) : null;
+  const researchQualified = eligible && score !== null && score > 0;
   return { strategyId: blueprint.id, family: blueprint.family, parameters: blueprint.parameters,
-    status: eligible && score !== null && score > 0 ? 'RANKED' : 'INSUFFICIENT_VALIDATION',
-    missingEvidence: [], train, validation, test, selectionScore: eligible && score !== null && score > 0 ? score : null, trades,
+    status: researchQualified ? 'RESEARCH_ONLY' : 'INSUFFICIENT_VALIDATION',
+    missingEvidence: researchQualified ? ['historical_funding_costs'] : [], train, validation, test,
+    selectionScore: null, researchScore: researchQualified ? score : null, trades,
     purgedTrainSignals, purgedValidationSignals };
 }
 
@@ -361,9 +365,9 @@ export function runStrategyVariantWalkForward(input: {
   const results = DRO_STRATEGY_LIBRARY.map(blueprint => evaluateBlueprint({
     blueprint, candles, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct,
   }));
-  const ranked = results.filter(row => row.status === 'RANKED')
-    .sort((a,b) => (b.selectionScore ?? -Infinity) - (a.selectionScore ?? -Infinity) || a.strategyId.localeCompare(b.strategyId));
-  const selected = ranked[0] ?? null;
+  const researchRanked = results.filter(row => row.researchScore !== null)
+    .sort((a,b) => (b.researchScore ?? -Infinity) - (a.researchScore ?? -Infinity) || a.strategyId.localeCompare(b.strategyId));
+  const researchLeader = researchRanked[0] ?? null;
   return {
     version: 'dro-variant-walk-forward-v1', generatedAt: now,
     source: { sourceId: config.sourceId.trim(), symbol: config.symbol.toUpperCase(), interval: config.interval, candleCount: candles.length },
@@ -376,15 +380,17 @@ export function runStrategyVariantWalkForward(input: {
       feeBpsPerSide: fee, slippageBpsPerSide: slippage, stopAtrMultiple },
     policy: { totalVariants: DRO_STRATEGY_LIBRARY.length, validationOnlySelection: true, testSetReportingOnly: true,
       minimumValidationSamples: minimumSamples, maximumDrawdownPct },
-    status: selected ? 'RANKED' : 'NO_VALIDATED_VARIANT',
-    selected,
-    results: [...ranked, ...results.filter(x => x.status !== 'RANKED').sort((a,b) => a.strategyId.localeCompare(b.strategyId))],
+    status: researchLeader ? 'FUNDING_COSTS_INCOMPLETE' : 'NO_VALIDATED_VARIANT',
+    selected: null,
+    researchLeader,
+    results: [...researchRanked, ...results.filter(x => x.researchScore === null).sort((a,b) => a.strategyId.localeCompare(b.strategyId))],
     warnings: [
       'TRAIN metrics are diagnostic only; VALIDATION alone determines selection.',
       'TEST metrics are reporting-only and never affect ranking.',
       'Auxiliary-data strategies are blocked because this OHLCV-only evaluator does not ingest their required evidence.',
       'Three newly implemented OHLCV archetypes are still marked research-only until independently reviewed and promoted.',
-      'Funding payments are not included; fee and slippage are explicit simulation assumptions, not exchange fills.',
+      'Funding payments are not included; all positive research candidates remain non-selectable and selectionScore is suppressed.',
+      'The research leader is a validation-only diagnostic, not a best-strategy recommendation or trade signal.',
       'This is offline research only and does not submit exchange orders.',
     ],
   };
