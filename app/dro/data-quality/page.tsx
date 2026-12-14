@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { areAllDataSourcesHealthy, classifyDataQualityStatus } from '@/lib/dro-data-quality-status';
 
 type Quality = {
   ok: boolean;
@@ -37,9 +38,8 @@ function stamp(value?: number | null) {
 }
 
 function stateLabel(value?: string) {
-  if (value === 'AVAILABLE' || value === 'COVERED' || value === 'HEALTHY' || value === 'CONNECTED') return 'Healthy';
-  if (value === 'INCOMPLETE' || value === 'STALE_OR_INCOMPLETE' || value === 'UNHEALTHY') return 'Incomplete';
-  return 'Unavailable';
+  const status = classifyDataQualityStatus(value);
+  return status === 'HEALTHY' ? 'Healthy' : status === 'INCOMPLETE' ? 'Incomplete' : 'Unavailable';
 }
 
 export default function DataQualityPage() {
@@ -71,7 +71,7 @@ export default function DataQualityPage() {
   }, [refresh]);
 
   const healthEntries = data ? Object.entries(data.sourceHealth) : [];
-  const allHealthy = healthEntries.length > 0 && healthEntries.every(([, value]) => ['AVAILABLE', 'COVERED', 'HEALTHY', 'CONNECTED'].includes(value));
+  const allHealthy = data ? areAllDataSourcesHealthy(data.sourceHealth) : false;
 
   return <main style={{ minHeight: '100vh', background: '#0b0e12', color: '#edf2f7', padding: '24px', fontFamily: 'Inter,system-ui,sans-serif' }}>
     <style jsx>{`
@@ -106,7 +106,7 @@ export default function DataQualityPage() {
         </div>
         <section className="card">
           <h2 style={{ marginTop: 0 }}>Source health</h2>
-          {healthEntries.map(([key, value]) => <div className="row" key={key}><span>{labels[key] || key}</span><strong className={['AVAILABLE','COVERED','HEALTHY','CONNECTED'].includes(value) ? 'good' : value === 'INCOMPLETE' || value === 'UNHEALTHY' || value === 'STALE_OR_INCOMPLETE' ? 'warn' : 'bad'}>{stateLabel(value)} · {value}</strong></div>)}
+          {healthEntries.map(([key, value]) => <div className="row" key={key}><span>{labels[key] || key}</span><strong className={classifyDataQualityStatus(value) === 'HEALTHY' ? 'good' : classifyDataQualityStatus(value) === 'INCOMPLETE' ? 'warn' : 'bad'}>{stateLabel(value)} · {value}</strong></div>)}
         </section>
         <div className="grid">
           <section className="card"><h2 style={{ marginTop: 0 }}>Last observed evidence</h2>
