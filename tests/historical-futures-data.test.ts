@@ -58,3 +58,22 @@ test('history fetcher rejects gaps rather than storing partial or fabricated ser
     symbol:'BTCUSDT',interval:'1m',startTime:0,endTime:179_999,now:200_000,fetcher,
   }),/gap or overlap/);
 });
+
+
+test('history fetcher paginates at the exchange page boundary without duplicate candles',async()=>{
+  const first=Array.from({length:1000},(_,index)=>row(index*60_000,(index+1)*60_000-1));
+  let calls=0;
+  const fetcher:typeof fetch=async(input)=>{
+    calls++;
+    const url=new URL(String(input));
+    if(calls===1){assert.equal(url.searchParams.get('startTime'),'0');return new Response(JSON.stringify(first),{status:200});}
+    assert.equal(url.searchParams.get('startTime'),'60000000');
+    return new Response(JSON.stringify([row(60_000_000,60_059_999)]),{status:200});
+  };
+  const result=await fetchHistoricalFuturesCandles({
+    symbol:'BTCUSDT',interval:'1m',startTime:0,endTime:60_059_999,now:100_000_000,fetcher,
+  });
+  assert.equal(calls,2);
+  assert.equal(result.candles.length,1001);
+  assert.equal(result.candles[1000].openTime,60_000_000);
+});
