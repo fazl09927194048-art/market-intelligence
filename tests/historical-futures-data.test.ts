@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  fetchHistoricalFuturesCandles,
+  futuresIntervalMs,
+  parseHistoricalFuturesKline,
+  validateHistoricalFuturesWindow,
+} from '../lib/historical-futures-data';
+
+const row=(openTime:number,closeTime:number,open=100,close=101)=>[
+  openTime,String(open),String(Math.max(open,close)+1),String(Math.min(open,close)-1),String(close),
+  '10',closeTime,'200','10','4','80'
+];
+
+test('Futures kline parser validates OHLCV and preserves trade-flow fields',()=>{
+  const parsed=parseHistoricalFuturesKline(row(0,59_999),100_000);
+  assert.ok(parsed);
+  assert.equal(parsed!.openTime,0);
+  assert.equal(parsed!.trades,10);
+  assert.equal(parsed!.takerBuyBaseVolume,4);
+  assert.equal(parseHistoricalFuturesKline(row(0,100_000),100_000),null);
+  assert.throws(()=>parseHistoricalFuturesKline([0,100,99,101,100,1,59_999,2,1,1,1],100_000),/invariants/);
+});
+
+test('historical window requires valid UTC candle boundaries and bounded range',()=>{
+  assert.equal(futuresIntervalMs('15m'),900_000);
+  assert.equal(futuresIntervalMs('1M'),2_592_000_000);
+  assert.deepEqual(
+    validateHistoricalFuturesWindow({symbol:'btcusdt',interval:'1m',startTime:0,endTime:119_999,now:200_000}),
+    {symbol:'BTCUSDT',interval:'1m',duration:60_000,now:200_000},
+  );
+  assert.throws(()=>validateHistoricalFuturesWindow({symbol:'BTCUSDT',interval:'1m',startTime:1,endTime:119_999,now:200_000}),/align/);
+  assert.throws(()=>validateHistoricalFuturesWindow({symbol:'BTCUSDT',interval:'unsupported',startTime:0,endTime:1000,now:200_000}),/Unsupported/);
+});
+
+test('history fetcher returns only closed, ordered and contiguous Futures candles',async()=>{
+  const calls:string[]=[];
+  const fetcher:typeof fetch=async(input)=> {
+    calls.push(String(input));
+    return new Response(JSON.stringify([row(0,59_999),row(60_000,119_999,101,102)]),{status:200,headers:{'Content-Type':'application/json'}});
+  };
+  const result=await fetchHistoricalFuturesCandles({
+    symbol:'BTCUSDT',interval:'1m',startTime:0,endTime:119_999,now:200_000,fetcher,
+  });
+  assert.equal(result.candles.length,2);
+  assert.equal(result.sourceId,'binance-usdm-futures');
+  assert.equal(result.sourceVersion,'binance-fapi-klines-v1');
+  assert.equal(calls.length,1);
+});
+
+test('history fetcher rejects gaps rather than storing partial or fabricated series',async()=>{
+  const fetcher:typeof fetch=async()=>new Response(JSON.stringify([row(0,59_999),row(120_000,179_999)]),{status:200});
+  await assert.rejects(()=>fetchHistoricalFuturesCandles({
+    symbol:'BTCUSDT',interval:'1m',startTime:0,endTime:179_999,now:200_000,fetcher,
+  }),/gap or overlap/);
+});
