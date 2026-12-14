@@ -32,3 +32,15 @@ test('spool refuses malformed records and capacity overflow', () => {
     assert.equal(readFileSync(file, 'utf8'), '{broken\n');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('spool rejects blank records and values that cannot be represented as JSON', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dro-spool-'));
+  try {
+    const file = join(dir, 'events.jsonl');
+    const spool = new JsonlLiquidationSpool(file, 3);
+    assert.throws(() => spool.append(undefined), /JSON-serializable/);
+    writeFileSync(file, '{"id":1}\\n\\n');
+    assert.throws(() => spool.load(), /empty record/);
+    assert.equal(readFileSync(file, 'utf8'), '{"id":1}\\n\\n');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
