@@ -16,6 +16,27 @@ type TournamentRow = {
   testTrades: number;
 };
 type Report = { source: { symbol: string; interval: string; candleCount: number; firstOpenTime: number; lastCloseTime: number; evidenceSources: string[]; evidenceCoveragePct: number }; results: TournamentRow[]; warnings: string[] };
+type VariantRow = {
+  strategyId: string;
+  family: string;
+  status: string;
+  missingEvidence: string[];
+  parameters: { fastPeriod: number; slowPeriod: number; rsiPeriod: number; entryThreshold: number; volatilityMultiplier: number };
+  train: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
+  validation: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
+  test: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
+  selectionScore: number | null;
+  researchScore: number | null;
+};
+type VariantReport = {
+  status: string;
+  selected: null;
+  researchLeader: VariantRow | null;
+  results: VariantRow[];
+  policy: { totalVariants: number; validationOnlySelection: true; testSetReportingOnly: true };
+  source: { symbol: string; interval: string; candleCount: number };
+  warnings: string[];
+};
 const intervals = [{value:'1m',label:'1 minute',ms:60_000},{value:'5m',label:'5 minutes',ms:300_000},{value:'15m',label:'15 minutes',ms:900_000},{value:'30m',label:'30 minutes',ms:1_800_000},{value:'1h',label:'1 hour',ms:3_600_000},{value:'4h',label:'4 hours',ms:14_400_000},{value:'1d',label:'1 day',ms:86_400_000}];
 const localDateTime = (time:number) => { const date=new Date(time); return new Date(time-date.getTimezoneOffset()*60_000).toISOString().slice(0,16); };
 const format = (value:number|null|undefined, digits=3) => value==null||!Number.isFinite(value)?'—':value.toFixed(digits)+'%';
@@ -34,7 +55,8 @@ export default function StrategyLabClient() {
   const [error,setError]=useState('');
   const [ingestion,setIngestion]=useState<any>(null);
   const [report,setReport]=useState<Report|null>(null);
-  const [lastAction,setLastAction]=useState<'ingest'|'tournament'|null>(null);
+  const [variantReport,setVariantReport]=useState<VariantReport|null>(null);
+  const [lastAction,setLastAction]=useState<'ingest'|'tournament'|'variants'|null>(null);
   const activeInterval=intervals.find(item=>item.value===interval)!;
     const post=async(path:string,body:unknown)=>{
     const headers: Record<string,string> = {'Content-Type':'application/json'};
@@ -46,7 +68,7 @@ export default function StrategyLabClient() {
   };
 
   const ingest=async()=>{
-    setBusy(true);setError('');setReport(null);setIngestion(null);setLastAction('ingest');
+    setBusy(true);setError('');setReport(null);setVariantReport(null);setIngestion(null);setLastAction('ingest');
     try{
       const startMs=new Date(start).getTime(),endMs=new Date(end).getTime();
       if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs)throw new Error('Choose a valid historical time range.');
@@ -67,6 +89,16 @@ export default function StrategyLabClient() {
       setReport(result.report);
       setMessage('Tournament completed using persisted Binance USD-M Futures candles. No live orders were created.');
     }catch(e){setError(e instanceof Error?e.message:'Tournament failed.');setMessage('Tournament did not complete.');}
+    finally{setBusy(false);}
+  };
+
+  const runVariants=async()=>{
+    setBusy(true);setError('');setVariantReport(null);setLastAction('variants');
+    try{
+      const result=await post('/api/strategy-variant-walk-forward',{symbol,interval,limit:10_000,horizonBars:12});
+      setVariantReport(result.report);
+      setMessage('512 variant configurations evaluated. Funding costs remain a hard gate; no final strategy was selected.');
+    }catch(e){setError(e instanceof Error?e.message:'512-variant evaluation failed.');setMessage('Variant evaluation did not complete.');}
     finally{setBusy(false);}
   };
 
@@ -97,7 +129,7 @@ export default function StrategyLabClient() {
     <section style={styles.panel}>
       <h2 style={{fontSize:16,margin:'0 0 14px'}}>1. Secure connection and data window</h2>
       <div style={styles.grid}>
-        <div style={{gridColumn:'1 / -1'}}><label style={styles.label}>Learning write token (used only in this page session)</label><input style={styles.input} type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} placeholder="Enter DRO_LEARNING_TOKEN" /><div style={{...styles.muted,marginTop:6}}>The token is not saved to local storage or sent anywhere except the two DRO endpoints below.</div></div>
+        <div style={{gridColumn:'1 / -1'}}><label style={styles.label}>Learning write token (used only in this page session)</label><input style={styles.input} type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} placeholder="Enter DRO_LEARNING_TOKEN" /><div style={{...styles.muted,marginTop:6}}>The token is not saved to local storage; it is sent only to the DRO research endpoints below.</div></div>
         <div><label style={styles.label}>Futures symbol</label><input style={styles.input} value={symbol} onChange={e=>setSymbol(e.target.value.toUpperCase())} maxLength={20}/></div>
         <div><label style={styles.label}>Timeframe</label><select style={styles.input} value={interval} onChange={e=>setInterval(e.target.value)}>{intervals.map(item=><option key={item.value} value={item.value}>{item.value} · {item.label}</option>)}</select></div>
         <div><label style={styles.label}>History start (local time)</label><input style={styles.input} type="datetime-local" value={start} onChange={e=>setStart(e.target.value)}/></div>
@@ -105,7 +137,8 @@ export default function StrategyLabClient() {
       </div>
       <div style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:16}}>
         <button style={styles.button} disabled={busy} onClick={ingest}>{busy&&lastAction==='ingest'?'INGESTING…':'INGEST & SAVE FUTURES HISTORY'}</button>
-        <button style={styles.secondary} disabled={busy} onClick={runTournament}>{busy&&lastAction==='tournament'?'RUNNING…':'RUN STRATEGY TOURNAMENT'}</button>
+        <button style={styles.secondary} disabled={busy} onClick={runTournament}>{busy&&lastAction==='tournament'?'RUNNING…':'RUN 12-FAMILY TOURNAMENT'}</button>
+        <button style={styles.button} disabled={busy} onClick={runVariants}>{busy&&lastAction==='variants'?'EVALUATING 512…':'EVALUATE 512 VARIANTS'}</button>
         <button style={styles.secondary} disabled={busy||!token} onClick={clearToken}>CLEAR TOKEN</button>
       </div>
       <p style={{...styles.muted,marginBottom:0}}>{message}</p>
@@ -129,6 +162,34 @@ export default function StrategyLabClient() {
       </tr>)}</tbody></table></div>
       <div style={{marginTop:16,padding:13,border:'1px solid #5b4724',borderRadius:10,background:'#17130b',color:'#e8c98d',fontSize:12,lineHeight:1.6}}>Important: this dataset does not yet include historical Futures funding payments. Fees and slippage are assumptions; rankings are preliminary research only and must not authorize live trading.</div>
       {report.warnings.map((warning,index)=><p key={index} style={{...styles.muted,margin:'8px 0 0'}}>• {warning}</p>)}
+    </section>}
+
+    {variantReport&&<section style={styles.panel}>
+      <h2 style={{fontSize:16,margin:'0 0 8px'}}>4. DRO 512-variant Walk-Forward</h2>
+      <p style={styles.muted}>{variantReport.source.symbol} · {variantReport.source.interval} · {variantReport.source.candleCount.toLocaleString()} candles · {variantReport.policy.totalVariants} variants · TRAIN / VALIDATION / TEST</p>
+      <div style={{padding:13,border:'1px solid #5b4724',borderRadius:10,background:'#17130b',color:'#e8c98d',fontSize:12,lineHeight:1.6}}>
+        Status: {statusLabel(variantReport.status)}. Final selection is disabled because historical funding payments are not yet modeled. The research leader is not a trade recommendation.
+      </div>
+      {variantReport.researchLeader&&<div style={{marginTop:12,padding:13,border:'1px solid #31523d',borderRadius:10,background:'#0d1711'}}>
+        <div style={{fontSize:10,color:'#85d9a3',fontWeight:800}}>VALIDATION-ONLY RESEARCH LEADER</div>
+        <strong style={{display:'block',marginTop:5}}>{variantReport.researchLeader.strategyId}</strong>
+        <div style={styles.muted}>Family: {variantReport.researchLeader.family} · Research score: {number(variantReport.researchLeader.researchScore)} · Validation samples: {variantReport.researchLeader.validation.samples}</div>
+        <div style={styles.muted}>Parameters: EMA {variantReport.researchLeader.parameters.fastPeriod}/{variantReport.researchLeader.parameters.slowPeriod} · RSI {variantReport.researchLeader.parameters.rsiPeriod} · Entry {variantReport.researchLeader.parameters.entryThreshold} · ATR multiplier {variantReport.researchLeader.parameters.volatilityMultiplier}</div>
+      </div>}
+      <div style={styles.tableWrap}><table style={{borderCollapse:'collapse',width:'100%',minWidth:1050}}><thead><tr>{['Variant','Family','Status','Validation N','Validation expectancy','PF','Drawdown','Test N','Research score'].map(name=><th key={name} style={styles.th}>{name}</th>)}</tr></thead>
+      <tbody>{variantReport.results.slice(0,60).map(row=><tr key={row.strategyId}>
+        <td style={styles.td}><strong>{row.strategyId}</strong>{row.missingEvidence.length>0&&<div style={{color:'#d8a85f',fontSize:10,marginTop:4}}>Needs: {row.missingEvidence.join(', ')}</div>}</td>
+        <td style={styles.td}>{row.family}</td>
+        <td style={styles.td}>{statusLabel(row.status)}</td>
+        <td style={styles.td}>{row.validation.samples}</td>
+        <td style={styles.td}>{format(row.validation.expectancyPct)}</td>
+        <td style={styles.td}>{number(row.validation.profitFactor)}</td>
+        <td style={styles.td}>{format(row.validation.maxDrawdownPct)}</td>
+        <td style={styles.td}>{row.test.samples}</td>
+        <td style={styles.td}>{number(row.researchScore)}</td>
+      </tr>)}</tbody></table></div>
+      <p style={styles.muted}>Showing the first 60 of {variantReport.results.length} variants. Full metrics remain in the API response. Research scores are provisional; final selectionScore remains null.</p>
+      {variantReport.warnings.map((warning,index)=><p key={index} style={{...styles.muted,margin:'8px 0 0'}}>• {warning}</p>)}
     </section>}
 
     <section style={{...styles.panel,borderColor:'#1c2a22'}}><h2 style={{fontSize:14,marginTop:0}}>Safety guarantees in this workspace</h2><ul style={{...styles.muted,paddingLeft:18,marginBottom:0}}><li>Futures data is stored separately from Spot and never silently substituted.</li><li>Open candles, malformed OHLCV and discontinuous history are rejected.</li><li>Selection uses Validation only; Test is reporting-only.</li><li>Missing derivatives, order-flow, liquidation, higher-timeframe and news evidence keeps dependent strategies blocked.</li><li>No API in this workspace creates, modifies or closes an exchange order.</li></ul></section>
