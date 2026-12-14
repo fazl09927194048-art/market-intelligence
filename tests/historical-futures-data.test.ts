@@ -45,7 +45,7 @@ test('persistence batch validator rejects malformed, overlapping and unclosed ca
   assert.throws(()=>validateHistoricalFuturesCandleBatch({symbol:'BTCUSDT',interval:'1m',candles:[{...valid,high:100}],now:100_000}),/integrity/);
   assert.throws(()=>validateHistoricalFuturesCandleBatch({symbol:'BTCUSDT',interval:'1m',candles:[{...valid,closeTime:59_998}],now:100_000}),/boundary/);
   assert.throws(()=>validateHistoricalFuturesCandleBatch({symbol:'BTCUSDT',interval:'1m',candles:[valid,{...valid,openTime:30_000,closeTime:89_999}],now:100_000}),/integrity/);
-  assert.throws(()=>validateHistoricalFuturesCandleBatch({symbol:'BTCUSDT',interval:'1m',candles:[{...valid,closeTime:100_000}],now:200_000}),/integrity/);
+  assert.throws(()=>validateHistoricalFuturesCandleBatch({symbol:'BTCUSDT',interval:'1m',candles:[{...valid,closeTime:100_000}],now:200_000}),/boundary/);
 });
 
 test('history fetcher returns only closed, ordered and contiguous Futures candles',async()=>{
