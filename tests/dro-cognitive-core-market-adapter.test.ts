@@ -16,6 +16,14 @@ test('uses timeframe-aware freshness for closed higher-timeframe Futures candles
  assert.equal(p.records.find(x=>x.key==='futures.ohlcv')?.status,'VALID');
  assert.equal(p.records.find(x=>x.key==='futures.volume')?.status,'VALID');
 });
+test('accepts a fully closed calendar-month candle using its actual month length',()=>{
+ const d=data();
+ const openTime=Date.UTC(2026,10,1);
+ const closeTime=Date.UTC(2026,11,1)-1;
+ d.futures.candles=[{openTime,open:100,high:102,low:99,close:101,volume:10,closeTime}];
+ const p=buildMarketEvidencePacket({data:d,technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1M',nowMs:now});
+ assert.equal(p.records.find(x=>x.key==='futures.ohlcv')?.status,'VALID');
+});
 test('does not promote unverified RSS headlines to verified news',()=>{const p=buildMarketEvidencePacket({data:data(),technical:{} as any,news:[{title:'headline',source:'feed',publishedAt:new Date(now-1000).toISOString(),url:'https://example.com',category:'CRYPTO',assets:[],sentiment:'BULLISH',impact:'HIGH',freshnessMs:1000} as any],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now});assert.equal(p.records[0]?.status,'VALID');const n=p.records.find(x=>x.key==='news.verified');assert.equal(n?.status,'DEGRADED');});
 test('does not manufacture evidence when Futures candles or trades are unavailable',()=>{const d=data();d.futures.candles=[];d.futures.trades=[];d.sourceHealth['Binance Futures OHLCV']='down';d.sourceHealth['Binance Futures Trades']='down';const p=buildMarketEvidencePacket({data:d,technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now});assert.equal(p.records.length,0);});
 
