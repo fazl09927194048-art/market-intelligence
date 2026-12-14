@@ -30,6 +30,7 @@ type VariantRow = {
 };
 type VariantReport = {
   status: string;
+  funding: { eventsLoaded: number; coveredTradeCount: number; uncoveredTradeCount: number; coverageComplete: boolean };
   selected: null;
   researchLeader: VariantRow | null;
   results: VariantRow[];
@@ -54,9 +55,10 @@ export default function StrategyLabClient() {
   const [message,setMessage]=useState('Connect with your learning token, then ingest a historical window.');
   const [error,setError]=useState('');
   const [ingestion,setIngestion]=useState<any>(null);
+  const [fundingIngestion,setFundingIngestion]=useState<any>(null);
   const [report,setReport]=useState<Report|null>(null);
   const [variantReport,setVariantReport]=useState<VariantReport|null>(null);
-  const [lastAction,setLastAction]=useState<'ingest'|'tournament'|'variants'|null>(null);
+  const [lastAction,setLastAction]=useState<'ingest'|'funding'|'tournament'|'variants'|null>(null);
   const activeInterval=intervals.find(item=>item.value===interval)!;
     const post=async(path:string,body:unknown)=>{
     const headers: Record<string,string> = {'Content-Type':'application/json'};
@@ -82,6 +84,19 @@ export default function StrategyLabClient() {
     finally{setBusy(false);}
   };
 
+  const ingestFunding=async()=>{
+    setBusy(true);setError('');setFundingIngestion(null);setLastAction('funding');
+    try{
+      const startMs=new Date(start).getTime(),endMs=new Date(end).getTime();
+      if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs)throw new Error('Choose a valid historical funding time range.');
+      if(endMs>=Date.now())throw new Error('The end of the funding window must be in the past.');
+      const result=await post('/api/historical-data/funding/ingest',{symbol,startTime:Math.floor(startMs),endTime:Math.floor(endMs)});
+      setFundingIngestion(result);
+      setMessage('Historical Futures funding events archived. Re-run the 512-variant evaluator to apply funding cash flows.');
+    }catch(e){setError(e instanceof Error?e.message:'Funding ingestion failed.');setMessage('Funding archive was not completed.');}
+    finally{setBusy(false);}
+  };
+
   const runTournament=async()=>{
     setBusy(true);setError('');setReport(null);setLastAction('tournament');
     try{
@@ -97,7 +112,7 @@ export default function StrategyLabClient() {
     try{
       const result=await post('/api/strategy-variant-walk-forward',{symbol,interval,limit:10_000,horizonBars:12});
       setVariantReport(result.report);
-      setMessage('512 variant configurations evaluated. Funding costs remain a hard gate; no final strategy was selected.');
+      setMessage('512 variant configurations evaluated with archived funding coverage where available. Final selection remains disabled; no live orders were created.');
     }catch(e){setError(e instanceof Error?e.message:'512-variant evaluation failed.');setMessage('Variant evaluation did not complete.');}
     finally{setBusy(false);}
   };
@@ -137,6 +152,7 @@ export default function StrategyLabClient() {
       </div>
       <div style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:16}}>
         <button style={styles.button} disabled={busy} onClick={ingest}>{busy&&lastAction==='ingest'?'INGESTING…':'INGEST & SAVE FUTURES HISTORY'}</button>
+        <button style={styles.secondary} disabled={busy} onClick={ingestFunding}>{busy&&lastAction==='funding'?'ARCHIVING FUNDING…':'ARCHIVE HISTORICAL FUNDING'}</button>
         <button style={styles.secondary} disabled={busy} onClick={runTournament}>{busy&&lastAction==='tournament'?'RUNNING…':'RUN 12-FAMILY TOURNAMENT'}</button>
         <button style={styles.button} disabled={busy} onClick={runVariants}>{busy&&lastAction==='variants'?'EVALUATING 512…':'EVALUATE 512 VARIANTS'}</button>
         <button style={styles.secondary} disabled={busy||!token} onClick={clearToken}>CLEAR TOKEN</button>
@@ -151,6 +167,13 @@ export default function StrategyLabClient() {
       <div><div style={styles.label}>Inserted / updated</div><strong>{cell(ingestion.insertedOrUpdatedCandles)}</strong></div>
       <div><div style={styles.label}>Storage</div><strong>{cell(ingestion.storage)}</strong></div>
     </div><p style={styles.muted}>Contiguous: {String(ingestion.contiguous)} · {ingestion.symbol} · {ingestion.interval}</p></section>}
+
+    {fundingIngestion&&<section style={styles.panel}><h2 style={{fontSize:15,marginTop:0}}>Funding archive receipt</h2><div style={styles.grid}>
+      <div><div style={styles.label}>Funding events received</div><strong>{cell(fundingIngestion.receivedEvents)}</strong></div>
+      <div><div style={styles.label}>Inserted / updated</div><strong>{cell(fundingIngestion.insertedOrUpdatedEvents)}</strong></div>
+      <div><div style={styles.label}>Coverage recorded</div><strong>{String(fundingIngestion.coverageRecorded)}</strong></div>
+      <div><div style={styles.label}>Storage</div><strong>{cell(fundingIngestion.storage)}</strong></div>
+    </div><p style={styles.muted}>{fundingIngestion.symbol} · complete paginated archive window · no exchange orders</p></section>}
 
     {report&&<section style={styles.panel}><h2 style={{fontSize:16,margin:'0 0 8px'}}>3. Strategy tournament results</h2>
       <p style={styles.muted}>{report.source.symbol} · {report.source.interval} · {report.source.candleCount.toLocaleString()} persisted candles · evidence coverage {report.source.evidenceCoveragePct}%</p>
@@ -168,7 +191,7 @@ export default function StrategyLabClient() {
       <h2 style={{fontSize:16,margin:'0 0 8px'}}>4. DRO 512-variant Walk-Forward</h2>
       <p style={styles.muted}>{variantReport.source.symbol} · {variantReport.source.interval} · {variantReport.source.candleCount.toLocaleString()} candles · {variantReport.policy.totalVariants} variants · TRAIN / VALIDATION / TEST</p>
       <div style={{padding:13,border:'1px solid #5b4724',borderRadius:10,background:'#17130b',color:'#e8c98d',fontSize:12,lineHeight:1.6}}>
-        Status: {statusLabel(variantReport.status)}. Final selection is disabled because historical funding payments are not yet modeled. The research leader is not a trade recommendation.
+        Status: {statusLabel(variantReport.status)}. Funding events loaded: {variantReport.funding.eventsLoaded}. Covered trade intervals: {variantReport.funding.coveredTradeCount}; uncovered: {variantReport.funding.uncoveredTradeCount}. {variantReport.funding.coverageComplete?'Funding coverage is complete; final selection still requires independent TEST review and execution governance.':'Incomplete funding coverage blocks research ranking. The research leader is not a trade recommendation.'}
       </div>
       {variantReport.researchLeader&&<div style={{marginTop:12,padding:13,border:'1px solid #31523d',borderRadius:10,background:'#0d1711'}}>
         <div style={{fontSize:10,color:'#85d9a3',fontWeight:800}}>VALIDATION-ONLY RESEARCH LEADER</div>
