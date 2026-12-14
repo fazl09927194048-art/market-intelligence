@@ -26,3 +26,17 @@ test('service runs offline tournament and reports durable versus runtime-only in
   assert.equal(result.ingestion.recorded,result.ingestion.persisted+result.ingestion.runtimeOnly);
   assert.equal(result.ingestion.rejected,0);
 });
+
+
+test('research-only tournaments do not feed incomplete-cost outcomes into strategy memory',async()=>{
+  const result=await executeStrategyTournament({
+    candles:candles(),
+    config:{sourceId:'research-only-'+Date.now(),symbol:'BTCUSDT',interval:'1m',minimumValidationSamples:2},
+    now:2_000_000_000_000,
+    ingestOutcomes:false,
+  });
+  assert.equal(result.ingestion.skipped,true);
+  assert.equal(result.ingestion.recorded,0);
+  assert.equal(result.ingestion.persisted,0);
+  assert.equal(result.ingestion.reason,'OUTCOME_INGESTION_DISABLED_FOR_INCOMPLETE_COST_MODEL');
+});
