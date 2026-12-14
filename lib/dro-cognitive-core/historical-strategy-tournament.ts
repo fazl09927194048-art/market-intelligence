@@ -39,7 +39,7 @@ export type TournamentConfig = {
   validationRatio?: number;
   testRatio?: number;
   minimumValidationSamples?: number;
-  horizonBars?: number;
+  horizonBars?: number;\n  evidenceMaxAgeMs?: number;
   stopAtrMultiple?: number;
   targetAtrMultiple?: number;
 };
@@ -201,7 +201,7 @@ export function runHistoricalStrategyTournament(input:{
   const {candles,config}=input; const now=input.now??Date.now(); validateCandles(candles,now);
   if(!config.sourceId?.trim()||! /^[A-Z0-9]{2,30}$/.test(config.symbol.toUpperCase())||!config.interval.trim())throw new Error('A valid source identity, symbol and interval are required.');
   const fee=config.feeBpsPerSide??5,slippage=config.slippageBpsPerSide??2;
-  const horizon=Math.max(2,Math.min(100,Math.floor(config.horizonBars??12)));
+  const horizon=Math.max(2,Math.min(100,Math.floor(config.horizonBars??12)));\n  const evidenceMaxAgeMs=config.evidenceMaxAgeMs??600_000;\n  if(!Number.isFinite(evidenceMaxAgeMs)||evidenceMaxAgeMs<=0)throw new Error('Evidence freshness budget must be positive.');
   const stopMult=config.stopAtrMultiple??1.5,targetMult=config.targetAtrMultiple??2.25;
   if(![fee,slippage,stopMult,targetMult].every(Number.isFinite)||fee<0||slippage<0||stopMult<=0||targetMult<=0)throw new Error('Execution cost and risk parameters are invalid.');
   const minSamples=Math.max(2,Math.floor(config.minimumValidationSamples??30));
@@ -210,15 +210,30 @@ export function runHistoricalStrategyTournament(input:{
   const n=candles.length, trainEnd=Math.floor(n*ratios.train), validationEnd=Math.floor(n*(ratios.train+ratios.validation));
   if(trainEnd<40||validationEnd<=trainEnd||validationEnd>=n)throw new Error('Not enough candles for requested chronological partitions.');
   const evidenceMap=new Map<number,TournamentEvidence>();
+  const candleByOpenTime=new Map(candles.map(c=>[c.openTime,c]));
   for(const e of input.evidence??[]){
     if(!Number.isSafeInteger(e.openTime)||e.openTime<0||evidenceMap.has(e.openTime))throw new Error('Evidence timestamps must be unique non-negative integers.');
+    const candle=candleByOpenTime.get(e.openTime);
+    if(!candle||e.validated!==true||!e.sourceId?.trim()||!Number.isSafeInteger(e.observedAt)||
+       !Number.isSafeInteger(e.receivedAt)||e.observedAt<candle.openTime||e.observedAt>candle.closeTime||
+       e.receivedAt<e.observedAt||e.receivedAt>now||e.receivedAt-e.observedAt>evidenceMaxAgeMs)
+      continue;
+    if((e.orderBookImbalance!==undefined&&(!Number.isFinite(e.orderBookImbalance)||e.orderBookImbalance < -1||e.orderBookImbalance>1))||
+       (e.tradesDelta!==undefined&&!Number.isFinite(e.tradesDelta))||
+       (e.fundingRate!==undefined&&(!Number.isFinite(e.fundingRate)||Math.abs(e.fundingRate)>.05))||
+       (e.openInterestChangePct!==undefined&&(!Number.isFinite(e.openInterestChangePct)||Math.abs(e.openInterestChangePct)>100))||
+       (e.liquidationBuyNotional!==undefined&&(!Number.isFinite(e.liquidationBuyNotional)||e.liquidationBuyNotional<0))||
+       (e.liquidationSellNotional!==undefined&&(!Number.isFinite(e.liquidationSellNotional)||e.liquidationSellNotional<0))||
+       (e.higherTimeframeTrend!==undefined&&!['UP','DOWN','SIDEWAYS'].includes(e.higherTimeframeTrend))||
+       (e.newsDirection!==undefined&&!['BULLISH','BEARISH','NEUTRAL'].includes(e.newsDirection)))
+      continue;
     evidenceMap.set(e.openTime,e);
   }
   const splitOf=(index:number):TournamentSplit=>index<trainEnd?'TRAIN':index<validationEnd?'VALIDATION':'TEST';
   const tradesByStrategy=new Map<TournamentStrategyId,TournamentTrade[]>();
   const missingByStrategy=new Map<TournamentStrategyId,string[]>();
   for(const def of STRATEGIES){
-    const missing=def.needs.filter(field=>!(input.evidence??[]).some(e=>e[field as keyof TournamentEvidence]!==undefined&&e[field as keyof TournamentEvidence]!==null));
+    const missing=def.needs.filter(field=>![...evidenceMap.values()].some(e=>e[field as keyof TournamentEvidence]!==undefined&&e[field as keyof TournamentEvidence]!==null));
     missingByStrategy.set(def.id,missing);
     const trades:TournamentTrade[]=[];
     if(!missing.length){
@@ -265,9 +280,9 @@ export function runHistoricalStrategyTournament(input:{
   return {version:'dro-historical-strategy-tournament-v1',generatedAt:input.now??Date.now(),
     source:{sourceId:config.sourceId.trim(),symbol:config.symbol.toUpperCase(),interval:config.interval,candleCount:n,firstOpenTime:candles[0].openTime,lastCloseTime:candles[n-1].closeTime},
     execution:{entry:'NEXT_CANDLE_OPEN',ambiguousIntrabar:'STOP_FIRST',feeBpsPerSide:fee,slippageBpsPerSide:slippage,horizonBars:horizon,stopAtrMultiple:stopMult,targetAtrMultiple:targetMult},
-    partitions:{train:trainEnd,validation:validationEnd-trainEnd,test:n-validationEnd,purgedTrain:0,purgedValidation:0},
+    partitions:{train:trainEnd,validation:validationEnd-trainEnd,test:n-validationEnd,purgedTrain:Math.min(horizon+1,Math.max(0,trainEnd-40)),purgedValidation:Math.min(horizon+1,Math.max(0,validationEnd-trainEnd))},
     policy:{selectionUses:'VALIDATION_ONLY',testSetIsReportingOnly:true,minimumValidationSamples:minSamples},results,
-    warnings:['No live orders are created.','Strategies requiring absent evidence are blocked, not approximated.','Trade labels crossing a partition boundary are discarded; TEST results never affect selection.','Costs are explicit simulation assumptions, not exchange fills.']};
+    warnings:['No live orders are created.','Strategies requiring absent evidence are blocked, not approximated.','Trade labels crossing a partition boundary are discarded; TEST results never affect selection.','Costs are explicit simulation assumptions, not exchange fills.','Auxiliary evidence is accepted only with source identity, validated status, candle-aligned observation time and bounded receipt age.']};
 }
 
 
