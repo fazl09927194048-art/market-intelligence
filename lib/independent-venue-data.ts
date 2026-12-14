@@ -15,7 +15,7 @@ const TIMEOUT_MS = 4_500;
 const CACHE_TTL_MS = 10_000;
 const snapshotCache = new Map<string, { at: number; value: Record<IndependentVenue, IndependentVenueSnapshot> }>();
 const snapshotInFlight = new Map<string, Promise<Record<IndependentVenue, IndependentVenueSnapshot>>>();
-const GRANULARITY: Record<string, { coinbase: number; kraken: number }> = {
+const GRANULARITY: Record<string, { coinbase: number; kraken: number; bybit: string; okx: string }> = {
   '1m': { coinbase: 60, kraken: 1, bybit: '1', okx: '1m' },
   '5m': { coinbase: 300, kraken: 5, bybit: '5', okx: '5m' },
   '15m': { coinbase: 900, kraken: 15, bybit: '15', okx: '15m' },
@@ -231,11 +231,15 @@ async function loadIndependentSnapshots(symbol: string, timeframe: string, nowMs
     return {
       coinbase: failed('coinbase', 'coinbase-exchange-candles'),
       kraken: failed('kraken', 'kraken-spot-ohlc'),
+      bybit: failed('bybit', 'bybit-v5-spot-kline'),
+      okx: failed('okx', 'okx-v5-spot-candles'),
     };
   }
-  const [coinbase, kraken] = await Promise.all([
+  const [coinbase, kraken, bybit, okx] = await Promise.all([
     loadCoinbase(symbol, granularity.coinbase, nowMs),
     loadKraken(symbol, granularity.kraken, nowMs),
+    loadBybit(symbol, granularity.bybit, nowMs),
+    loadOkx(symbol, granularity.okx, nowMs),
   ]);
-  return { coinbase, kraken };
+  return { coinbase, kraken, bybit, okx };
 }
