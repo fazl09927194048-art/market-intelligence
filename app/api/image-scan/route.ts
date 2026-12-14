@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     const imageData = typeof body?.imageData === 'string' ? body.imageData : '';
     if (!imageData) return NextResponse.json({ ok: false, error: 'IMAGE_DATA_REQUIRED' }, { status: 400 });
     if (imageData.length > MAX_IMAGE_CHARS) return NextResponse.json({ ok: false, error: 'IMAGE_TOO_LARGE' }, { status: 413 });
-    if (!/^data:image\\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(imageData)) {
+    if (!/^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(imageData)) {
       return NextResponse.json({ ok: false, error: 'SUPPORTED_IMAGE_DATA_URL_REQUIRED' }, { status: 400 });
     }
     const result = await runImageEvidencePipeline({
