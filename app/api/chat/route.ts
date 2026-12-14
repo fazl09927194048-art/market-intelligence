@@ -368,7 +368,9 @@ export async function POST(request: NextRequest) {
           imageIntelligence: imageData ? {
             visionAvailable: Boolean(chartVision?.available),
             evidenceRoutedToAnalysts: Boolean(chartVision?.available),
-            specialistCoverage: Array.isArray(centralIntelligence.analysts) ? centralIntelligence.analysts.length : 0,
+            analystReports: Array.isArray(centralIntelligence.analysts) ? centralIntelligence.analysts.length : 0,
+            specialistCoverage: Number(centralIntelligence.cognitiveCore?.analystsReady ?? 0),
+            analystsNoData: Number(centralIntelligence.cognitiveCore?.analystsNoData ?? 0),
             finalDecisionOwner: 'DRO',
             imageTradePlan,
             finalTradePlan: centralIntelligence.tradePlan,
