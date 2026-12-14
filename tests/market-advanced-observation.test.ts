@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseOpenInterestObservation } from '../lib/market-advanced';
+import { parseCandleObservation, parseOpenInterestObservation } from '../lib/market-advanced';
 
 test('uses the exchange observation timestamp for open interest', () => {
   const observedAt = 1_797_120_000_000;
@@ -24,4 +24,17 @@ test('rejects malformed open-interest payloads', () => {
     value: null,
     time: null,
   });
+});
+
+test('accepts structurally consistent exchange OHLCV observations', () => {
+  const row = [1_797_120_000_000, 100, 105, 98, 103, 42, 1_797_120_059_999];
+  assert.deepEqual(parseCandleObservation(row), { openTime: row[0], open: 100, high: 105, low: 98, close: 103, volume: 42, closeTime: row[6] });
+});
+
+test('rejects malformed OHLC ranges and invalid candle time windows', () => {
+  const base = [1_797_120_000_000, 100, 105, 98, 103, 42, 1_797_120_059_999];
+  assert.equal(parseCandleObservation([base[0], 100, 101, 98, 103, 42, base[6]]), null);
+  assert.equal(parseCandleObservation([base[0], 100, 105, 102, 103, 42, base[6]]), null);
+  assert.equal(parseCandleObservation([base[0], 100, 105, 98, 103, 42, base[0]]), null);
+  assert.equal(parseCandleObservation([base[0], 100, 105, 98, 103, -1, base[6]]), null);
 });
