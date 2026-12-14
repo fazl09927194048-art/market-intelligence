@@ -73,8 +73,8 @@ export function parseOrderBookLevel(row: unknown): OrderBookLevel | null {
   if (!Array.isArray(row) || row.length < 2) return null;
   const price = n(row[0]);
   const quantity = positive(row[1]);
-  // Price must be strictly positive; zero quantity is valid for exchange deltas/snapshots only if retained by caller.
-  return price !== null && price > 0 && quantity !== null ? { price, quantity } : null;
+  // REST depth snapshots must contain strictly positive price and size levels.
+  return price !== null && price > 0 && quantity !== null && quantity > 0 ? { price, quantity } : null;
 }
 export function parseOpenInterestObservation(payload: unknown): { value: number | null; time: number | null } {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { value: null, time: null };
