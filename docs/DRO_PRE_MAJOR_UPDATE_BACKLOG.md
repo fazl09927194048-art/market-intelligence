@@ -3,7 +3,7 @@
 Audit date: 2026-12-14
 Repository: `fazl09927194048-art/market-intelligence`
 Integration branch: `integration/dro-site-completion`
-Latest audited implementation commit: `a06af96fb233809c51e57dff49dfc5aa9e0b5708`
+Latest audited implementation commit: `5298714924d842db657d989a50dc9602065235cb`
 Production Render branch: `feature/dro-chat-workspace`
 Production commit: `f719ca27b9fc2d6b3a4fe3065c47f51491ba5606`
 
@@ -16,6 +16,9 @@ This is a pre-release inventory, not a declaration that all items are implemente
   - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49375946617
   - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49375969712
 - Render service `market-intelligence` is configured to auto-deploy from `feature/dro-chat-workspace`, not the integration branch. Its latest Live deploy is commit `f719ca27` (2026-11-08). The integration branch has not been deployed.
+- Latest integration commit `5298714` passed CI run [49380419429](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49380419429): 232 tests passed, 0 failed; TypeScript, production build and DRO chat/image-scan smoke tests passed. This is branch CI, not a production deployment.
+- Adaptive strategy routing now rejects invalid numeric context (risk score, RSI, order-book imbalance, funding rate and OI percentage) with `NO_TRADE`; missing OI percentage blocks only the OI-dependent candidate. Evidence-ready opposing strategies within an 8-point score margin now cause an explicit abstention rather than silently selecting one direction. Historical validation remains symbol/regime/timeframe-specific, shrunk for sample size, and test-set metrics are excluded from selection.
+- Settings now persist analysis preferences in the browser and pass validated, allow-listed preferences into chart Deep Scan and DRO chat generation context. These are analysis/presentation preferences; they do not disable or weaken core evidence, source-diversity, risk, or NO_TRADE gates. Other Settings controls still require a full audit.
 - PR #2 (`fix/phone-control-webrtc-v2`) is open/Draft and unmerged.
 - PR #3 (`feature/dro-digital-lab-v1`) is open, not Draft, and unmerged.
 - The only published GitHub release found is `dro-latest`, named “DRO Browser Extension — Latest”, with `dro-extension.zip` and `SHA256SUMS.txt`; it contains no APK. Settings currently links to `xXx-DRO-latest/xXx-DRO.apk`. APK release/link workflow must be reconciled before public release.
@@ -47,7 +50,7 @@ This is a pre-release inventory, not a declaration that all items are implemente
 - [ ] Confirm upload/scan controls remain visible and usable on supported mobile browsers and test camera/gallery selection.
 - [ ] Test conversation persistence, clear/new-chat, reload and symbol/timeframe context against a running deployment.
 
-- [ ] Audit every visible Settings control. Current `SettingsPanel.tsx` contains static/default controls and no-op handlers (including analysis depth, forecast horizon, several intelligence/chart toggles, tracked symbols, trading profile and security display toggles). Wire each to a real persisted behavior or clearly mark it informational/disabled; do not leave misleading interactive controls.
+- [ ] Complete the audit of every visible Settings control. Analysis depth, forecast horizon, scan mode and selected intelligence/chart preferences now persist and are passed to analysis/chat generation as scoped preferences. Remaining controls (including tracked symbols, trading profile and security display toggles) still need consumer-level verification and should be wired or clearly marked informational/disabled; preferences must never weaken safety gates.
 - [ ] Replace the Settings APK download URL with a verified release asset; verify the asset can actually be downloaded and installed.
 
 ### C. Futures data and Cognitive Core
