@@ -1,41 +1,4 @@
-import { createHmac } from 'node:crypto';
-
-const MAX_QUEUE = 20_000;
-const MAX_BATCH = 500;
-const FLUSH_MS = 2_000;
-const POST_TIMEOUT_MS = 10_000;
-
-type BinanceEnvelope = { stream?: string; data?: unknown };
-type CollectorConfig = {
-  symbols: string[];
-  ingestUrl: string;
-  learningToken: string;
-  signingSecret: string;
-};
-
-export function parseCollectorConfig(env: NodeJS.ProcessEnv): CollectorConfig {
-  const symbols = [...new Set((env.DRO_LIQUIDATION_SYMBOLS || 'BTCUSDT,ETHUSDT')
-    .split(',').map(value => value.trim().toUpperCase()).filter(Boolean))];
-  if (!symbols.length || symbols.length > 100 ||
-      symbols.some(symbol => !/^[A-Z0-9]{2,20}$/.test(symbol))) {
-    throw new Error('DRO_LIQUIDATION_SYMBOLS must contain 1–100 comma-separated Binance symbols.');
-  }
-  const ingestUrl = env.DRO_LIQUIDATION_INGEST_URL || 'https://market-intelligence-840b.onrender.com/api/historical-data/liquidations/ingest';
-  const parsedUrl = new URL(ingestUrl);
-  if (parsedUrl.protocol !== 'https:' && parsedUrl.hostname !== 'localhost') {
-    throw new Error('DRO_LIQUIDATION_INGEST_URL must use HTTPS.');
-  }
-  const learningToken = env.DRO_LEARNING_TOKEN || '';
-  const signingSecret = env.DRO_LIQUIDATION_INGEST_SECRET || '';
-  if (learningToken.length < 24 || signingSecret.length < 32) {
-    throw new Error('Collector requires DRO_LEARNING_TOKEN (24+ chars) and DRO_LIQUIDATION_INGEST_SECRET (32+ chars).');
-  }
-  return { symbols, ingestUrl: parsedUrl.toString(), learningToken, signingSecret };
-}
-
-export function signLiquidationBatch(rawBody: string, secret: string): string {
-  return createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
-}
+import { parseCollectorConfig, signLiquidationBatch } from '../lib/dro-liquidation-collector-config';
 
 function log(event: string, details: Record<string, unknown> = {}) {
   // Never log tokens, signatures, raw payloads or full request headers.
