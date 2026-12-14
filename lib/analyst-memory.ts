@@ -1,4 +1,5 @@
 import type { AnalystOpinion } from './analyst-brain';
+import { evaluateDirectionalForecastPath, type EvaluationCandle } from './dro-cognitive-core/walk-forward-evaluator';
 
 export type MemoryKind = 'OBSERVATION' | 'PREDICTION' | 'OUTCOME' | 'LESSON' | 'CONFLICT' | 'FACT';
 export type AnalystOutcome = 'WIN' | 'LOSS' | 'INVALIDATED' | 'OPEN';
@@ -23,34 +24,47 @@ export async function initializePersistentMemory(){
 }
 
 export function remember(record:Omit<AnalystMemoryRecord,'id'|'timestamp'>){const item={...record,id:hashId(`${record.analystId}:${record.kind}:${record.summary}`),timestamp:new Date().toISOString()};records.push(item);if(records.length>MAX_RECORDS)records.splice(0,records.length-MAX_RECORDS);void persist(item);return item;}
-export function rememberAnalystOpinions(symbol:string,regime:string,opinions:AnalystOpinion[],entryPrice?:number,interval='15m'){
+export function rememberAnalystOpinions(symbol:string,regime:string,opinions:AnalystOpinion[],entryPrice?:number,interval='15m',pathStartAt?:number){
   const now=Date.now();
   for(const o of opinions){
     const recent=records.slice(-2000).some(r=>r.kind==='PREDICTION'&&r.analystId===o.id&&r.symbol===symbol&&r.evidence.includes(`interval:${interval}`)&&now-Date.parse(r.timestamp)<60_000);
     if(recent)continue;
-    remember({analystId:o.id,kind:'PREDICTION',symbol,regime,summary:`${o.direction} ${o.score} / ${o.confidence}%`,evidence:[...o.evidence.slice(0,11),`interval:${interval}`,...(Number.isFinite(entryPrice)&&Number(entryPrice)>0?[`entryPrice:${Number(entryPrice)}`]:[])],tags:[o.direction,regime,o.independentMethod,`interval:${interval}`],confidence:o.confidence});
+    remember({analystId:o.id,kind:'PREDICTION',symbol,regime,summary:`${o.direction} ${o.score} / ${o.confidence}%`,evidence:[...o.evidence.slice(0,11),`interval:${interval}`,...(Number.isFinite(entryPrice)&&Number(entryPrice)>0?[`entryPrice:${Number(entryPrice)}`]:[]),...(Number.isSafeInteger(pathStartAt)&&Number(pathStartAt)>0?[`pathStartAt:${Number(pathStartAt)}`]:[])],tags:[o.direction,regime,o.independentMethod,`interval:${interval}`],confidence:o.confidence});
   }
 }
-export function recordAnalystOutcome(analystId:string,symbol:string,regime:string,outcome:AnalystOutcome,returnPct:number,lesson:string,predictionId?:string,interval?:string){remember({analystId,kind:outcome==='OPEN'?'OBSERVATION':'OUTCOME',symbol,regime,summary:`${outcome}: ${returnPct.toFixed(4)}%`,evidence:[...(lesson?[lesson]:[]),...(predictionId?[`predictionId:${predictionId}`]:[])],tags:[outcome,regime,...(interval?[`interval:${interval}`]:[])],confidence:100,outcome,returnPct});if(lesson.trim())remember({analystId,kind:'LESSON',symbol,regime,summary:lesson.trim(),evidence:predictionId?[`predictionId:${predictionId}`]:[],tags:[regime],confidence:100});adaptWeight(analystId);void persistProfile(analystId);}
+export function recordAnalystOutcome(analystId:string,symbol:string,regime:string,outcome:AnalystOutcome,returnPct:number,lesson:string,predictionId?:string,interval?:string,extraEvidence:string[]=[]){remember({analystId,kind:outcome==='OPEN'?'OBSERVATION':'OUTCOME',symbol,regime,summary:`${outcome}: ${returnPct.toFixed(4)}%`,evidence:[...(lesson?[lesson]:[]),...(predictionId?[`predictionId:${predictionId}`]:[]),...extraEvidence],tags:[outcome,regime,...(interval?[`interval:${interval}`]:[])],confidence:100,outcome,returnPct});if(lesson.trim())remember({analystId,kind:'LESSON',symbol,regime,summary:lesson.trim(),evidence:predictionId?[`predictionId:${predictionId}`]:[],tags:[regime],confidence:100});adaptWeight(analystId);void persistProfile(analystId);}
 function adaptWeight(id:string){const e=records.filter(r=>r.analystId===id&&r.kind==='OUTCOME'&&r.outcome!=='OPEN').slice(-120);if(e.length<20)return;const w=e.filter(r=>r.outcome==='WIN').length;const avg=e.reduce((s,r)=>s+(r.returnPct??0),0)/e.length;const sw=(w+10)/(e.length+20);const performance=clamp((sw-.5)*2+clamp(avg/5,-1,1),-1,1);const reliability=clamp(e.length/50,.35,1);const p=performance*(0.4+0.6*reliability);const previous=ensureWeight(id);const target=clamp(1+p*.45,.55,1.45);weights.set(id,Number(clamp(previous*.7+target*.3,.55,1.45).toFixed(4)));}
-export function evaluateMaturedPredictions(symbol:string,interval:string,currentPrice:number,regime:string){
-  if(!Number.isFinite(currentPrice)||currentPrice<=0)return {evaluated:0,skipped:0};
-  const toMs=(value:string)=>{const m=value.match(/^(\d+)(m|h|d)$/);if(!m)return 3_600_000;const n=Number(m[1]);return n*(m[2]==='m'?60_000:m[2]==='h'?3_600_000:86_400_000);};
-  const now=Date.now(); let evaluated=0,skipped=0;
-  for(const p of records.filter(r=>r.kind==='PREDICTION'&&r.symbol===symbol).slice(-500)){
-    if(evaluatedPredictionIds.has(p.id)||records.some(r=>r.kind==='OUTCOME'&&r.evidence.includes(`predictionId:${p.id}`))){skipped++;evaluatedPredictionIds.add(p.id);continue;}
-    const predictionInterval=p.evidence.find(x=>x.startsWith('interval:'))?.slice(9) || p.tags.find(x=>x.startsWith('interval:'))?.slice(9) || interval;
-    const horizon=toMs(predictionInterval)*8;
-    const age=now-Date.parse(p.timestamp); if(!Number.isFinite(age)||age<horizon){skipped++;continue;}
-    const entry=Number(p.evidence.find(x=>x.startsWith('entryPrice:'))?.slice(11));
-    if(!Number.isFinite(entry)||entry<=0){skipped++;continue;}
-    const direction=p.tags[0]; if(direction!=='LONG'&&direction!=='SHORT'){skipped++;continue;}
-    const returnPct=(direction==='LONG'?currentPrice-entry:entry-currentPrice)/entry*100;
-    const outcome=returnPct>0?'WIN':returnPct<0?'LOSS':'INVALIDATED';
-    recordAnalystOutcome(p.analystId,symbol,p.regime||regime,outcome,returnPct,'Auto-evaluated after '+predictionInterval+'; prediction '+direction+' at '+entry+'.',p.id,predictionInterval);
-    evaluatedPredictionIds.add(p.id); evaluated++;
+export function evaluateMaturedPredictions(symbol:string,interval:string,history:EvaluationCandle[],regime:string,now=Date.now()){
+  const toMs=(value:string)=>{const match=value.match(/^(\\d+)(m|h|d)$/);if(!match)return 3_600_000;const n=Number(match[1]);return n*(match[2]==='m'?60_000:match[2]==='h'?3_600_000:86_400_000);};
+  let evaluated=0,skipped=0,incomplete=0;
+  for(const prediction of records.filter(row=>row.kind==='PREDICTION'&&row.symbol===symbol).slice(-500)){
+    const linkedOutcome=records.some(row=>row.kind==='OUTCOME'&&row.evidence.includes(`predictionId:${prediction.id}`));
+    if(evaluatedPredictionIds.has(prediction.id)||linkedOutcome){skipped++;evaluatedPredictionIds.add(prediction.id);continue;}
+    const predictionInterval=prediction.evidence.find(x=>x.startsWith('interval:'))?.slice(9)||prediction.tags.find(x=>x.startsWith('interval:'))?.slice(9)||interval;
+    const pathStart=Number(prediction.evidence.find(x=>x.startsWith('pathStartAt:'))?.slice(12));
+    const direction=prediction.tags[0];
+    if(!Number.isSafeInteger(pathStart)||(direction!=='LONG'&&direction!=='SHORT')){skipped++;continue;}
+    const result=evaluateDirectionalForecastPath({predictionAt:pathStart,side:direction,horizonMs:toMs(predictionInterval)*8,feeBpsPerSide:5,slippageBpsPerSide:2},history,now);
+    if(result.status==='INCOMPLETE'){incomplete++;continue;}
+    if(result.status!=='EVALUATED'||result.netReturnPct===null){skipped++;continue;}
+    const outcome=result.netReturnPct>0?'WIN':result.netReturnPct<0?'LOSS':'INVALIDATED';
+    const details=[
+      `grossReturnPct:${result.grossReturnPct}`,
+      `netReturnPct:${result.netReturnPct}`,
+      `entryPrice:${result.entryPrice}`,
+      `exitPrice:${result.exitPrice}`,
+      `MFE:${result.maxFavorableExcursionPct}`,
+      `MAE:${result.maxAdverseExcursionPct}`,
+      `avoidedLossPct:${result.noTrade?.avoidedLossPct}`,
+      `missedGainPct:${result.noTrade?.missedGainPct}`,
+      `evaluationMethod:closed-candle-fixed-horizon-v1`
+    ];
+    recordAnalystOutcome(prediction.analystId,symbol,prediction.regime||regime,outcome,result.netReturnPct,
+      `Paper-evaluated ${direction} forecast after ${predictionInterval}; entry at next candle open, fixed eight-bar horizon, net of assumed 5 bps fee and 2 bps slippage per side. ${result.reason}`,
+      prediction.id,predictionInterval,details);
+    evaluatedPredictionIds.add(prediction.id);evaluated++;
   }
-  return {evaluated,skipped};
+  return {evaluated,skipped,incomplete,method:'closed-candle-fixed-horizon-v1',costAssumption:{feeBpsPerSide:5,slippageBpsPerSide:2}};
 }
 
 export function getAnalystMemory(id:string,limit=24){return records.filter(r=>r.analystId===id).slice(-Math.max(1,Math.min(200,limit)));}
