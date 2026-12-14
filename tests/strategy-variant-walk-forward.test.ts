@@ -47,7 +47,7 @@ test('walk-forward evaluates all 512 variants and reports independent partitions
   assert.ok(report.partitions.purgedTrainSignals > 0);
   assert.ok(report.partitions.purgedValidationSignals > 0);
   assert.ok(report.results.some(row => row.status === 'BLOCKED_MISSING_EVIDENCE'));
-  assert.ok(report.results.some(row => row.status === 'RESEARCH_ONLY'));
+  assert.ok(report.results.some(row => row.status === 'INSUFFICIENT_VALIDATION'));
   assert.ok(report.results.every(row => row.train.samples >= 0 && row.validation.samples >= 0 && row.test.samples >= 0));
 });
 
