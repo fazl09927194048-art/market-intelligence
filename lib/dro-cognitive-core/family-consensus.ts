@@ -66,7 +66,8 @@ export function synthesizeFamilyConsensus(opinions:AnalystOpinion[]) {
  const families:FamilyVote[]=[];
  for(const [family,items] of groups){
   const rows=items.map(opinion=>{
-   const learnedWeight=clamp(Number(opinion.memory?.currentWeight??1),.55,1.45);\n   const calibrationReliability=clamp(Number(opinion.memory?.confidenceReliability??.9),.65,1.15);\n   const reliability=clamp(learnedWeight*(.85+.15*calibrationReliability),.55,1.45);
+   const learnedWeight=clamp(Number(opinion.memory?.currentWeight??1),.55,1.45);
+   const calibrationReliability=clamp(Number(opinion.memory?.confidenceReliability??.9),.65,1.15);\n   const reliability=clamp(learnedWeight*(.85+.15*calibrationReliability),.55,1.45);
    const confidence=clamp(Number(opinion.confidence)||0,0,100)/100;
    return {opinion,reliability,weight:confidence*reliability};
   });
