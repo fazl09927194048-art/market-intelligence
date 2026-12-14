@@ -20,7 +20,6 @@ const GRANULARITY: Record<string, { coinbase: number; kraken: number }> = {
   '5m': { coinbase: 300, kraken: 5 },
   '15m': { coinbase: 900, kraken: 15 },
   '1h': { coinbase: 3600, kraken: 60 },
-  '4h': { coinbase: 21600, kraken: 240 },
   '1d': { coinbase: 86400, kraken: 1440 },
 };
 
