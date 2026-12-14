@@ -216,7 +216,9 @@ export async function loadStoredHistoricalFuturesFunding(input: {
       fundingRate: Number(row.funding_rate),
       markPrice: Number(row.mark_price),
     };
-    if (!Number.isSafeInteger(event.fundingTime) || !Number.isFinite(event.fundingRate) ||
+    if (event.symbol !== validated.symbol || !Number.isSafeInteger(event.fundingTime) ||
+        event.fundingTime <= validated.startTime || event.fundingTime > validated.endTime ||
+        event.fundingTime >= validated.now || !Number.isFinite(event.fundingRate) ||
         Math.abs(event.fundingRate) > MAX_ABS_FUNDING_RATE || !Number.isFinite(event.markPrice) || event.markPrice <= 0) {
       throw new Error('Stored historical funding event failed integrity validation.');
     }
@@ -225,6 +227,12 @@ export async function loadStoredHistoricalFuturesFunding(input: {
   const coverage = coverageResult.rows.map(row => ({
     startTime: Number(row.start_time), endTime: Number(row.end_time),
   }));
+  if (coverage.some(receipt => !Number.isSafeInteger(receipt.startTime) ||
+      !Number.isSafeInteger(receipt.endTime) || receipt.startTime < 0 ||
+      receipt.endTime < receipt.startTime || receipt.startTime > validated.endTime ||
+      receipt.endTime < validated.startTime || receipt.endTime >= validated.now)) {
+    throw new Error('Stored historical funding coverage receipt failed integrity validation.');
+  }
   return { configured: true as const, events, coverage };
 }
 
