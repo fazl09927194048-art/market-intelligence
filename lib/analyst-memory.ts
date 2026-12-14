@@ -27,7 +27,8 @@ export function remember(record:Omit<AnalystMemoryRecord,'id'|'timestamp'>){cons
 export function rememberAnalystOpinions(symbol:string,regime:string,opinions:AnalystOpinion[],entryPrice?:number,interval='15m',pathStartAt?:number){
   const now=Date.now();
   for(const o of opinions){
-    const recent=records.slice(-2000).some(r=>r.kind==='PREDICTION'&&r.analystId===o.id&&r.symbol===symbol&&r.evidence.includes(`interval:${interval}`)&&now-Date.parse(r.timestamp)<60_000);
+    const pathKey=Number.isSafeInteger(pathStartAt)&&Number(pathStartAt)>0?`pathStartAt:${Number(pathStartAt)}`:null;
+    const recent=records.slice(-2000).some(r=>r.kind==='PREDICTION'&&r.analystId===o.id&&r.symbol===symbol&&r.evidence.includes(`interval:${interval}`)&&(pathKey?r.evidence.includes(pathKey):now-Date.parse(r.timestamp)<60_000));
     if(recent)continue;
     remember({analystId:o.id,kind:'PREDICTION',symbol,regime,summary:`${o.direction} ${o.score} / ${o.confidence}%`,evidence:[...o.evidence.slice(0,11),`interval:${interval}`,...(Number.isFinite(entryPrice)&&Number(entryPrice)>0?[`entryPrice:${Number(entryPrice)}`]:[]),...(Number.isSafeInteger(pathStartAt)&&Number(pathStartAt)>0?[`pathStartAt:${Number(pathStartAt)}`]:[])],tags:[o.direction,regime,o.independentMethod,`interval:${interval}`],confidence:o.confidence});
   }
