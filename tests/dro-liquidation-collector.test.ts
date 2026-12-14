@@ -6,7 +6,7 @@ const env = {
   DRO_LIQUIDATION_SYMBOLS: 'btcusdt, ETHUSDT,btcusdt',
   DRO_LEARNING_TOKEN: 'a'.repeat(32),
   DRO_LIQUIDATION_INGEST_SECRET: 'b'.repeat(48),
-} as NodeJS.ProcessEnv;
+} as unknown as NodeJS.ProcessEnv;
 
 test('collector config normalizes and deduplicates symbol allowlist', () => {
   const config = parseCollectorConfig(env);
