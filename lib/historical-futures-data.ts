@@ -174,23 +174,70 @@ export async function fetchHistoricalFuturesCandles(input: {
   return { ...validated, candles: collected, sourceId: FUTURES_SOURCE_ID, sourceVersion: SOURCE_VERSION };
 }
 
+export function validateHistoricalFuturesCandleBatch(input: {
+  symbol: string; interval: string; candles: HistoricalFuturesCandle[]; now?: number;
+}) {
+  const symbol = input.symbol.trim().toUpperCase();
+  const duration = futuresIntervalMs(input.interval);
+  const now = input.now ?? Date.now();
+  if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !duration || !Number.isSafeInteger(now) || now < 0) {
+    throw new Error('Invalid Futures candle batch identity or clock.');
+  }
+  let previousOpenTime = -1;
+  let previousCloseTime = -1;
+  for (const candle of input.candles) {
+    if (![candle.openTime, candle.closeTime, candle.open, candle.high, candle.low, candle.close,
+      candle.volume, candle.quoteVolume, candle.trades, candle.takerBuyBaseVolume,
+      candle.takerBuyQuoteVolume].every(Number.isFinite) ||
+      !Number.isSafeInteger(candle.openTime) || !Number.isSafeInteger(candle.closeTime) ||
+      !Number.isSafeInteger(candle.trades) || candle.openTime < 0 || candle.closeTime <= candle.openTime ||
+      candle.closeTime >= now || candle.openTime <= previousOpenTime || candle.openTime <= previousCloseTime ||
+      ![candle.open, candle.high, candle.low, candle.close].every(value => value > 0) ||
+      candle.high < Math.max(candle.open, candle.close) || candle.low > Math.min(candle.open, candle.close) ||
+      candle.high < candle.low || candle.volume < 0 || candle.quoteVolume < 0 || candle.trades < 0 ||
+      candle.takerBuyBaseVolume < 0 || candle.takerBuyBaseVolume > candle.volume + 1e-10 ||
+      candle.takerBuyQuoteVolume < 0 || candle.takerBuyQuoteVolume > candle.quoteVolume + 1e-8) {
+      throw new Error('Futures candle batch failed timestamp or OHLCV integrity validation.');
+    }
+    if (input.interval === '1M') {
+      const open = new Date(candle.openTime);
+      const next = new Date(Date.UTC(open.getUTCFullYear(), open.getUTCMonth() + 1, 1));
+      if (open.getUTCDate() !== 1 || open.getUTCHours() || open.getUTCMinutes() ||
+          open.getUTCSeconds() || open.getUTCMilliseconds() || candle.closeTime !== next.getTime() - 1) {
+        throw new Error('Monthly Futures candle does not match its UTC calendar boundary.');
+      }
+    } else {
+      const aligned = input.interval === '1w'
+        ? (candle.openTime + 3 * 86_400_000) % duration === 0
+        : candle.openTime % duration === 0;
+      if (!aligned || candle.closeTime !== candle.openTime + duration - 1) {
+        throw new Error('Futures candle does not match its UTC interval boundary.');
+      }
+    }
+    previousOpenTime = candle.openTime;
+    previousCloseTime = candle.closeTime;
+  }
+  return { symbol, interval: input.interval, candles: input.candles, now };
+}
+
 export async function persistHistoricalFuturesCandles(input: {
   symbol: string; interval: string; candles: HistoricalFuturesCandle[];
 }) {
+  const validated = validateHistoricalFuturesCandleBatch(input);
   const db = database();
   if (!db) return { configured: false, persisted: 0 };
-  if (input.candles.length === 0) return { configured: true, persisted: 0 };
+  if (validated.candles.length === 0) return { configured: true, persisted: 0 };
   await ensureSchema(db);
   const client = await db.connect();
   let persisted = 0;
   try {
     await client.query('BEGIN');
-    for (let offset = 0; offset < input.candles.length; offset += 250) {
-      const batch = input.candles.slice(offset, offset + 250);
+    for (let offset = 0; offset < validated.candles.length; offset += 250) {
+      const batch = validated.candles.slice(offset, offset + 250);
       const values: unknown[] = [];
       const rows = batch.map((candle, index) => {
         const base = index * 16;
-        values.push(FUTURES_SOURCE_ID, SOURCE_VERSION, 'FUTURES', input.symbol, input.interval,
+        values.push(FUTURES_SOURCE_ID, SOURCE_VERSION, 'FUTURES', validated.symbol, validated.interval,
           candle.openTime, candle.closeTime, candle.open, candle.high, candle.low, candle.close,
           candle.volume, candle.quoteVolume, candle.trades, candle.takerBuyBaseVolume, candle.takerBuyQuoteVolume);
         return `(${Array.from({ length: 16 }, (_, field) => `$${base + field + 1}`).join(',')})`;
