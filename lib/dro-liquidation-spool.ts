@@ -36,6 +36,7 @@ export class JsonlLiquidationSpool {
     }
     if (this.entryCount >= this.maxEntries) throw new Error('Persistent liquidation spool reached its event capacity.');
     appendFileSync(this.filePath, line + '\n', { mode: 0o600 });
+    this.entryCount++;
   }
 
   acknowledge(count: number): void {
