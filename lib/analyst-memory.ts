@@ -114,7 +114,7 @@ export function recordStrategyOutcome(input:{strategyId:string;symbol:string;reg
      !input.sourceId.trim()||!Number.isSafeInteger(at)||at<0||!Number.isFinite(input.netReturnPct)||
      input.netReturnPct<=-100||Math.abs(input.netReturnPct)>50)return null;
   return remember({analystId:`strategy:${input.strategyId}`,kind:'OUTCOME',symbol:input.symbol.toUpperCase(),regime:input.regime,
-    summary:`STRATEGY ${input.strategyId} ${input.split}: ${input.netReturnPct.toFixed(5)}% net`,
+    summary:`STRATEGY ${input.strategyId} ${input.split}: ${input.netReturnPct.toFixed(5)}% net [${input.sourceId}]`,
     evidence:[`strategyId:${input.strategyId}`,`split:${input.split}`,`interval:${input.interval}`,`sourceId:${input.sourceId}`],
     tags:[`strategy:${input.strategyId}`,`split:${input.split}`,`interval:${input.interval}`,input.regime],
     confidence:100,outcome:input.netReturnPct>0?'WIN':input.netReturnPct<0?'LOSS':'INVALIDATED',returnPct:input.netReturnPct});
