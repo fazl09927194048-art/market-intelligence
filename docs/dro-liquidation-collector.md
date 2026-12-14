@@ -23,8 +23,8 @@ The worker opens symbol-specific combined streams, validates envelope shape and 
 ## Operational safeguards and known limits
 
 - Do not enable strategy ranking based only on this feed. It is throttled and does not provide complete event-level liquidation coverage.
-- The collector's in-memory queue is bounded (20,000 events). A process crash can lose queued-but-unacknowledged events; database idempotency protects retries, not process crashes. Run under a supervisor and alert on restarts, queue growth, stale heartbeat, and per-symbol inactivity.
-- HTTP 4xx responses stop the process rather than silently discarding data. HTTP 408, 429 and 5xx responses retain the queue and retry.
+- The collector's in-memory queue is bounded (20,000 events). Without the optional persistent spool, a process crash can lose queued-but-unacknowledged events; database idempotency protects retries, not process crashes. Run under a supervisor and alert on restarts, queue growth, stale heartbeat, and per-symbol inactivity.
+- Non-retryable HTTP 4xx responses stop stream ingestion and set a failing process exit code rather than silently discarding data. HTTP 408, 429 and 5xx responses retain the queue and retry.
 - The endpoint requires both the learning token and HMAC signature and reports `liveOrdersCreated: false`.
 - The worker is not provisioned by this repository change. Configure it as a Render Background Worker only after approving the additional service/plan and setting the two secrets privately in Render. Do not put secret values in `render.yaml`, GitHub, logs, or chat.
 - The process needs a Node runtime that exposes the built-in `WebSocket` global. Verify this runtime prerequisite in the selected Render Node version before provisioning.
@@ -58,7 +58,7 @@ For production worker deployments, set `DRO_LIQUIDATION_SPOOL_FILE` to an absolu
 on a **persistent mounted disk**, for example
 `/var/data/dro-liquidations/events.jsonl`. The collector replays this append-only JSONL
 queue on startup, writes each validated event to disk before adding it to memory, and
-removes acknowledged batches atomically only after the API confirms database persistence.
+removes acknowledged batches atomically only after the API confirms database persistence. Appends and acknowledgement replacements are fsynced (including the containing directory after rename) before the in-memory queue is advanced.
 Retries remain safe because the ingestion table uses idempotent event keys.
 
 The spool is bounded by the same 20,000-event capacity and a 64 MiB file limit. If a
