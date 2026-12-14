@@ -42,6 +42,8 @@ test('walk-forward evaluates all 512 variants and reports independent partitions
   assert.equal(report.policy.validationOnlySelection, true);
   assert.equal(report.policy.testSetReportingOnly, true);
   assert.equal(report.partitions.trainCandles + report.partitions.validationCandles + report.partitions.testCandles, 900);
+  assert.ok(report.partitions.purgedTrainSignals > 0);
+  assert.ok(report.partitions.purgedValidationSignals > 0);
   assert.ok(report.results.some(row => row.status === 'BLOCKED_MISSING_EVIDENCE'));
   assert.ok(report.results.some(row => row.status === 'RESEARCH_ONLY'));
   assert.ok(report.results.every(row => row.train.samples >= 0 && row.validation.samples >= 0 && row.test.samples >= 0));
@@ -63,7 +65,7 @@ test('a sufficiently supported OHLCV variant becomes a non-selectable research l
   assert.equal(report.researchLeader!.selectionScore, null);
 });
 
-test('changing only the sealed TEST candles cannot change the selected validation variant', () => {
+test('changing only sealed TEST candles cannot change the validation research leader', () => {
   const original = risingCandles();
   const changed = risingCandles();
   let price = changed[719].close;
