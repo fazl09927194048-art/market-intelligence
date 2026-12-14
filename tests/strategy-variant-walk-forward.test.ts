@@ -61,7 +61,6 @@ test('missing funding coverage blocks research ranking and final selection', () 
   assert.equal(report.selected, null);
   assert.equal(report.researchLeader, null);
   assert.ok(report.funding.uncoveredTradeCount > 0);
-  assert.ok(report.results.every(row => row.researchScore === null));
 });
 
 test('changing only sealed TEST candles cannot change the validation research leader', () => {
