@@ -65,8 +65,8 @@ The endpoint:
 - Uses a composite key on source, symbol, interval and candle open time, so re-ingestion is idempotent.
 - Does not create exchange orders.
 
-The tournament endpoint now reads the persisted Futures dataset, not an ephemeral Spot fallback or a one-off live candle response. It accepts a limit from 120 to 10,000.
+The tournament endpoint now reads the persisted Futures dataset, not an ephemeral Spot fallback or a one-off live candle response. It accepts a limit from 120 to 10,000. The Strategy Lab page is available at `/strategy-lab`; its token field is session-only and is never written to browser storage.
 
 ## Important Futures cost limitation
 
-The current history store contains OHLCV and trade-flow aggregates, not historical funding payments. The tournament subtracts configured fee and slippage assumptions but does not subtract funding payments. Its performance and ranking are therefore preliminary research outputs, not fee-complete Futures results and not live strategy authorization. Do not compare these results with realized account P/L until historical funding, fee tier and execution/slippage data are incorporated.
+The current history store contains OHLCV and trade-flow aggregates, not historical funding payments. The tournament subtracts configured fee and slippage assumptions but does not subtract funding payments. Therefore the API suppresses selection scores and deliberately skips writing tournament outcomes to strategy-learning memory. The report is preliminary research, not fee-complete Futures performance and not live strategy authorization. Do not compare these results with realized account P/L until historical funding, fee tier and execution/slippage data are incorporated.
