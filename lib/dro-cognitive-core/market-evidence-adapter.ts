@@ -46,7 +46,7 @@ export function buildMarketEvidencePacket(input:{
   const published=Date.parse(item.publishedAt);
   if(!Number.isFinite(published)||published>now+5_000)continue;
   // RSS headlines are useful context but are not treated as verified news evidence.
-  rows.push({key:'news.verified',source:'rss-unverified:'+item.source,symbol,observedAt:published,receivedAt:now,value:{title:item.title,url:item.url,source:item.source,sentiment:item.sentiment,impact:item.impact},sourceStatus:'degraded',provenance:['RSS headline; publisher/body verification not performed']});
+  rows.push({key:'news.verified',source:'rss-unverified:'+item.source,providerId:'rss:'+item.source.trim().toLowerCase().replace(/[^a-z0-9.-]+/g,'-'),symbol,observedAt:published,receivedAt:now,value:{title:item.title,url:item.url,source:item.source,sentiment:item.sentiment,impact:item.impact},sourceStatus:'degraded',provenance:['RSS headline; publisher/body verification not performed']});
  }
  const packet=buildEvidencePacket(rows,symbol,timeframe,{
   nowMs:now,
