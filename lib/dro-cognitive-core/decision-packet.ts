@@ -61,7 +61,7 @@ export function evaluateCognitiveDecision(input:{
   evidenceIds:input.packet.records.filter(x=>x.status==='VALID').map(x=>x.id),
   analystCount:input.opinions.filter(x=>!['critic','verifier','consensus'].includes(x.id)).length,
   derivativesPressureGate,
-  governanceStatus:approvedAction!=='NO_TRADE'?'APPROVED':input.proposedAction==='NO_TRADE'?'ABSTAINED':verification.veto||critic.veto?'VETOED':'ABSTAINED',
+  governanceStatus:approvedAction!=='NO_TRADE'?'APPROVED':input.proposedAction==='NO_TRADE'?'ABSTAINED':verification.veto||critic.veto||derivativesPressureGate.vetoesDirectionalProposal?'VETOED':'ABSTAINED',
   abstentionReasons,
  };
 }
