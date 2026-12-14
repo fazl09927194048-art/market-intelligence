@@ -373,7 +373,8 @@ export async function POST(request: NextRequest) {
     const work = (async () => {
       const responseCycle=imageData?{...centralIntelligence,chartVision,imageTradePlan}:centralIntelligence;
       if (message) await persistConversationMessage(sessionUserId, 'user', message).catch(() => false);
-      const analysisPreferences=normalizeAnalysisPreferences(body?.toolContext?.analysisPreferences);\n      const generated = await generateConversationalReply(message, history, responseCycle, chartVision, imageTradePlan, analysisPreferences);
+      const analysisPreferences=normalizeAnalysisPreferences(body?.toolContext?.analysisPreferences);
+      const generated = await generateConversationalReply(message, history, responseCycle, chartVision, imageTradePlan, analysisPreferences);
       const text = generated.text || buildIndependentReply(responseCycle, message, Boolean(imageData), history);
       await persistConversationMessage(sessionUserId, 'assistant', text).catch(() => false);
       return {
