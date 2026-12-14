@@ -4,6 +4,7 @@ import {
   fetchHistoricalFuturesOpenInterest,
   parseHistoricalOpenInterestPoint,
   validateOpenInterestWindow,
+  persistHistoricalFuturesOpenInterest,
 } from '../lib/historical-futures-open-interest';
 
 test('validates USD-M open-interest period, window and latest-month boundary', () => {
@@ -34,6 +35,19 @@ test('parses numeric-string fields and rejects wrong symbol, future or invalid v
   assert.throws(() => parseHistoricalOpenInterestPoint({
     symbol: 'BTCUSDT', timestamp: 2_000, sumOpenInterest: 0, sumOpenInterestValue: 2,
   }, 'BTCUSDT', '15m', 1_000, 2_500, 3_000), /integrity/);
+});
+
+test('open-interest persistence rejects invalid batches before database access',async()=>{
+  const now=Date.now();
+  const valid={symbol:'BTCUSDT',period:'5m',timestamp:now-30_000,sumOpenInterest:10,sumOpenInterestValue:100};
+  await assert.rejects(()=>persistHistoricalFuturesOpenInterest({
+    symbol:'BTCUSDT',period:'5m',startTime:now-120_000,endTime:now-1,
+    points:[{...valid,timestamp:now}],
+  }),/persistence validation/);
+  await assert.rejects(()=>persistHistoricalFuturesOpenInterest({
+    symbol:'BTCUSDT',period:'5m',startTime:now-120_000,endTime:now-1,
+    points:[valid,{...valid,timestamp:now-60_000}],
+  }),/persistence validation/);
 });
 
 test('paginates in timestamp order and exposes Binance no-trade gaps caveat', async () => {
