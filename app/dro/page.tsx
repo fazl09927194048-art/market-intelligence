@@ -89,6 +89,7 @@ export default function DROChatPage() {
     <aside className="dro-side" style={side}>
       <a href="/dro" style={{ color: '#eee', textDecoration: 'none', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 10, padding: 6 }}><span style={{ width: 36, height: 36, borderRadius: 12, display: 'grid', placeItems: 'center', background: '#102017', border: '1px solid #326447', color: '#9df5b9', fontSize: 20 }}>✳</span><span>DRO <small style={{ display: 'block', color: '#8ee8a8', fontSize: 10 }}>OMNIBRAIN</small></span></a>
       <button style={{ ...btn, textAlign: 'left' }} onClick={clear}>＋ {fa ? 'گفت‌وگوی جدید' : 'New chat'}</button>
+      <a href="/dro/data-quality" style={{ ...btn, textDecoration: 'none', textAlign: 'left', display: 'block' }}>◈ {fa ? 'کیفیت داده‌های بازار' : 'Market data quality'}</a>
       <small style={{ color: '#888', padding: 7 }}>{fa ? 'فضای کاری هوشمند' : 'YOUR INTELLIGENCE SPACE'}</small>
       <div style={{ marginTop: 'auto', border: '1px solid #303030', borderRadius: 12, padding: 12, color: '#aaa', fontSize: 12, lineHeight: 1.7 }}><b style={{ color: '#ddd' }}>{fa ? 'مغز چندابزاری DRO' : 'DRO multi-tool brain'}</b><br/>{fa ? 'گفت‌وگو، تحلیل تصویر و زمینه بازار در یک فضای مستقل.' : 'Chat, image analysis and market context in one dedicated workspace.'}</div>
       <a href="/" style={{ ...btn, textDecoration: 'none', textAlign: 'center' }}>{fa ? 'بازگشت به داشبورد' : 'Back to dashboard'}</a>
