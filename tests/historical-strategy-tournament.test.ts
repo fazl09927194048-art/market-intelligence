@@ -117,3 +117,15 @@ test('news strategy requires a positive validation flag, not merely a present fa
   assert.equal(news.status,'BLOCKED_MISSING_EVIDENCE');
   assert.deepEqual(news.missingEvidence,['newsValidated']);
 });
+
+
+test('strategy reports include independent train, validation and test metrics per observed market regime',()=>{
+  const report=runHistoricalStrategyTournament({candles:sampleCandles(),config,now:2_000_000_000_000});
+  const trend=report.results.find(x=>x.strategyId==='trend-following')!;
+  assert.ok(Array.isArray(trend.regimeBreakdown));
+  for(const row of trend.regimeBreakdown){
+    assert.ok(['TREND_UP','TREND_DOWN','SIDEWAYS','HIGH_VOLATILITY','UNKNOWN'].includes(row.regime));
+    assert.equal(row.train.samples+row.validation.samples+row.test.samples,
+      trend.trades.filter(t=>t.regime===row.regime).length);
+  }
+});
