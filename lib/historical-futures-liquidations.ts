@@ -102,7 +102,7 @@ export function parseBinanceLiquidationBatch(raw: unknown, now = Date.now()): Hi
 }
 
 async function ensureSchema(db: Pool) {
-  if (!schemaPromise) schemaPromise = db.query(\`
+  if (!schemaPromise) schemaPromise = db.query(`
     CREATE TABLE IF NOT EXISTS dro_historical_futures_liquidations (
       source_id TEXT NOT NULL, source_version TEXT NOT NULL, symbol TEXT NOT NULL,
       order_id TEXT NOT NULL, event_time BIGINT NOT NULL, trade_time BIGINT NOT NULL,
@@ -116,7 +116,7 @@ async function ensureSchema(db: Pool) {
     );
     CREATE INDEX IF NOT EXISTS dro_historical_futures_liquidations_lookup_idx
       ON dro_historical_futures_liquidations (symbol, trade_time);
-  \`).then(() => undefined).catch(error => { schemaPromise = null; throw error; });
+  `).then(() => undefined).catch(error => { schemaPromise = null; throw error; });
   await schemaPromise;
 }
 
