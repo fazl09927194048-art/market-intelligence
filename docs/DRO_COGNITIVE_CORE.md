@@ -31,8 +31,8 @@ Each specialist declares a stable ID and calculation version; required and optio
 Critic, Verifier and Consensus are governance/meta-roles, not extra independent market votes.
 
 ## Phased implementation
-### Phase A — Evidence foundation
-Typed evidence contract and registry; freshness, null/NaN, symbol, timestamp, bounds and duplicate checks; required-dependency blocking and tests. This foundation is not yet wired into production decision orchestration.
+### Phase A — Evidence foundation (implemented on integration branch)
+Typed evidence contract and registry; explicit provider identity; source-health enum validation; local receipt and source-observation timestamp validation; freshness, null/NaN, symbol, timestamp, bounds and duplicate checks; empty-packet blocking; required-dependency blocking and regression tests. The registry is wired into the main intelligence-cycle decision orchestration on the integration branch; production deployment remains unchanged.
 
 ### Phase B — Market adapters
 Emit source timestamps and provenance per Futures/Spot feed; validate HTTP-200 payloads before marking healthy; add synchronized depth sequence and trade-flow stream health; connect historical funding/OI and liquidation streams.
@@ -63,3 +63,14 @@ The first runtime adapter is now connected to `lib/intelligence-loop.ts`.
 - The governed decision packet is returned as `cognitiveCore` with evidence records, decision, readiness counts and abstention details. It gates the directional trade plan but never submits an order.
 
 This is a conservative first integration. It can increase `NO TRADE` frequency until separate market-data providers, synchronized order-book timestamps, historical OI/funding, verified news and liquidation streams are connected. Do not weaken the gate to make signals appear more often.
+
+
+## Evidence Registry hardening — 14 December 2026
+
+- `providerId` is mandatory. The registry never infers provider independence from endpoint labels.
+- Source health must be one of `healthy`, `degraded` or `down`; unknown values are invalid rather than implicitly healthy.
+- Both source observation time and local receipt time must parse successfully. Invalid receipt time is not replaced with the current clock.
+- Evidence identity and duplicate detection include provider, timeframe and unit so separate provider observations or timeframe-scoped measurements are not collapsed incorrectly.
+- An empty evidence packet is `BLOCKED`, even when the caller supplied no explicit required-key list.
+- RSS rows retain an explicit normalized publisher identity but remain `DEGRADED` until publisher/body verification and corroboration are implemented.
+- Latest regression coverage includes missing provider, invalid health label, malformed receipt time, empty packet and timeframe/unit-aware deduplication.
