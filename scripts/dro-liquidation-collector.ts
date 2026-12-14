@@ -1,5 +1,11 @@
 import { parseCollectorConfig, signLiquidationBatch } from '../lib/dro-liquidation-collector-config';
 
+const MAX_QUEUE = 20_000;
+const MAX_BATCH = 500;
+const FLUSH_MS = 7_000;
+const POST_TIMEOUT_MS = 10_000;
+type BinanceEnvelope = { stream?: string; data?: unknown };
+
 function log(event: string, details: Record<string, unknown> = {}) {
   // Never log tokens, signatures, raw payloads or full request headers.
   process.stdout.write(JSON.stringify({ component: 'dro-liquidation-collector', event, at: new Date().toISOString(), ...details }) + '\n');
