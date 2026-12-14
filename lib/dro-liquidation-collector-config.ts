@@ -30,3 +30,15 @@ export function parseCollectorConfig(env: NodeJS.ProcessEnv): CollectorConfig {
 export function signLiquidationBatch(rawBody: string, secret: string): string {
   return createHmac('sha256', secret).update(rawBody, 'utf8').digest('hex');
 }
+
+/** Returns the original signed API envelope, not only Binance's nested data object. */
+export function unwrapAllowedForceOrderEnvelope(raw: unknown, allowedSymbols: string[]): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const envelope = raw as Record<string, unknown>;
+  if (!envelope.data || typeof envelope.data !== 'object' || Array.isArray(envelope.data)) return null;
+  const data = envelope.data as Record<string, unknown>;
+  if (data.e !== 'forceOrder' || !data.o || typeof data.o !== 'object' || Array.isArray(data.o)) return null;
+  const order = data.o as Record<string, unknown>;
+  const symbol = typeof order.s === 'string' ? order.s.toUpperCase() : '';
+  return allowedSymbols.includes(symbol) ? envelope : null;
+}
