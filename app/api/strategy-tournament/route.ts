@@ -52,6 +52,7 @@ export async function POST(request: Request) {
     const result = await executeStrategyTournament({
       candles,
       now,
+      ingestOutcomes: false,
       config: {
         sourceId: FUTURES_SOURCE_ID,
         symbol,
@@ -65,6 +66,8 @@ export async function POST(request: Request) {
     });
     const compactResults = result.report.results.map(({ trades, ...row }) => ({
       ...row,
+      selectionScore: null,
+      selectionBlockedReason: 'HISTORICAL_FUNDING_COSTS_NOT_INCLUDED',
       tradeCount: trades.length,
       validationTrades: trades.filter(trade => trade.split === 'VALIDATION').length,
       testTrades: trades.filter(trade => trade.split === 'TEST').length,
@@ -74,7 +77,7 @@ export async function POST(request: Request) {
       report: { ...result.report, results: compactResults },
       ingestion: result.ingestion,
       sourceHealth: { 'Persisted Binance USD-M Futures OHLCV': 'healthy' },
-      warnings: [...result.report.warnings, 'Historical Futures funding payments are not included in this OHLCV-only cost model. Results are not fee-complete or ready for live strategy selection.'],
+      warnings: [...result.report.warnings, 'Historical Futures funding payments are not included. Selection scores are suppressed and outcomes are not written to strategy learning memory until the funding-cost model is complete.'],
       liveOrdersCreated: false,
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
