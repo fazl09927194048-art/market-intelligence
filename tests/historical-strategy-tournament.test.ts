@@ -104,3 +104,16 @@ test('partition report accounts for horizon observations purged at boundaries',(
   assert.equal(report.partitions.purgedTrain,9);
   assert.equal(report.partitions.purgedValidation,9);
 });
+
+
+test('news strategy requires a positive validation flag, not merely a present false value',()=>{
+  const candles=sampleCandles();
+  const evidence=candles.map(row=>({
+    openTime:row.openTime,sourceId:'verified-news-feed',observedAt:row.closeTime-1000,
+    receivedAt:row.closeTime+1000,validated:true as const,newsDirection:'BULLISH' as const,newsValidated:false
+  }));
+  const report=runHistoricalStrategyTournament({candles,config,evidence,now:2_000_000_000_000});
+  const news=report.results.find(x=>x.strategyId==='news-event-filter')!;
+  assert.equal(news.status,'BLOCKED_MISSING_EVIDENCE');
+  assert.deepEqual(news.missingEvidence,['newsValidated']);
+});
