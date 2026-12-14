@@ -138,13 +138,13 @@ export async function fetchHistoricalFuturesFunding(input: {
 export async function persistHistoricalFuturesFunding(input: {
   symbol: string; startTime: number; endTime: number; events: HistoricalFundingEvent[];
 }) {
-  const symbol = input.symbol.trim().toUpperCase();
-  if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !Number.isSafeInteger(input.startTime) ||
-      !Number.isSafeInteger(input.endTime) || input.startTime < 0 || input.endTime < input.startTime ||
-      input.events.some((event, index) => event.symbol !== symbol || !Number.isSafeInteger(event.fundingTime) ||
-        (index > 0 && event.fundingTime <= input.events[index - 1].fundingTime) || event.fundingTime < input.startTime ||
-        event.fundingTime > input.endTime || !Number.isFinite(event.fundingRate) ||
-        Math.abs(event.fundingRate) > MAX_ABS_FUNDING_RATE || !Number.isFinite(event.markPrice) || event.markPrice <= 0)) {
+  const window = validateFundingWindow({ ...input, now: Date.now() });
+  const symbol = window.symbol;
+  if (input.events.some((event, index) => event.symbol !== symbol || !Number.isSafeInteger(event.fundingTime) ||
+      (index > 0 && event.fundingTime <= input.events[index - 1].fundingTime) ||
+      event.fundingTime < window.startTime || event.fundingTime > window.endTime ||
+      !Number.isFinite(event.fundingRate) || Math.abs(event.fundingRate) > MAX_ABS_FUNDING_RATE ||
+      !Number.isFinite(event.markPrice) || event.markPrice <= 0)) {
     throw new Error('Funding archive batch failed persistence validation.');
   }
   const db = database();
@@ -177,7 +177,7 @@ export async function persistHistoricalFuturesFunding(input: {
       'INSERT INTO dro_historical_futures_funding_coverage (source_id,symbol,start_time,end_time,source_version)' +
       ' VALUES ($1,$2,$3,$4,$5) ON CONFLICT (source_id,symbol,start_time,end_time)' +
       ' DO UPDATE SET source_version=EXCLUDED.source_version,ingested_at=NOW()',
-      [FUNDING_SOURCE_ID, symbol, input.startTime, input.endTime, SOURCE_VERSION],
+      [FUNDING_SOURCE_ID, symbol, window.startTime, window.endTime, SOURCE_VERSION],
     );
     await client.query('COMMIT');
     return { configured: true, persisted };
