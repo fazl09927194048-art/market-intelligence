@@ -44,6 +44,12 @@ test('synchronized candle flow rejects stale, forming, gapped and invalid bars',
   assert.equal(deriveSynchronizedCandleFlow(invalid, now), null);
 });
 
+test('synchronized candle flow rejects bars whose close boundary does not match a 5m interval', () => {
+  const malformed = candles();
+  malformed[1] = { ...malformed[1], closeTime: malformed[1].closeTime - 1 };
+  assert.equal(deriveSynchronizedCandleFlow(malformed, now), null);
+});
+
 test('synchronized candle flow rejects zero sell flow and insufficient samples', () => {
   const allBuy = candles().map(x => ({ ...x, takerBuyQuoteVolume: x.quoteVolume }));
   assert.equal(deriveSynchronizedCandleFlow(allBuy, now), null);
