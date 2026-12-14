@@ -9,7 +9,7 @@ const base:StrategyContext={
  multiTimeframeConflict:false,scenarioDirection:'LONG',riskScore:12,
 };
 
-test('router compares a broad strategy library and selects an evidence-ready contextual match',()=>{
+test('router exposes the expanded library and selects an evidence-ready contextual archetype',()=>{
  const result=selectAdaptiveStrategy({context:base,symbol:'BTCUSDT',interval:'15m'});
  assert.equal(result.version,'dro-adaptive-strategy-router-v1');
  assert.equal(result.status,'SELECTED');
@@ -19,6 +19,11 @@ test('router compares a broad strategy library and selects an evidence-ready con
  assert.equal(result.selected!.direction,'LONG');
  assert.ok(result.selected!.fitScore>=55);
  assert.equal(result.policy.testSetMayInfluenceSelection,false);
+ assert.equal(result.strategyLibrary.totalBlueprints,512);
+ assert.equal(result.strategyLibrary.archetypes,16);
+ assert.equal(result.strategyLibrary.supportedArchetypes,12);
+ assert.equal(result.strategyLibrary.researchOnlyArchetypes,4);
+ assert.equal(result.strategyLibrary.variantSelection,'PENDING_VARIANT_BACKTEST');
 });
 
 test('missing strategy-specific evidence blocks strategies rather than fabricating readiness',()=>{
