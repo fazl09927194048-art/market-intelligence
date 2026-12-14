@@ -197,10 +197,7 @@ async function loadOkx(symbol: string, bar: string, now: number): Promise<Indepe
  * Fetches independent venue candles for cross-venue validation only.
  * These USD-quoted Spot observations are never substituted for Futures execution prices.
  */
-export async function getIndependentVenueSnapshots(symbol: string, timeframe: string, nowMs = Date.now()): Promise<{
-  coinbase: IndependentVenueSnapshot;
-  kraken: IndependentVenueSnapshot;
-}> {
+export async function getIndependentVenueSnapshots(symbol: string, timeframe: string, nowMs = Date.now()): Promise<Record<IndependentVenue, IndependentVenueSnapshot>> {
   const cacheKey = safeSymbol(symbol) + ':' + timeframe;
   const cached = snapshotCache.get(cacheKey);
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
@@ -218,10 +215,7 @@ export async function getIndependentVenueSnapshots(symbol: string, timeframe: st
   return request;
 }
 
-async function loadIndependentSnapshots(symbol: string, timeframe: string, nowMs: number): Promise<{
-  coinbase: IndependentVenueSnapshot;
-  kraken: IndependentVenueSnapshot;
-}> {
+async function loadIndependentSnapshots(symbol: string, timeframe: string, nowMs: number): Promise<Record<IndependentVenue, IndependentVenueSnapshot>> {
   const granularity = GRANULARITY[timeframe];
   if (!granularity) {
     const failed = (providerId: IndependentVenue, source: string): IndependentVenueSnapshot => ({
