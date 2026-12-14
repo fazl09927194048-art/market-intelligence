@@ -73,7 +73,7 @@ export function analyzeDerivativesPressure(input: DerivativesPressureInput): Der
   if (matchingOi.length >= 2) {
     const first = matchingOi[0];
     const last = matchingOi[matchingOi.length - 1];
-    if (last.timestamp > first.timestamp && last.sumOpenInterest > 0) {
+    if (last.timestamp > first.timestamp && last.timestamp - first.timestamp <= 15 * 60_000 && last.sumOpenInterest > 0) {
       openInterestChangePct = ((last.sumOpenInterest - first.sumOpenInterest) / first.sumOpenInterest) * 100;
       evidence.push('Open interest changed ' + openInterestChangePct.toFixed(2) + '% across the available recent 5m samples.');
     }
@@ -92,13 +92,15 @@ export function analyzeDerivativesPressure(input: DerivativesPressureInput): Der
   const collectorFresh = input.collector.connected &&
     Number.isSafeInteger(input.collector.lastHeartbeatAt) &&
     now - input.collector.lastHeartbeatAt >= 0 && now - input.collector.lastHeartbeatAt <= 90_000 &&
-    input.collector.queueDepth >= 0 && input.collector.queueDepth < 15_000;
+    Number.isSafeInteger(input.collector.queueDepth) && input.collector.queueDepth >= 0 && input.collector.queueDepth < 15_000 &&
+    Number.isSafeInteger(input.collector.receivedEvents) && input.collector.receivedEvents >= 0;
   if (!collectorFresh) {
     missingEvidence.push('A connected collector with a fresh heartbeat and a controlled queue.');
     warnings.push('Liquidation collector health is stale, disconnected or backlogged.');
   }
   const matchingLiquidations = input.liquidations.filter(x => x.symbol === symbol &&
     Number.isSafeInteger(x.tradeTime) && x.tradeTime <= now && now - x.tradeTime <= 30 * 60_000 &&
+    (x.liquidationSide === 'LONG' || x.liquidationSide === 'SHORT') &&
     finite(x.lastFillNotional) && x.lastFillNotional > 0);
   let longLiquidationNotional = 0;
   let shortLiquidationNotional = 0;
@@ -109,7 +111,9 @@ export function analyzeDerivativesPressure(input: DerivativesPressureInput): Der
   const liquidationTotal = longLiquidationNotional + shortLiquidationNotional;
   const liquidationImbalance = liquidationTotal > 0
     ? (shortLiquidationNotional - longLiquidationNotional) / liquidationTotal : null;
-  if (!collectorFresh || !input.collector.lastEventAt || now - input.collector.lastEventAt > 30 * 60_000 || liquidationTotal <= 0) {
+  const lastEventFresh = Number.isSafeInteger(input.collector.lastEventAt) && input.collector.lastEventAt !== null &&
+    input.collector.lastEventAt <= now && now - input.collector.lastEventAt <= 30 * 60_000;
+  if (!collectorFresh || !lastEventFresh || liquidationTotal <= 0) {
     warnings.push('Liquidation observations are incomplete snapshots; missing events cannot be interpreted as zero liquidation activity.');
     missingEvidence.push('Recent liquidation snapshots for this symbol; no-event windows are not proof of no liquidations.');
   } else {
