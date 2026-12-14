@@ -1,0 +1,98 @@
+import { NextResponse } from 'next/server';
+import { checkLearningWriteAccess } from '@/lib/learning-auth';
+import { consumeRateLimit, tooLarge } from '@/lib/request-guard';
+import { loadStoredHistoricalFuturesCandles } from '@/lib/historical-futures-data';
+import { runStrategyVariantWalkForward } from '@/lib/dro-cognitive-core/strategy-variant-walk-forward';
+
+export const dynamic = 'force-dynamic';
+export const runtime = 'nodejs';
+
+const INTERVALS = new Set(['1m','3m','5m','15m','30m','1h','2h','4h','6h','8h','12h','1d','3d','1w','1M']);
+
+export async function POST(request: Request) {
+  const access = checkLearningWriteAccess(request);
+  if (!access.allowed) return NextResponse.json(
+    { ok: false, error: access.configured ? 'Unauthorized' : 'Learning write token is not configured.' },
+    { status: access.configured ? 401 : 503, headers: { 'Cache-Control': 'no-store' } },
+  );
+  const guard = consumeRateLimit(request, 'strategy-variant-walk-forward', 2);
+  if (!guard.allowed) return NextResponse.json(
+    { ok: false, error: 'Variant walk-forward rate limit reached.', retryAfter: guard.retryAfter },
+    { status: 429, headers: { 'Cache-Control': 'no-store', 'Retry-After': String(guard.retryAfter) } },
+  );
+  if (tooLarge(request, 4_096)) return NextResponse.json(
+    { ok: false, error: 'Request body is too large.' },
+    { status: 413, headers: { 'Cache-Control': 'no-store' } },
+  );
+  if (!process.env.DATABASE_URL) return NextResponse.json(
+    { ok: false, error: 'Persistent historical Futures storage is required. Configure DATABASE_URL and ingest history first.' },
+    { status: 503, headers: { 'Cache-Control': 'no-store' } },
+  );
+
+  try {
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).byteLength > 4_096) return NextResponse.json(
+      { ok: false, error: 'Request body is too large.' }, { status: 413, headers: { 'Cache-Control': 'no-store' } },
+    );
+    const body = JSON.parse(raw) as { symbol?: unknown; interval?: unknown; limit?: unknown; horizonBars?: unknown };
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json(
+      { ok: false, error: 'A JSON object is required.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+    const symbol = String(body.symbol ?? 'BTCUSDT').trim().toUpperCase();
+    const interval = String(body.interval ?? '15m');
+    const limit = Number(body.limit ?? 5_000);
+    const horizonBars = Number(body.horizonBars ?? 12);
+    if (!/^[A-Z0-9]{2,20}$/.test(symbol)) return NextResponse.json(
+      { ok: false, error: 'Invalid Futures symbol.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+    if (!INTERVALS.has(interval)) return NextResponse.json(
+      { ok: false, error: 'Unsupported Futures interval.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+    if (!Number.isSafeInteger(limit) || limit < 180 || limit > 10_000) return NextResponse.json(
+      { ok: false, error: 'Limit must be an integer between 180 and 10000 candles.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+    if (!Number.isSafeInteger(horizonBars) || horizonBars < 2 || horizonBars > 100) return NextResponse.json(
+      { ok: false, error: 'horizonBars must be an integer between 2 and 100.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
+
+    const now = Date.now();
+    const stored = await loadStoredHistoricalFuturesCandles({ symbol, interval, limit, now });
+    if (!stored.configured) return NextResponse.json(
+      { ok: false, error: 'Historical Futures database is unavailable.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
+    if (stored.candles.length < 180) return NextResponse.json(
+      { ok: false, error: 'At least 180 persisted, fully closed Futures candles are required.', receivedCandles: stored.candles.length },
+      { status: 422, headers: { 'Cache-Control': 'no-store' } },
+    );
+    const candles = stored.candles.map(({ quoteVolume: _quoteVolume, trades: _trades,
+      takerBuyBaseVolume: _takerBuyBaseVolume, takerBuyQuoteVolume: _takerBuyQuoteVolume, ...candle }) => candle);
+    const report = runStrategyVariantWalkForward({
+      candles,
+      now,
+      config: {
+        sourceId: 'binance-usdm-futures',
+        symbol,
+        interval,
+        horizonBars,
+        minimumValidationSamples: 30,
+        feeBpsPerSide: 5,
+        slippageBpsPerSide: 2,
+      },
+    });
+    return NextResponse.json({
+      ok: true,
+      report,
+      sourceHealth: { 'Persisted Binance USD-M Futures OHLCV': 'healthy' },
+      liveOrdersCreated: false,
+      selectionEnabled: false,
+      selectionBlockedReason: 'HISTORICAL_FUNDING_COSTS_NOT_INCLUDED',
+    }, { headers: { 'Cache-Control': 'no-store' } });
+  } catch (error) {
+    const malformedJson = error instanceof SyntaxError;
+    return NextResponse.json(
+      { ok: false, error: malformedJson ? 'Malformed JSON request body.' :
+        error instanceof Error ? error.message : 'Variant walk-forward evaluation failed safely. No exchange order was submitted.' },
+      { status: malformedJson ? 400 : 503, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+}
