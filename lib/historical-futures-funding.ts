@@ -141,7 +141,8 @@ export async function persistHistoricalFuturesFunding(input: {
   const symbol = input.symbol.trim().toUpperCase();
   if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !Number.isSafeInteger(input.startTime) ||
       !Number.isSafeInteger(input.endTime) || input.startTime < 0 || input.endTime < input.startTime ||
-      input.events.some(event => event.symbol !== symbol || event.fundingTime < input.startTime ||
+      input.events.some((event, index) => event.symbol !== symbol || !Number.isSafeInteger(event.fundingTime) ||
+        (index > 0 && event.fundingTime <= input.events[index - 1].fundingTime) || event.fundingTime < input.startTime ||
         event.fundingTime > input.endTime || !Number.isFinite(event.fundingRate) ||
         Math.abs(event.fundingRate) > MAX_ABS_FUNDING_RATE || !Number.isFinite(event.markPrice) || event.markPrice <= 0)) {
     throw new Error('Funding archive batch failed persistence validation.');
