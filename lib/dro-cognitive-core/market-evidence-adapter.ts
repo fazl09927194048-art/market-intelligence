@@ -5,6 +5,7 @@ import type { EvidenceInput, EvidencePacket } from './evidence-registry';
 import type { AnalystOpinion } from '../analyst-brain';
 import { getAnalystContract } from './analyst-contracts';
 import { buildEvidencePacket } from './evidence-registry';
+import type { DerivativesPressureSnapshot } from './derivatives-pressure-service';
 
 function health(value:'healthy'|'degraded'|'down'|undefined):'healthy'|'degraded'|'down' {
  return value==='healthy'||value==='degraded'||value==='down'?value:'down';
@@ -26,6 +27,7 @@ export function buildMarketEvidencePacket(input:{
  symbol:string;
  timeframe:string;
  nowMs?:number;
+ derivativesPressure?:DerivativesPressureSnapshot|null;
 }):EvidencePacket {
  const {data,symbol,timeframe}=input, now=input.nowMs??Date.now();
  const rows:EvidenceInput[]=[];
@@ -61,6 +63,29 @@ export function buildMarketEvidencePacket(input:{
    });
   }
  }
+ const derivatives = input.derivativesPressure;
+ if (derivatives && derivatives.report.symbol === symbol.trim().toUpperCase()) {
+  const observations = derivatives.evidenceObservations;
+  const report = derivatives.report;
+  if (observations.openInterestAt !== null && report.metrics.openInterestChangePct !== null) {
+   rows.push({key:'futures.open_interest_history',source:'binance-usdm-open-interest-statistics',providerId:'binance',symbol,
+    observedAt:observations.openInterestAt,receivedAt:derivatives.generatedAt,
+    value:{changePct:report.metrics.openInterestChangePct,points:derivatives.coverage.openInterest.points,period:'5m'},
+    unit:'percent_change',sourceStatus:'healthy',provenance:['Persisted Binance USD-M historical open-interest observations','Complete ingestion receipt window required']});
+  }
+  if (observations.fundingAt !== null && report.metrics.fundingRate !== null) {
+   rows.push({key:'futures.funding',source:'binance-usdm-funding-history',providerId:'binance',symbol,
+    observedAt:observations.fundingAt,receivedAt:derivatives.generatedAt,
+    value:{rate:report.metrics.fundingRate,ratePercent:report.metrics.fundingPercent,events:derivatives.coverage.funding.events},
+    unit:'funding_rate',sourceStatus:'healthy',provenance:['Persisted Binance USD-M funding history','Complete 24-hour ingestion receipt window required']});
+  }
+  if (observations.liquidationAt !== null && derivatives.sourceHealth.liquidationStream === 'HEALTHY' && derivatives.coverage.liquidations.observedEvents > 0) {
+   rows.push({key:'futures.liquidations',source:'binance-usdm-force-order-snapshots',providerId:'binance',symbol,
+    observedAt:observations.liquidationAt,receivedAt:derivatives.generatedAt,
+    value:{observedEvents:derivatives.coverage.liquidations.observedEvents,longNotional:report.metrics.longLiquidationNotional,shortNotional:report.metrics.shortLiquidationNotional,coverage:'THROTTLED_SNAPSHOTS'},
+    unit:'quote_notional_snapshot',sourceStatus:'healthy',provenance:['Persisted Binance forceOrder liquidation snapshots','Throttled snapshots; not complete historical coverage','Healthy per-symbol collector heartbeat']});
+  }
+ }
  const newsHealth=input.news.length?'healthy':'down';
  for(const item of input.news.slice(0,30)){
   const published=Date.parse(item.publishedAt);
@@ -70,7 +95,7 @@ export function buildMarketEvidencePacket(input:{
  }
  const packet=buildEvidencePacket(rows,symbol,timeframe,{
   nowMs:now,
-  maxAgeMsByKey:{'futures.ohlcv':Math.max(180_000,Number(input.technical?.confidence??0)*0+180_000),'futures.volume':180_000,'futures.trades':30_000,'news.verified':7_200_000,'cross_venue.ohlcv':180_000},
+  maxAgeMsByKey:{'futures.ohlcv':Math.max(180_000,Number(input.technical?.confidence??0)*0+180_000),'futures.volume':180_000,'futures.trades':30_000,'news.verified':7_200_000,'cross_venue.ohlcv':180_000,'futures.open_interest_history':600_000,'futures.funding':600_000,'futures.liquidations':900_000},
  });
  return packet;
 }
