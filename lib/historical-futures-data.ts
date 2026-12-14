@@ -1,0 +1,221 @@
+import { Pool } from 'pg';
+
+export type HistoricalFuturesCandle = {
+  openTime: number;
+  closeTime: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  quoteVolume: number;
+  trades: number;
+  takerBuyBaseVolume: number;
+  takerBuyQuoteVolume: number;
+};
+
+export const FUTURES_SOURCE_ID = 'binance-usdm-futures';
+const SOURCE_VERSION = 'binance-fapi-klines-v1';
+const MAX_CANDLES_PER_INGEST = 10_000;
+const PAGE_SIZE = 1_000;
+const FETCH_TIMEOUT_MS = 8_000;
+const INTERVALS = new Set(['1m','3m','5m','15m','30m','1h','2h','4h','6h','8h','12h','1d','3d','1w','1M']);
+
+let pool: Pool | null = null;
+let schemaPromise: Promise<void> | null = null;
+
+function database(): Pool | null {
+  if (!process.env.DATABASE_URL) return null;
+  if (!pool) pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max: 3,
+    idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: 5_000,
+    ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false },
+  });
+  return pool;
+}
+
+function numeric(value: unknown): number | null {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function futuresIntervalMs(interval: string): number | null {
+  const match = interval.match(/^(\d+)(m|h|d|w|M)$/);
+  if (!match || !INTERVALS.has(interval)) return null;
+  const amount = Number(match[1]);
+  return amount * (match[2] === 'm' ? 60_000 : match[2] === 'h' ? 3_600_000 : match[2] === 'd' ? 86_400_000 : match[2] === 'w' ? 604_800_000 : 2_592_000_000);
+}
+
+export function parseHistoricalFuturesKline(row: unknown, now = Date.now()): HistoricalFuturesCandle | null {
+  if (!Array.isArray(row) || row.length < 11) throw new Error('Malformed Binance Futures kline row.');
+  const values = row.slice(0, 11).map(numeric);
+  if (values.some(value => value === null)) throw new Error('Non-numeric Binance Futures kline field.');
+  const [openTime, open, high, low, close, volume, closeTime, quoteVolume, trades, takerBuyBaseVolume, takerBuyQuoteVolume] = values as number[];
+  if (!Number.isSafeInteger(openTime) || !Number.isSafeInteger(closeTime) || !Number.isSafeInteger(trades) ||
+      openTime < 0 || closeTime <= openTime || trades < 0 ||
+      ![open, high, low, close].every(value => value > 0) ||
+      ![volume, quoteVolume, takerBuyBaseVolume, takerBuyQuoteVolume].every(value => value >= 0) ||
+      high < Math.max(open, close) || low > Math.min(open, close) || high < low ||
+      takerBuyBaseVolume > volume + 1e-10 || takerBuyQuoteVolume > quoteVolume + 1e-8) {
+    throw new Error('Binance Futures kline violates OHLCV invariants.');
+  }
+  // An exchange response may include the currently forming candle; never persist it.
+  if (closeTime >= now) return null;
+  return { openTime, closeTime, open, high, low, close, volume, quoteVolume, trades, takerBuyBaseVolume, takerBuyQuoteVolume };
+}
+
+export function validateHistoricalFuturesWindow(input: {
+  symbol: string; interval: string; startTime: number; endTime: number; now?: number;
+}) {
+  const symbol = input.symbol.trim().toUpperCase();
+  const interval = input.interval;
+  const duration = futuresIntervalMs(interval);
+  const now = input.now ?? Date.now();
+  if (!/^[A-Z0-9]{2,20}$/.test(symbol)) throw new Error('Invalid Futures symbol.');
+  if (!duration) throw new Error('Unsupported Futures interval.');
+  if (![input.startTime, input.endTime, now].every(Number.isSafeInteger) ||
+      input.startTime < 0 || input.endTime < input.startTime || input.endTime >= now) {
+    throw new Error('Historical time range must be valid and end before the current time.');
+  }
+  if (interval === '1M') {
+    const date = new Date(input.startTime);
+    if (date.getUTCDate() !== 1 || date.getUTCHours() || date.getUTCMinutes() || date.getUTCSeconds() || date.getUTCMilliseconds()) {
+      throw new Error('Monthly history must start at a UTC month boundary.');
+    }
+  } else if (input.startTime % duration !== 0) {
+    throw new Error('Historical start time must align to the UTC candle boundary.');
+  }
+  const estimated = Math.ceil((input.endTime - input.startTime + 1) / duration);
+  if (estimated > MAX_CANDLES_PER_INGEST + 2) throw new Error(`Historical request exceeds the ${MAX_CANDLES_PER_INGEST}-candle limit.`);
+  return { symbol, interval, duration, now };
+}
+
+async function ensureSchema(db: Pool) {
+  if (!schemaPromise) schemaPromise = db.query(`
+    CREATE TABLE IF NOT EXISTS dro_historical_futures_candles (
+      source_id TEXT NOT NULL,
+      source_version TEXT NOT NULL,
+      market_type TEXT NOT NULL CHECK (market_type = 'FUTURES'),
+      symbol TEXT NOT NULL,
+      interval TEXT NOT NULL,
+      open_time BIGINT NOT NULL,
+      close_time BIGINT NOT NULL,
+      open_price DOUBLE PRECISION NOT NULL,
+      high_price DOUBLE PRECISION NOT NULL,
+      low_price DOUBLE PRECISION NOT NULL,
+      close_price DOUBLE PRECISION NOT NULL,
+      base_volume DOUBLE PRECISION NOT NULL,
+      quote_volume DOUBLE PRECISION NOT NULL,
+      trade_count INTEGER NOT NULL,
+      taker_buy_base_volume DOUBLE PRECISION NOT NULL,
+      taker_buy_quote_volume DOUBLE PRECISION NOT NULL,
+      ingested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (source_id, symbol, interval, open_time)
+    );
+    CREATE INDEX IF NOT EXISTS dro_historical_futures_lookup_idx
+      ON dro_historical_futures_candles (symbol, interval, open_time DESC);
+  `).then(() => undefined).catch(error => { schemaPromise = null; throw error; });
+  await schemaPromise;
+}
+
+export async function fetchHistoricalFuturesCandles(input: {
+  symbol: string; interval: string; startTime: number; endTime: number; now?: number;
+  fetcher?: typeof fetch;
+}) {
+  const validated = validateHistoricalFuturesWindow(input);
+  const fetcher = input.fetcher ?? fetch;
+  const collected: HistoricalFuturesCandle[] = [];
+  let cursor = input.startTime;
+  while (cursor <= input.endTime && collected.length < MAX_CANDLES_PER_INGEST) {
+    const url = new URL('https://fapi.binance.com/fapi/v1/klines');
+    url.searchParams.set('symbol', validated.symbol);
+    url.searchParams.set('interval', validated.interval);
+    url.searchParams.set('startTime', String(cursor));
+    url.searchParams.set('endTime', String(input.endTime));
+    url.searchParams.set('limit', String(PAGE_SIZE));
+    const response = await fetcher(url, { cache: 'no-store', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: 'application/json' } });
+    if (!response.ok) throw new Error(`Binance Futures history returned HTTP ${response.status}.`);
+    const rows: unknown = await response.json();
+    if (!Array.isArray(rows)) throw new Error('Binance Futures history response is not an array.');
+    if (rows.length === 0) break;
+    let lastRawCloseTime = cursor - 1;
+    for (const raw of rows) {
+      if (!Array.isArray(raw) || !Number.isSafeInteger(numeric(raw[0])) || !Number.isSafeInteger(numeric(raw[6]))) {
+        throw new Error('Binance Futures history contains an invalid timestamp.');
+      }
+      const openTime = Number(raw[0]);
+      const closeTime = Number(raw[6]);
+      if (openTime < cursor || openTime > input.endTime || closeTime <= openTime || closeTime < lastRawCloseTime) {
+        throw new Error('Binance Futures history is unordered or outside the requested window.');
+      }
+      lastRawCloseTime = closeTime;
+      const candle = parseHistoricalFuturesKline(raw, validated.now);
+      if (candle) {
+        const previous = collected[collected.length - 1];
+        if (previous && candle.openTime !== previous.closeTime + 1) {
+          throw new Error('Binance Futures history contains a gap or overlap; no partial history was stored.');
+        }
+        collected.push(candle);
+        if (collected.length > MAX_CANDLES_PER_INGEST) throw new Error('Historical candle cap exceeded.');
+      }
+    }
+    const next = lastRawCloseTime + 1;
+    if (next <= cursor || rows.length < PAGE_SIZE || lastRawCloseTime >= input.endTime) break;
+    cursor = next;
+  }
+  return { ...validated, candles: collected, sourceId: FUTURES_SOURCE_ID, sourceVersion: SOURCE_VERSION };
+}
+
+export async function persistHistoricalFuturesCandles(input: {
+  symbol: string; interval: string; candles: HistoricalFuturesCandle[];
+}) {
+  const db = database();
+  if (!db) return { configured: false, persisted: 0 };
+  if (input.candles.length === 0) return { configured: true, persisted: 0 };
+  await ensureSchema(db);
+  const client = await db.connect();
+  let persisted = 0;
+  try {
+    await client.query('BEGIN');
+    for (let offset = 0; offset < input.candles.length; offset += 250) {
+      const batch = input.candles.slice(offset, offset + 250);
+      const values: unknown[] = [];
+      const rows = batch.map((candle, index) => {
+        const base = index * 16;
+        values.push(FUTURES_SOURCE_ID, SOURCE_VERSION, 'FUTURES', input.symbol, input.interval,
+          candle.openTime, candle.closeTime, candle.open, candle.high, candle.low, candle.close,
+          candle.volume, candle.quoteVolume, candle.trades, candle.takerBuyBaseVolume, candle.takerBuyQuoteVolume);
+        return `(${Array.from({ length: 16 }, (_, field) => `$${base + field + 1}`).join(',')})`;
+      });
+      const result = await client.query(`
+        INSERT INTO dro_historical_futures_candles
+        (source_id,source_version,market_type,symbol,interval,open_time,close_time,open_price,high_price,low_price,close_price,base_volume,quote_volume,trade_count,taker_buy_base_volume,taker_buy_quote_volume)
+        VALUES ${rows.join(',')}
+        ON CONFLICT (source_id,symbol,interval,open_time) DO UPDATE SET
+          source_version=EXCLUDED.source_version,close_time=EXCLUDED.close_time,
+          open_price=EXCLUDED.open_price,high_price=EXCLUDED.high_price,low_price=EXCLUDED.low_price,
+          close_price=EXCLUDED.close_price,base_volume=EXCLUDED.base_volume,quote_volume=EXCLUDED.quote_volume,
+          trade_count=EXCLUDED.trade_count,taker_buy_base_volume=EXCLUDED.taker_buy_base_volume,
+          taker_buy_quote_volume=EXCLUDED.taker_buy_quote_volume,ingested_at=NOW()
+        WHERE (dro_historical_futures_candles.close_time,dro_historical_futures_candles.open_price,
+          dro_historical_futures_candles.high_price,dro_historical_futures_candles.low_price,
+          dro_historical_futures_candles.close_price,dro_historical_futures_candles.base_volume,
+          dro_historical_futures_candles.quote_volume,dro_historical_futures_candles.trade_count,
+          dro_historical_futures_candles.taker_buy_base_volume,dro_historical_futures_candles.taker_buy_quote_volume)
+        IS DISTINCT FROM (EXCLUDED.close_time,EXCLUDED.open_price,EXCLUDED.high_price,EXCLUDED.low_price,
+          EXCLUDED.close_price,EXCLUDED.base_volume,EXCLUDED.quote_volume,EXCLUDED.trade_count,
+          EXCLUDED.taker_buy_base_volume,EXCLUDED.taker_buy_quote_volume)
+      `, values);
+      persisted += result.rowCount ?? 0;
+    }
+    await client.query('COMMIT');
+    return { configured: true, persisted };
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
