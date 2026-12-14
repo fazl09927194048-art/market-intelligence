@@ -1,3 +1,4 @@
+import { DRO_STRATEGY_LIBRARY, DRO_STRATEGY_LIBRARY_SIZE } from './strategy-library';
 /**
  * Context-aware strategy router. Selection is advisory and paper-only:
  * it never places orders, invents missing evidence, or treats a fit score as win probability.
@@ -56,6 +57,7 @@ export type StrategySelection = {
   marketContext: { regime: string; trend: string; volatilityHigh: boolean; riskScore: number; multiTimeframeConflict: boolean };
   abstentionReasons: string[];
   policy: { minimumFitScore: number; minimumSamplesForHistory: number; maxHistoryWeight: number; testSetMayInfluenceSelection: false };
+  strategyLibrary: { version: 'dro-strategy-library-v1'; totalBlueprints: number; archetypes: number; supportedArchetypes: number; researchOnlyArchetypes: number; variantSelection: 'PENDING_VARIANT_BACKTEST' };
 };
 type Definition = {
   id: string; name: string; family: string;
@@ -111,5 +113,5 @@ export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:str
  if(c.multiTimeframeConflict)abstentionReasons.push('Multi-timeframe conflict blocks directional strategy selection.');
  const selected=eligible[0]??null;
  const blocked=abstentionReasons.length>0;
- return {version:'dro-adaptive-strategy-router-v1',status:blocked?'NO_TRADE':selected?'SELECTED':'NO_STRATEGY',selected:blocked?null:selected,candidates,marketContext:{regime:c.regime,trend:c.trend,volatilityHigh:c.volatilityHigh,riskScore:c.riskScore,multiTimeframeConflict:c.multiTimeframeConflict},abstentionReasons,policy:{minimumFitScore,minimumSamplesForHistory:30,maxHistoryWeight:.4,testSetMayInfluenceSelection:false}};
+ return {version:'dro-adaptive-strategy-router-v1',status:blocked?'NO_TRADE':selected?'SELECTED':'NO_STRATEGY',selected:blocked?null:selected,candidates,marketContext:{regime:c.regime,trend:c.trend,volatilityHigh:c.volatilityHigh,riskScore:c.riskScore,multiTimeframeConflict:c.multiTimeframeConflict},abstentionReasons,policy:{minimumFitScore,minimumSamplesForHistory:30,maxHistoryWeight:.4,testSetMayInfluenceSelection:false},strategyLibrary:{version:'dro-strategy-library-v1',totalBlueprints:DRO_STRATEGY_LIBRARY_SIZE,archetypes:new Set(DRO_STRATEGY_LIBRARY.map(x=>x.family)).size,supportedArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='SUPPORTED_FAMILY').map(x=>x.family)).size,researchOnlyArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='RESEARCH_ONLY').map(x=>x.family)).size,variantSelection:'PENDING_VARIANT_BACKTEST'}};
 }
