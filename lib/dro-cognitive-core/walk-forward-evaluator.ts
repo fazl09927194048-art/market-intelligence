@@ -82,7 +82,9 @@ export function evaluateHypothesisPath(
       return invalid('History contains overlapping candles.');
   }
   const path = sorted.filter(c => c.openTime >= h.predictionAt && c.closeTime <= horizonEnd && c.closeTime <= now);
-  if (!path.length || path[path.length-1].closeTime < horizonEnd)
+  if (!path.length || path[0].openTime !== h.predictionAt)
+    return { ...invalid('A candle must start exactly at prediction time; partial pre-prediction candle data is excluded.'), status: 'INCOMPLETE' };
+  if (path[path.length-1].closeTime < horizonEnd)
     return { ...invalid('Closed candle history does not cover the complete prediction horizon.'), status: 'INCOMPLETE' };
   const duration = path[0].closeTime - path[0].openTime;
   if (!Number.isFinite(duration) || duration <= 0) return invalid('Candle duration is invalid.');
