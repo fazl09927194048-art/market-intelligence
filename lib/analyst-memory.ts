@@ -1,5 +1,6 @@
 import type { AnalystOpinion } from './analyst-brain';
 import { evaluateDirectionalForecastPath, type EvaluationCandle } from './dro-cognitive-core/walk-forward-evaluator';
+import { buildStrategyCompetitionReport, toStrategyTrackRecords, type StrategyOutcomeSplit } from './dro-cognitive-core/strategy-competition';
 
 export type MemoryKind = 'OBSERVATION' | 'PREDICTION' | 'OUTCOME' | 'LESSON' | 'CONFLICT' | 'FACT';
 export type AnalystOutcome = 'WIN' | 'LOSS' | 'INVALIDATED' | 'OPEN';
@@ -101,3 +102,36 @@ export function getAnalystProfile(id:string):AnalystProfile{const mine=records.f
 async function persistProfile(id:string){try{const m=await import('./persistent-memory');await m.persistProfile(getAnalystProfile(id));}catch{/* optional persistence */}}
 export function getAllAnalystProfiles(ids:string[]){return ids.map(getAnalystProfile);}
 export function buildMemoryContext(id:string,query='',symbol?:string,regime?:string,interval?:string){return{profile:getAnalystProfile(id),memories:query?retrieveRelevantMemories(id,query,symbol,regime,12):getAnalystMemory(id,12),effectiveWeight:getAdaptiveAnalystWeight(id,regime,symbol,interval)};}
+
+/**
+ * Records a strategy-tagged, already-matured paper/backtest outcome.
+ * The caller must assign the split from a predeclared chronological dataset partition;
+ * this function deliberately does not infer TRAIN/VALIDATION/TEST from the result.
+ */
+export function recordStrategyOutcome(input:{strategyId:string;symbol:string;regime:string;interval:string;split:StrategyOutcomeSplit;netReturnPct:number;sourceId:string;timestamp?:number}){
+  const at=input.timestamp??Date.now();
+  if(!input.strategyId.trim()||!input.symbol.trim()||!input.regime.trim()||!input.interval.trim()||
+     !input.sourceId.trim()||!Number.isSafeInteger(at)||at<0||!Number.isFinite(input.netReturnPct)||
+     input.netReturnPct<=-100||Math.abs(input.netReturnPct)>50)return null;
+  return remember({analystId:`strategy:${input.strategyId}`,kind:'OUTCOME',symbol:input.symbol.toUpperCase(),regime:input.regime,
+    summary:`STRATEGY ${input.strategyId} ${input.split}: ${input.netReturnPct.toFixed(5)}% net`,
+    evidence:[`strategyId:${input.strategyId}`,`split:${input.split}`,`interval:${input.interval}`,`sourceId:${input.sourceId}`],
+    tags:[`strategy:${input.strategyId}`,`split:${input.split}`,`interval:${input.interval}`,input.regime],
+    confidence:100,outcome:input.netReturnPct>0?'WIN':input.netReturnPct<0?'LOSS':'INVALIDATED',returnPct:input.netReturnPct});
+}
+
+/** Reads only explicitly tagged strategy outcomes; untagged analyst opinions are never treated as strategy fills. */
+export function getStrategyTrackRecords(symbol?:string,interval?:string,regime?:string){
+  const outcomes=records.filter(r=>r.kind==='OUTCOME'&&r.analystId.startsWith('strategy:')&&r.returnPct!==undefined)
+    .flatMap(r=>{
+      const strategyId=r.evidence.find(x=>x.startsWith('strategyId:'))?.slice(11);
+      const split=r.evidence.find(x=>x.startsWith('split:'))?.slice(6) as StrategyOutcomeSplit|undefined;
+      const recordInterval=r.evidence.find(x=>x.startsWith('interval:'))?.slice(9);
+      const timestamp=Date.parse(r.timestamp);
+      if(!strategyId||!recordInterval||!split||!['TRAIN','VALIDATION','TEST'].includes(split)||!Number.isFinite(timestamp))return[];
+      return[{id:r.id,strategyId,symbol:r.symbol,interval:recordInterval,regime:r.regime,timestamp,maturedAt:timestamp,split,netReturnPct:Number(r.returnPct)}];
+    })
+    .filter(r=>(!symbol||r.symbol===symbol.toUpperCase())&&(!interval||r.interval===interval)&&(!regime||r.regime===regime));
+  const report=buildStrategyCompetitionReport({outcomes});
+  return toStrategyTrackRecords(report);
+}
