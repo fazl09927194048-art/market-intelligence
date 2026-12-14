@@ -129,3 +129,16 @@ test('strategy reports include independent train, validation and test metrics pe
       trend.trades.filter(t=>t.regime===row.regime).length);
   }
 });
+
+
+test('sparse auxiliary evidence cannot unlock an evidence-dependent strategy',()=>{
+  const candles=sampleCandles();
+  const evidence=candles.slice(0,20).map(row=>({
+    openTime:row.openTime,sourceId:'funding-provider-a',observedAt:row.closeTime-1000,
+    receivedAt:row.closeTime+1000,validated:true as const,fundingRate:0.001
+  }));
+  const report=runHistoricalStrategyTournament({candles,config,evidence,now:2_000_000_000_000});
+  const funding=report.results.find(x=>x.strategyId==='funding-contrarian')!;
+  assert.equal(funding.status,'BLOCKED_MISSING_EVIDENCE');
+  assert.deepEqual(funding.missingEvidence,['fundingRate']);
+});
