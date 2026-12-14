@@ -112,7 +112,20 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const marketRegime = detectMarketRegime(advanced, technical);
   const liquidityBrain = analyzeLiquidityBrain(advanced);
   const rawAnalysts = await runAnalystBrain(advanced, technical, assetNews, safeInterval, chartVision);
-  const evidencePacket = buildMarketEvidencePacket({data:advanced,technical,news:assetNews,scenarios,symbol:safeSymbol,timeframe:safeInterval});
+  let derivativesPressureSnapshot: Awaited<ReturnType<typeof buildDerivativesPressureSnapshot>> | null = null;
+  let derivativesPressureReport: DerivativesPressureReport;
+  let derivativesPressureGeneratedAt = Date.now();
+  try {
+    derivativesPressureSnapshot = await buildDerivativesPressureSnapshot({ symbol: safeSymbol, now: derivativesPressureGeneratedAt });
+    derivativesPressureReport = derivativesPressureSnapshot.report;
+    derivativesPressureGeneratedAt = derivativesPressureSnapshot.generatedAt;
+  } catch {
+    derivativesPressureReport = analyzeDerivativesPressure({
+      symbol: safeSymbol, now: derivativesPressureGeneratedAt, openInterest: [], funding: [], liquidations: [],
+      collector: { connected: false, lastHeartbeatAt: -1, lastEventAt: null, queueDepth: 20_000, receivedEvents: 0 },
+    });
+  }
+  const evidencePacket = buildMarketEvidencePacket({data:advanced,technical,news:assetNews,scenarios,symbol:safeSymbol,timeframe:safeInterval,derivativesPressure:derivativesPressureSnapshot});
   const analystReadiness=applyAnalystEvidenceContracts(rawAnalysts,evidencePacket);
   const analysts=analystReadiness.opinions;
   const eligibleAnalysts=analystReadiness.eligible;
@@ -189,24 +202,8 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const liquidityConflict = (liquidityBrain.confidence >= 70 && liquidityBrain.bias !== 'NEUTRAL' && ((liquidityBrain.bias === 'BUY' && signal.signal === 'SHORT') || (liquidityBrain.bias === 'SELL' && signal.signal === 'LONG')));
   if (liquidityConflict) warnings.push(`Liquidity/order-flow conflict blocked directional execution: ${liquidityBrain.bias} liquidity pressure opposes ${signal.signal}.`);
   const proposedAction = signal.signal === 'LONG' || signal.signal === 'SHORT' ? signal.signal : 'NO_TRADE';
-  let derivativesPressureReport: DerivativesPressureReport;
-  let derivativesPressureGeneratedAt = Date.now();
-  try {
-    const snapshot = await buildDerivativesPressureSnapshot({ symbol: safeSymbol, now: derivativesPressureGeneratedAt });
-    derivativesPressureReport = snapshot.report;
-    derivativesPressureGeneratedAt = snapshot.generatedAt;
-    warnings.push(...snapshot.warnings.map(message => 'Derivatives pressure: ' + message));
-  } catch (error) {
-    derivativesPressureReport = analyzeDerivativesPressure({
-      symbol: safeSymbol,
-      now: derivativesPressureGeneratedAt,
-      openInterest: [],
-      funding: [],
-      liquidations: [],
-      collector: { connected: false, lastHeartbeatAt: -1, lastEventAt: null, queueDepth: 20_000, receivedEvents: 0 },
-    });
-    warnings.push('Derivatives pressure service failed; directional decisions are vetoed until persisted evidence is available.');
-  }
+  if (derivativesPressureSnapshot) warnings.push(...derivativesPressureSnapshot.warnings.map(message => 'Derivatives pressure: ' + message));
+  else warnings.push('Derivatives pressure service failed; directional decisions are vetoed until persisted evidence is available.');
   const cognitiveDecision = evaluateCognitiveDecision({
     packet:evidencePacket,
     opinions:eligibleAnalysts,
