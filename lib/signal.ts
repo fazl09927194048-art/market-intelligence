@@ -148,14 +148,31 @@ export function buildForecast(data: AdvancedMarketData, technical: TechnicalAnal
 
 
 
+export function isChartVisionDirectionallyEligible(vision?: ChartVisionContext | null): boolean {
+  if (!vision || vision.available !== true) return false;
+  const confidence = Number(vision.confidence);
+  const visualQuality = Number(vision.visualQuality);
+  const uncertaintyCount = Array.isArray(vision.uncertainty) ? vision.uncertainty.length : 0;
+  return (vision.direction === 'BULLISH' || vision.direction === 'BEARISH')
+    && Number.isFinite(confidence) && confidence >= 55
+    && Number.isFinite(visualQuality) && visualQuality >= 50
+    && uncertaintyCount < 4;
+}
+
 export function applyChartVision(signal: SignalResult, vision?: ChartVisionContext | null): SignalResult {
   if (!vision || vision.direction === 'UNKNOWN' || !Number.isFinite(Number(vision.confidence))) return signal;
   const vc = clamp(Number(vision.confidence), 0, 100);
-  const visualQuality = Number.isFinite(Number(vision.visualQuality)) ? clamp(Number(vision.visualQuality), 0, 100) : 100;
+  const visualQuality = Number.isFinite(Number(vision.visualQuality)) ? clamp(Number(vision.visualQuality), 0, 100) : 0;
   const uncertaintyCount = Array.isArray(vision.uncertainty) ? vision.uncertainty.length : 0;
-  if (visualQuality < 50 || vc < 55) return {...signal, confidence:Math.min(signal.confidence,Math.round(Math.min(vc,visualQuality))), conflicts:[...signal.conflicts,'Chart-image evidence quality is too low for a directional confirmation.'], invalidation:vision.invalidation || signal.invalidation};
-  if (uncertaintyCount >= 4) return {...signal, confidence:Math.min(signal.confidence,55), conflicts:[...signal.conflicts,'The chart contains multiple unresolved visual uncertainties.'], invalidation:vision.invalidation || signal.invalidation};
-  const dir = vision.direction === 'BULLISH' ? 'LONG' : vision.direction === 'BEARISH' ? 'SHORT' : 'NEUTRAL';
+  if (!isChartVisionDirectionallyEligible(vision)) {
+    const reason = vision.available !== true
+      ? 'Chart vision is unavailable; image direction cannot confirm the live signal.'
+      : visualQuality < 50 || vc < 55
+        ? 'Chart-image evidence quality is too low for a directional confirmation.'
+        : 'The chart contains multiple unresolved visual uncertainties.';
+    return {...signal, confidence:Math.min(signal.confidence,Math.round(Math.min(vc,visualQuality))), conflicts:[...signal.conflicts,reason], invalidation:vision.invalidation || signal.invalidation};
+  }
+  const dir = vision.direction === 'BULLISH' ? 'LONG' : 'SHORT';
   const evidence = [...signal.evidence, ...(vision.evidence ?? []).slice(0,4).map(x=>'Chart vision: '+x)];
   if (dir === signal.signal) return {...signal, confidence:clamp(Math.round(signal.confidence*0.7+vc*0.3),0,95), evidence, invalidation:vision.invalidation || signal.invalidation};
   if ((signal.signal === 'LONG' || signal.signal === 'SHORT') && (dir === 'LONG' || dir === 'SHORT')) return {...signal, signal:'NO TRADE', confidence:Math.min(signal.confidence,Math.round(vc*0.6)), entry:signal.entry, stopLoss:null, takeProfits:[], riskReward:null, conflicts:[...signal.conflicts,'Chart-image direction conflicts with the live deterministic signal.'], evidence, invalidation:vision.invalidation || 'Wait for price action and chart evidence to realign.'};
