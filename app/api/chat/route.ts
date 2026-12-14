@@ -21,7 +21,7 @@ function safeText(value: unknown, max = 12000) {
   const raw = typeof value === 'string' ? value : (() => {
     try { return JSON.stringify(value); } catch { return String(value); }
   })();
-  return raw.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/g, '').slice(0, max);
+  return raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').slice(0, max);
 }
 
 function jsonError(message: string, status: number, extra: Record<string, unknown> = {}) {
