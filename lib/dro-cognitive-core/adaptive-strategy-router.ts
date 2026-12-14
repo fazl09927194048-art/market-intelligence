@@ -57,7 +57,7 @@ export type StrategySelection = {
   candidates: StrategyCandidate[];
   marketContext: { regime: string; trend: string; volatilityHigh: boolean; riskScore: number; multiTimeframeConflict: boolean };
   abstentionReasons: string[];
-  policy: { minimumFitScore: number; minimumSamplesForHistory: number; maxHistoryWeight: number; testSetMayInfluenceSelection: false };
+  policy: { minimumFitScore: number; minimumSamplesForHistory: number; maxHistoryWeight: number; opposingStrategyConflictMargin: number; testSetMayInfluenceSelection: false };
   strategyLibrary: { version: 'dro-strategy-library-v1'; totalBlueprints: number; archetypes: number; supportedArchetypes: number; researchOnlyArchetypes: number; variantSelection: 'PENDING_VARIANT_BACKTEST' };
 };
 type Definition = {
@@ -109,7 +109,7 @@ export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:str
  if(!String(input.symbol||'').trim()||!String(input.interval||'').trim())invalidContext.push('symbol and interval are required');
  if(invalidContext.length){
   const invalidRisk=invalidContext.some(x=>x.startsWith('risk score'));
-  return {version:'dro-adaptive-strategy-router-v1',status:'NO_TRADE',selected:null,candidates:[],marketContext:{regime:String(c.regime??'UNKNOWN'),trend:String(c.trend??'UNKNOWN'),volatilityHigh:c.volatilityHigh===true,riskScore:invalidRisk?100:clamp(Number.isFinite(c.riskScore)?c.riskScore:100,0,100),multiTimeframeConflict:true},abstentionReasons:['Invalid strategy context; ranking is disabled: '+invalidContext.join('; ')+'.'],policy:{minimumFitScore,minimumSamplesForHistory:30,maxHistoryWeight:.4,testSetMayInfluenceSelection:false},strategyLibrary:{version:'dro-strategy-library-v1',totalBlueprints:DRO_STRATEGY_LIBRARY_SIZE,archetypes:new Set(DRO_STRATEGY_LIBRARY.map(x=>x.family)).size,supportedArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='SUPPORTED_FAMILY').map(x=>x.family)).size,researchOnlyArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='RESEARCH_ONLY').map(x=>x.family)).size,variantSelection:'PENDING_VARIANT_BACKTEST'}};
+  return {version:'dro-adaptive-strategy-router-v1',status:'NO_TRADE',selected:null,candidates:[],marketContext:{regime:String(c.regime??'UNKNOWN'),trend:String(c.trend??'UNKNOWN'),volatilityHigh:c.volatilityHigh===true,riskScore:invalidRisk?100:clamp(Number.isFinite(c.riskScore)?c.riskScore:100,0,100),multiTimeframeConflict:true},abstentionReasons:['Invalid strategy context; ranking is disabled: '+invalidContext.join('; ')+'.'],policy:{minimumFitScore,minimumSamplesForHistory:30,maxHistoryWeight:.4,opposingStrategyConflictMargin:8,testSetMayInfluenceSelection:false},strategyLibrary:{version:'dro-strategy-library-v1',totalBlueprints:DRO_STRATEGY_LIBRARY_SIZE,archetypes:new Set(DRO_STRATEGY_LIBRARY.map(x=>x.family)).size,supportedArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='SUPPORTED_FAMILY').map(x=>x.family)).size,researchOnlyArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='RESEARCH_ONLY').map(x=>x.family)).size,variantSelection:'PENDING_VARIANT_BACKTEST'}};
  }
  const candidates:StrategyCandidate[]=defs.map(d=>{
   const missingEvidence=d.requires.filter(k=>{const v=c[k];return v===null||v===undefined||v===false||v==='UNKNOWN'||v==='INSIDE'&&k==='priceOutsideBand'||typeof v==='number'&&!Number.isFinite(v);}).map(k=>evidenceName[k]);
@@ -139,6 +139,8 @@ export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:str
  if(c.breakingNews)abstentionReasons.push('Breaking news blocks new strategy selection until conditions stabilize.');
  if(c.multiTimeframeConflict)abstentionReasons.push('Multi-timeframe conflict blocks directional strategy selection.');
  const selected=eligible[0]??null;
+ const opposing=selected?eligible.find(candidate=>candidate.direction!==selected.direction&&candidate.selectionScore>=selected.selectionScore-8):undefined;
+ if(opposing)abstentionReasons.push('Competing evidence-ready strategies disagree: '+selected!.name+' '+selected!.direction+' ('+selected!.selectionScore+') vs '+opposing.name+' '+opposing.direction+' ('+opposing.selectionScore+'); score gap is within the 8-point conflict margin.');
  const blocked=abstentionReasons.length>0;
  return {version:'dro-adaptive-strategy-router-v1',status:blocked?'NO_TRADE':selected?'SELECTED':'NO_STRATEGY',selected:blocked?null:selected,candidates,marketContext:{regime:c.regime,trend:c.trend,volatilityHigh:c.volatilityHigh,riskScore:c.riskScore,multiTimeframeConflict:c.multiTimeframeConflict},abstentionReasons,policy:{minimumFitScore,minimumSamplesForHistory:30,maxHistoryWeight:.4,testSetMayInfluenceSelection:false},strategyLibrary:{version:'dro-strategy-library-v1',totalBlueprints:DRO_STRATEGY_LIBRARY_SIZE,archetypes:new Set(DRO_STRATEGY_LIBRARY.map(x=>x.family)).size,supportedArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='SUPPORTED_FAMILY').map(x=>x.family)).size,researchOnlyArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='RESEARCH_ONLY').map(x=>x.family)).size,variantSelection:'PENDING_VARIANT_BACKTEST'}};
 }
