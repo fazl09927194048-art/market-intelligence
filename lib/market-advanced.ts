@@ -18,6 +18,19 @@ export type AdvancedMarketData = {
     coinbase: import('./independent-venue-data').IndependentVenueSnapshot;
     kraken: import('./independent-venue-data').IndependentVenueSnapshot;
   };
+
+
+/** Keep Futures microstructure isolated: Spot is exposed separately and is never silently substituted. */
+export function selectPrimaryMicrostructure(data: Pick<AdvancedMarketData, 'spot' | 'futures'>) {
+  const orderBook = data.futures.orderBook;
+  const trades = data.futures.trades;
+  return {
+    orderBook,
+    trades,
+    complete: orderBook.bids.length > 0 && orderBook.asks.length > 0 && trades.length > 0,
+  };
+}
+
   symbol: string;
   spot: {
     price: number | null;
@@ -131,9 +144,13 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
     }),
   ]);
 
-  const activeOrderBook = futuresOrderBook.bids.length && futuresOrderBook.asks.length ? futuresOrderBook : orderBook;
-  const activeTrades = futuresTrades.length ? futuresTrades : trades;
-  if (!futuresOrderBook.bids.length || !futuresOrderBook.asks.length || !futuresTrades.length) warnings.push('Futures order-book/trade-flow coverage is incomplete; Spot data is used as a fallback for missing microstructure fields.');
+  const primaryMicrostructure = selectPrimaryMicrostructure({
+    spot: { price: spotPrice, candles: spotCandles, orderBook, trades },
+    futures: { price: futuresPrice, candles: futuresCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
+  });
+  const activeOrderBook = primaryMicrostructure.orderBook;
+  const activeTrades = primaryMicrostructure.trades;
+  if (!primaryMicrostructure.complete) warnings.push('Futures order-book/trade-flow coverage is incomplete; Spot data remains available separately and is not substituted into Futures microstructure.');
   const bidTop = activeOrderBook.bids[0]?.price ?? null, askTop = activeOrderBook.asks[0]?.price ?? null;
   const bidDepth = activeOrderBook.bids.reduce((s, x) => s + x.quantity, 0), askDepth = activeOrderBook.asks.reduce((s, x) => s + x.quantity, 0);
   const orderBookImbalance = bidDepth + askDepth > 0 ? (bidDepth - askDepth) / (bidDepth + askDepth) : null;
