@@ -30,6 +30,7 @@ export type TournamentEvidence = {
 };
 
 export type TournamentConfig = {
+  sourceId: string;
   symbol: string;
   interval: string;
   feeBpsPerSide?: number;
@@ -262,7 +263,7 @@ export function runHistoricalStrategyTournament(input:{
     return {strategyId:def.id,status:missing.length?'BLOCKED_MISSING_EVIDENCE':eligible?'EVALUATED':'INSUFFICIENT_VALIDATION',missingEvidence:missing,train,validation,test,selectionScore:score,trades} as TournamentStrategyResult;
   }).sort((a,b)=>(b.selectionScore??-Infinity)-(a.selectionScore??-Infinity)||a.strategyId.localeCompare(b.strategyId));
   return {version:'dro-historical-strategy-tournament-v1',generatedAt:input.now??Date.now(),
-    source:{symbol:config.symbol.toUpperCase(),interval:config.interval,candleCount:n,firstOpenTime:candles[0].openTime,lastCloseTime:candles[n-1].closeTime},
+    source:{sourceId:config.sourceId.trim(),symbol:config.symbol.toUpperCase(),interval:config.interval,candleCount:n,firstOpenTime:candles[0].openTime,lastCloseTime:candles[n-1].closeTime},
     execution:{entry:'NEXT_CANDLE_OPEN',ambiguousIntrabar:'STOP_FIRST',feeBpsPerSide:fee,slippageBpsPerSide:slippage,horizonBars:horizon,stopAtrMultiple:stopMult,targetAtrMultiple:targetMult},
     partitions:{train:trainEnd,validation:validationEnd-trainEnd,test:n-validationEnd,purgedTrain:0,purgedValidation:0},
     policy:{selectionUses:'VALIDATION_ONLY',testSetIsReportingOnly:true,minimumValidationSamples:minSamples},results,
