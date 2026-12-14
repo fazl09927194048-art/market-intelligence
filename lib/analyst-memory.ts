@@ -129,16 +129,20 @@ export function recordStrategyOutcome(input:{
 }
 
 /** Idempotently ingests the matured outcomes of one historical tournament run. */
-export function recordStrategyTournamentOutcomes(outcomes:StrategyOutcomeRecord[],sourceId:string){
-  if(!sourceId.trim())return {recorded:0,duplicates:0,rejected:outcomes.length};
-  let recorded=0,duplicates=0,rejected=0;
+export async function recordStrategyTournamentOutcomes(outcomes:StrategyOutcomeRecord[],sourceId:string){
+  if(!sourceId.trim())return {recorded:0,duplicates:0,rejected:outcomes.length,persisted:0,runtimeOnly:0};
+  await initializePersistentMemory();
+  let recorded=0,duplicates=0,rejected=0,persisted=0;
+  const persistence=await import('./persistent-memory');
   for(const outcome of outcomes){
     const row=recordStrategyOutcome({...outcome,sourceId,tradeId:outcome.id,timestamp:outcome.timestamp,maturedAt:outcome.maturedAt});
-    if(row)recorded++;
-    else if(records.some(r=>r.kind==='OUTCOME'&&r.evidence.includes('tournamentTradeId:'+outcome.id)))duplicates++;
+    if(row){
+      recorded++;
+      if(await persistence.persistMemory(row))persisted++;
+    }else if(records.some(r=>r.kind==='OUTCOME'&&r.evidence.includes('tournamentTradeId:'+outcome.id)))duplicates++;
     else rejected++;
   }
-  return {recorded,duplicates,rejected};
+  return {recorded,duplicates,rejected,persisted,runtimeOnly:recorded-persisted};
 }
 /** Reads only explicitly tagged strategy outcomes; untagged analyst opinions are never treated as strategy fills. */
 export function getStrategyTrackRecords(symbol?:string,interval?:string,regime?:string){
