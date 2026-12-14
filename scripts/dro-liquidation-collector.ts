@@ -29,6 +29,9 @@ async function main() {
   const receivedBySymbol: Record<string, number> = Object.fromEntries(config.symbols.map(symbol => [symbol, 0]));
   const lastEventBySymbol: Record<string, number | null> = Object.fromEntries(config.symbols.map(symbol => [symbol, null]));
   const streams = config.symbols.map(symbol => `${symbol.toLowerCase()}@forceOrder`);
+  const healthUrl = new URL('/api/historical-data/liquidations/health', config.ingestUrl).toString();
+  const collectorId = (process.env.DRO_LIQUIDATION_COLLECTOR_ID || 'render-liquidation-collector').trim();
+  if (!/^[a-zA-Z0-9._-]{1,80}$/.test(collectorId)) throw new Error('DRO_LIQUIDATION_COLLECTOR_ID is invalid.');
   const wsUrl = `wss://fstream.binance.com/stream?streams=${streams.join('/')}`;
 
   async function flush(force = false) {
@@ -138,8 +141,51 @@ async function main() {
     });
   }
 
+  async function publishHeartbeat() {
+    const body = JSON.stringify({
+      collectorId,
+      at: Date.now(),
+      connected: socket?.readyState === WebSocket.OPEN,
+      queueDepth: queue.length,
+      received,
+      rejected,
+      symbols: config.symbols.map(symbol => ({
+        symbol,
+        received: receivedBySymbol[symbol],
+        lastEventAt: lastEventBySymbol[symbol],
+      })),
+    });
+    try {
+      const response = await fetch(healthUrl, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-dro-learning-token': config.learningToken,
+          'x-dro-signature': signLiquidationBatch(body, config.signingSecret),
+        },
+        body,
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (!response.ok) {
+        log('heartbeat_rejected', { status: response.status });
+        return;
+      }
+      const result = await response.json() as { ok?: boolean; storage?: string };
+      if (result.ok !== true || result.storage !== 'DATABASE') {
+        log('heartbeat_not_persisted');
+        return;
+      }
+      log('heartbeat_persisted', { symbols: config.symbols.length, connected: socket?.readyState === WebSocket.OPEN });
+    } catch (error) {
+      log('heartbeat_error', { message: error instanceof Error ? error.message : 'unknown' });
+    }
+  }
+
   const flushTimer = setInterval(() => { void flush(); }, FLUSH_MS);
+  void publishHeartbeat();
   const healthTimer = setInterval(() => {
+    void publishHeartbeat();
     log('collector_heartbeat', {
       connected: socket?.readyState === WebSocket.OPEN,
       symbols: config.symbols.length,
