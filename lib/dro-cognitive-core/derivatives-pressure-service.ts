@@ -77,6 +77,7 @@ export type DerivativesPressureSnapshot = {
     candles: SynchronizedCandleFlow | null;
   };
   warnings: string[];
+  evidenceObservations: { openInterestAt: number | null; fundingAt: number | null; liquidationAt: number | null; collectorHeartbeatAt: number | null };
   liveOrdersCreated: false;
 };
 
@@ -170,6 +171,13 @@ export async function buildDerivativesPressureSnapshot(input: {
       candles: candleFlow,
     },
     warnings: [...new Set(warnings)],
+    evidenceObservations: {
+      openInterestAt: oiCovered && oi.points.length >= 2 ? Math.max(...oi.points.map(point => point.timestamp)) : null,
+      fundingAt: fundingCovered && funding.events.length ? Math.max(...funding.events.map(event => event.fundingTime)) : null,
+      liquidationAt: liquidations.configured && collectorHealthy && liquidations.events.length
+        ? Math.max(...liquidations.events.map(event => event.tradeTime)) : null,
+      collectorHeartbeatAt: collectorHealthy ? collector.lastHeartbeatAt : null,
+    },
     liveOrdersCreated: false,
   };
 }
