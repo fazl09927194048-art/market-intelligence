@@ -39,9 +39,9 @@ test('rejects malformed OHLC ranges and invalid candle time windows', () => {
   assert.equal(parseCandleObservation([base[0], 100, 105, 98, 103, -1, base[6]]), null);
 });
 
-test('requires a strictly positive order-book price while allowing zero size', () => {
+test('requires strictly positive order-book prices and sizes', () => {
   assert.deepEqual(parseOrderBookLevel(['100.5', '2']), { price: 100.5, quantity: 2 });
-  assert.deepEqual(parseOrderBookLevel(['100.5', '0']), { price: 100.5, quantity: 0 });
+  assert.equal(parseOrderBookLevel(['100.5', '0']), null);
   assert.equal(parseOrderBookLevel(['0', '2']), null);
   assert.equal(parseOrderBookLevel(['-1', '2']), null);
   assert.equal(parseOrderBookLevel(['not-a-price', '2']), null);
