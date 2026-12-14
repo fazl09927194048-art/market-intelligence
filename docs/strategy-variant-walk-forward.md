@@ -43,6 +43,14 @@ POST `/api/historical-data/open-interest/ingest` is protected by the existing DR
 
 **Important data-quality caveat:** Binance documents that periods with no trades may have no observation and are omitted. Therefore a successfully archived request window is not proof that every interval has a data point. The system preserves these gaps; it does not interpolate or fabricate OI. This archive is currently stored and validated but is not yet used to qualify or rank OI-dependent strategy families. That integration requires explicit timestamp alignment and missing-observation vetoes.
 
+## Liquidation stream capture archive
+
+`lib/historical-futures-liquidations.ts` validates Binance USD-M `<symbol>@forceOrder` WebSocket envelopes, maps SELL liquidation orders to liquidated LONG positions and BUY orders to liquidated SHORT positions, and records the last-fill notional from the reported average price and last-filled quantity. The archive uses an idempotent key based on source, symbol, order ID and trade time.
+
+POST `/api/historical-data/liquidations/ingest` accepts a JSON array of Binance force-order envelopes. It requires both the normal DRO learning-write authorization and an HMAC-SHA256 signature in `X-DRO-Signature`, calculated over the exact raw request body using the server-side `DRO_LIQUIDATION_INGEST_SECRET`. The secret must be configured privately on the server and in the trusted collector; never put it in browser code or commit it to the repository. Requests are size-limited, rate-limited, validated and persisted transactionally.
+
+**Critical completeness limitation:** Binance's force-order WebSocket stream is throttled and publishes liquidation snapshots, not a complete historical liquidation tape. This endpoint stores captured events only. It does not backfill older liquidations, prove there were no omitted events, or mark a time range as complete. No liquidation-dependent strategy may be ranked from this archive until a separately monitored collector establishes connection health, capture gaps, symbol coverage and retention. The archive is not yet wired into strategy scoring.
+
 ## Protected API
 
 POST `/api/strategy-variant-walk-forward`
@@ -63,7 +71,7 @@ The endpoint accepts 180 to 10,000 persisted, fully closed Futures candles, is r
 ## Next steps
 
 1. Add timestamp-aligned OI features with explicit missing-point vetoes; do not treat the query window as dense coverage.
-2. Add liquidation archive ingestion with documented retention limits and source-quality checks.
+2. Build and supervise a trusted Binance forceOrder WebSocket collector; monitor disconnects and missing symbols before any liquidation-derived strategy is eligible.
 3. Add automated coverage monitoring and scheduled backfills for funding and OI archives.
 4. Add realistic fill, spread, partial-fill and fee-tier models, then independently review TEST results.
 5. Add per-variant result persistence with immutable dataset fingerprints and reproducible run IDs; keep final selection and live execution disabled until all evidence and governance gates pass.
