@@ -27,3 +27,35 @@ These thresholds are initial research heuristics, not fitted parameters. The 0â€
 3. Validate synchronized spot/futures price and taker-flow windows.
 4. Evaluate thresholds on chronological train/validation/test data with realistic fees, slippage and funding.
 5. Keep test-set results reporting-only and require the existing risk/execution gates before any paper or live order path.
+
+
+## Unified persisted-evidence snapshot API
+
+The authenticated endpoint `POST /api/market/derivatives-pressure` accepts a JSON
+object containing a Futures `symbol` and returns a research-only derivatives snapshot.
+It requires the existing DRO learning access token and `DATABASE_URL`; it does not
+require an external AI provider key and cannot submit exchange orders.
+
+The snapshot service loads all evidence from the server-side archive in parallel:
+
+- 5m open-interest observations and their ingestion-receipt coverage for the recent 20m.
+- Funding events and receipt coverage for the recent 24h.
+- Observed force-order snapshots for the recent 30m.
+- Per-symbol persisted collector heartbeat and last-observed-event health.
+- Three contiguous, fully closed 5m Futures candles for synchronized price change and
+  taker buy/sell quote-volume ratio.
+
+Open-interest and funding inputs are withheld from the analyzer unless their requested
+archive windows have unbroken ingestion-receipt coverage. Candle-derived price and taker
+flow are withheld if bars are stale, forming, non-contiguous, malformed, or have no
+sell-side quote volume. Collector health must be persisted, fresh, connected, and below
+the queue safety threshold. These conditions force the analyzer to abstain rather than
+manufacture missing inputs.
+
+Coverage receipts indicate that a collection request was archived; they do not prove
+that the exchange emitted a point for every interval. Binance may omit open-interest
+periods with no trades. Funding history is event-based. Liquidation force-order data
+remains throttled snapshots and is always marked as incomplete historical coverage.
+The endpoint therefore reports source health and coverage metadata separately from the
+heuristic pressure score. A `SETUP_CANDIDATE` is still not directional approval, a
+calibrated win probability, or an executable trade.
