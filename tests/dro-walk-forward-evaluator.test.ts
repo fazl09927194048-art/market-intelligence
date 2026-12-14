@@ -82,7 +82,7 @@ test('directional forecast evaluator does not score a horizon before it matures'
 });
 
 test('purged walk-forward removes training and validation labels that overlap the next partition',()=>{
- const rows=Array.from({length:20},(_,i)=>({at:i*10+10,labelEnd:i*10+15}));
+ const rows=Array.from({length:20},(_,i)=>({at:i*10+10,labelEnd:i*10+30}));
  const split=splitPurgedWalkForward(rows,row=>row.at,row=>row.labelEnd);
  assert.ok(split.purgedTrain>0);
  assert.ok(split.purgedValidation>0);
