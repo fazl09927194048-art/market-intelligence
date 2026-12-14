@@ -24,7 +24,7 @@ export function evaluateDerivativesPressureGate(input: {
     return {
       status: 'NOT_PROVIDED',
       eligibleAsContext: false,
-      vetoesDirectionalProposal: false,
+      vetoesDirectionalProposal: input.proposedAction !== 'NO_TRADE',
       reasons: ['Derivatives pressure evidence was not attached to this decision packet.'],
       generatedAt: null,
     };
