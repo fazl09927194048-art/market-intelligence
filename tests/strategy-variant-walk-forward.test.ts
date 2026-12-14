@@ -1,0 +1,114 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DRO_STRATEGY_LIBRARY_SIZE } from '../lib/dro-cognitive-core/strategy-library';
+import { runStrategyVariantWalkForward, type VariantCandle } from '../lib/dro-cognitive-core/strategy-variant-walk-forward';
+
+function risingCandles(count = 900): VariantCandle[] {
+  const rows: VariantCandle[] = [];
+  let price = 100;
+  for (let i = 0; i < count; i++) {
+    const open = price;
+    const close = open + 0.2;
+    rows.push({
+      openTime: i * 60_000,
+      closeTime: (i + 1) * 60_000 - 1,
+      open,
+      high: close + 0.15,
+      low: open - 0.15,
+      close,
+      volume: 100 + (i % 7) * 3,
+    });
+    price = close;
+  }
+  return rows;
+}
+
+const config = {
+  sourceId: 'test-futures-archive',
+  symbol: 'BTCUSDT',
+  interval: '1m',
+  horizonBars: 2,
+  minimumValidationSamples: 30,
+};
+
+test('walk-forward evaluates all 512 variants and reports independent partitions', () => {
+  const report = runStrategyVariantWalkForward({
+    candles: risingCandles(),
+    config,
+    now: 2_000_000_000_000,
+  });
+  assert.equal(report.results.length, DRO_STRATEGY_LIBRARY_SIZE);
+  assert.equal(report.policy.totalVariants, 512);
+  assert.equal(report.policy.validationOnlySelection, true);
+  assert.equal(report.policy.testSetReportingOnly, true);
+  assert.equal(report.partitions.trainCandles + report.partitions.validationCandles + report.partitions.testCandles, 900);
+  assert.ok(report.results.some(row => row.status === 'BLOCKED_MISSING_EVIDENCE'));
+  assert.ok(report.results.some(row => row.status === 'RESEARCH_ONLY'));
+  assert.ok(report.results.every(row => row.train.samples >= 0 && row.validation.samples >= 0 && row.test.samples >= 0));
+});
+
+test('a sufficiently supported OHLCV variant can be selected from validation only', () => {
+  const report = runStrategyVariantWalkForward({
+    candles: risingCandles(),
+    config,
+    now: 2_000_000_000_000,
+  });
+  assert.equal(report.status, 'RANKED');
+  assert.ok(report.selected);
+  assert.equal(report.selected!.family, 'trend-following');
+  assert.ok(report.selected!.validation.samples >= 30);
+  assert.ok((report.selected!.validation.expectancyPct ?? 0) > 0);
+  assert.ok((report.selected!.selectionScore ?? 0) > 0);
+});
+
+test('changing only the sealed TEST candles cannot change the selected validation variant', () => {
+  const original = risingCandles();
+  const changed = risingCandles();
+  let price = changed[719].close;
+  for (let i = 720; i < changed.length; i++) {
+    const open = price;
+    const close = open - 0.35;
+    changed[i] = {
+      ...changed[i],
+      open,
+      close,
+      high: open + 0.15,
+      low: close - 0.15,
+    };
+    price = close;
+  }
+  const a = runStrategyVariantWalkForward({ candles: original, config, now: 2_000_000_000_000 });
+  const b = runStrategyVariantWalkForward({ candles: changed, config, now: 2_000_000_000_000 });
+  assert.equal(a.selected?.strategyId, b.selected?.strategyId);
+  assert.deepEqual(a.selected?.validation, b.selected?.validation);
+});
+
+test('invalid, gapped and future candles are rejected before any variant can rank', () => {
+  const gap = risingCandles();
+  gap[100] = { ...gap[100], openTime: gap[100].openTime + 1 };
+  assert.throws(() => runStrategyVariantWalkForward({ candles: gap, config, now: 2_000_000_000_000 }), /gap or overlap/);
+
+  const malformed = risingCandles();
+  malformed[120] = { ...malformed[120], high: malformed[120].low - 1 };
+  assert.throws(() => runStrategyVariantWalkForward({ candles: malformed, config, now: 2_000_000_000_000 }), /Malformed/);
+
+  const future = risingCandles();
+  assert.throws(() => runStrategyVariantWalkForward({ candles: future, config, now: future[800].closeTime }), /Malformed/);
+});
+
+test('costs, horizon, validation floor and partition ratios are strictly validated', () => {
+  const candles = risingCandles();
+  assert.throws(() => runStrategyVariantWalkForward({
+    candles, config: { ...config, feeBpsPerSide: -1 }, now: 2_000_000_000_000,
+  }), /cost or risk/);
+  assert.throws(() => runStrategyVariantWalkForward({
+    candles, config: { ...config, horizonBars: 1 }, now: 2_000_000_000_000,
+  }), /Horizon/);
+  assert.throws(() => runStrategyVariantWalkForward({
+    candles, config: { ...config, minimumValidationSamples: 10 }, now: 2_000_000_000_000,
+  }), /Horizon or validation/);
+  assert.throws(() => runStrategyVariantWalkForward({
+    candles, config: { ...config, trainRatio: 0.8, validationRatio: 0.3, testRatio: -0.1 },
+    now: 2_000_000_000_000,
+  }), /ratios/);
+});
