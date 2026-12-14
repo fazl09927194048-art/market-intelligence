@@ -285,14 +285,17 @@ export async function POST(request: NextRequest) {
       chartData = { symbol, interval, dataQuality: 'unavailable' };
     }
 
+    const hasClientHistory = Array.isArray(body?.history);
     const clientHistory = normalizeHistory(body?.history);
     const sessionUserId = await getSessionUserId();
     let persistedHistory: any[] = [];
-    if (!clientHistory.length) {
+    // An explicitly supplied empty array means the client intentionally started a new chat.
+    // Only clients that omit the history field may resume the persisted conversation.
+    if (!hasClientHistory) {
       try { persistedHistory = await getPersistentConversation(sessionUserId, 12); } catch { persistedHistory = []; }
     }
     // Never fall back to process-global memory: it can mix different sessions on a shared server.
-    const history = clientHistory.length ? clientHistory : persistedHistory;
+    const history = hasClientHistory ? clientHistory : persistedHistory;
     const chartVision = imageData ? await analyzeChartImage(imageData,{symbol,interval,chartData,clientContext:context}) : null;
     const imageTradePlan = chartVision ? buildImageTradePlan(chartVision) : null;
     const centralIntelligence = await runIntelligenceCycle(symbol, interval, null, chartVision);
