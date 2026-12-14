@@ -1,6 +1,6 @@
 import type { AnalystOpinion } from './analyst-brain';
 import { evaluateDirectionalForecastPath, type EvaluationCandle } from './dro-cognitive-core/walk-forward-evaluator';
-import { buildStrategyCompetitionReport, toStrategyTrackRecords, type StrategyOutcomeSplit } from './dro-cognitive-core/strategy-competition';
+import { buildStrategyCompetitionReport, toStrategyTrackRecords, type StrategyOutcomeRecord, type StrategyOutcomeSplit } from './dro-cognitive-core/strategy-competition';
 
 export type MemoryKind = 'OBSERVATION' | 'PREDICTION' | 'OUTCOME' | 'LESSON' | 'CONFLICT' | 'FACT';
 export type AnalystOutcome = 'WIN' | 'LOSS' | 'INVALIDATED' | 'OPEN';
@@ -108,18 +108,38 @@ export function buildMemoryContext(id:string,query='',symbol?:string,regime?:str
  * The caller must assign the split from a predeclared chronological dataset partition;
  * this function deliberately does not infer TRAIN/VALIDATION/TEST from the result.
  */
-export function recordStrategyOutcome(input:{strategyId:string;symbol:string;regime:string;interval:string;split:StrategyOutcomeSplit;netReturnPct:number;sourceId:string;timestamp?:number}){
+export function recordStrategyOutcome(input:{
+  strategyId:string;symbol:string;regime:string;interval:string;split:StrategyOutcomeSplit;
+  netReturnPct:number;sourceId:string;timestamp?:number;maturedAt?:number;tradeId?:string;
+}){
   const at=input.timestamp??Date.now();
+  const maturedAt=input.maturedAt??at;
   if(!input.strategyId.trim()||!input.symbol.trim()||!input.regime.trim()||!input.interval.trim()||
-     !input.sourceId.trim()||!Number.isSafeInteger(at)||at<0||!Number.isFinite(input.netReturnPct)||
-     input.netReturnPct<=-100||Math.abs(input.netReturnPct)>50)return null;
-  return remember({analystId:`strategy:${input.strategyId}`,kind:'OUTCOME',symbol:input.symbol.toUpperCase(),regime:input.regime,
-    summary:`STRATEGY ${input.strategyId} ${input.split}: ${input.netReturnPct.toFixed(5)}% net [${input.sourceId}]`,
-    evidence:[`strategyId:${input.strategyId}`,`split:${input.split}`,`interval:${input.interval}`,`sourceId:${input.sourceId}`],
-    tags:[`strategy:${input.strategyId}`,`split:${input.split}`,`interval:${input.interval}`,input.regime],
+     !input.sourceId.trim()||!Number.isSafeInteger(at)||at<0||!Number.isSafeInteger(maturedAt)||maturedAt<at||
+     !Number.isFinite(input.netReturnPct)||input.netReturnPct<=-100||Math.abs(input.netReturnPct)>50||
+     (input.tradeId!==undefined&&!input.tradeId.trim()))return null;
+  const tradeTag=input.tradeId ? 'tournamentTradeId:'+input.tradeId : null;
+  if(tradeTag&&records.some(r=>r.kind==='OUTCOME'&&r.evidence.includes(tradeTag)))return null;
+  return remember({analystId:'strategy:'+input.strategyId,kind:'OUTCOME',symbol:input.symbol.toUpperCase(),regime:input.regime,
+    summary:'STRATEGY '+input.strategyId+' '+input.split+': '+input.netReturnPct.toFixed(5)+'% net ['+input.sourceId+']',
+    evidence:['strategyId:'+input.strategyId,'split:'+input.split,'interval:'+input.interval,
+      'sourceId:'+input.sourceId,'sourceTimestamp:'+at,'maturedAt:'+maturedAt,...(tradeTag?[tradeTag]:[])],
+    tags:['strategy:'+input.strategyId,'split:'+input.split,'interval:'+input.interval,input.regime],
     confidence:100,outcome:input.netReturnPct>0?'WIN':input.netReturnPct<0?'LOSS':'INVALIDATED',returnPct:input.netReturnPct});
 }
 
+/** Idempotently ingests the matured outcomes of one historical tournament run. */
+export function recordStrategyTournamentOutcomes(outcomes:StrategyOutcomeRecord[],sourceId:string){
+  if(!sourceId.trim())return {recorded:0,duplicates:0,rejected:outcomes.length};
+  let recorded=0,duplicates=0,rejected=0;
+  for(const outcome of outcomes){
+    const row=recordStrategyOutcome({...outcome,sourceId,tradeId:outcome.id,timestamp:outcome.timestamp,maturedAt:outcome.maturedAt});
+    if(row)recorded++;
+    else if(records.some(r=>r.kind==='OUTCOME'&&r.evidence.includes('tournamentTradeId:'+outcome.id)))duplicates++;
+    else rejected++;
+  }
+  return {recorded,duplicates,rejected};
+}
 /** Reads only explicitly tagged strategy outcomes; untagged analyst opinions are never treated as strategy fills. */
 export function getStrategyTrackRecords(symbol?:string,interval?:string,regime?:string){
   const outcomes=records.filter(r=>r.kind==='OUTCOME'&&r.analystId.startsWith('strategy:')&&r.returnPct!==undefined)
@@ -127,9 +147,10 @@ export function getStrategyTrackRecords(symbol?:string,interval?:string,regime?:
       const strategyId=r.evidence.find(x=>x.startsWith('strategyId:'))?.slice(11);
       const split=r.evidence.find(x=>x.startsWith('split:'))?.slice(6) as StrategyOutcomeSplit|undefined;
       const recordInterval=r.evidence.find(x=>x.startsWith('interval:'))?.slice(9);
-      const timestamp=Date.parse(r.timestamp);
-      if(!strategyId||!recordInterval||!split||!['TRAIN','VALIDATION','TEST'].includes(split)||!Number.isFinite(timestamp))return[];
-      return[{id:r.id,strategyId,symbol:r.symbol,interval:recordInterval,regime:r.regime,timestamp,maturedAt:timestamp,split,netReturnPct:Number(r.returnPct)}];
+      const timestamp=Number(r.evidence.find(x=>x.startsWith('sourceTimestamp:'))?.slice(16)??Date.parse(r.timestamp));
+      const maturedAt=Number(r.evidence.find(x=>x.startsWith('maturedAt:'))?.slice(9)??timestamp);
+      if(!strategyId||!recordInterval||!split||!['TRAIN','VALIDATION','TEST'].includes(split)||!Number.isSafeInteger(timestamp)||!Number.isSafeInteger(maturedAt)||maturedAt<timestamp)return[];
+      return[{id:r.evidence.find(x=>x.startsWith('tournamentTradeId:'))?.slice(19)??r.id,strategyId,symbol:r.symbol,interval:recordInterval,regime:r.regime,timestamp,maturedAt,split,netReturnPct:Number(r.returnPct)}];
     })
     .filter(r=>(!symbol||r.symbol===symbol.toUpperCase())&&(!interval||r.interval===interval)&&(!regime||r.regime===regime));
   const report=buildStrategyCompetitionReport({outcomes});
