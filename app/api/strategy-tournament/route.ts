@@ -85,9 +85,10 @@ export async function POST(request: Request) {
       liveOrdersCreated: false,
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
+    const malformedJson = error instanceof SyntaxError;
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : 'Historical tournament failed safely.' },
-      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+      { ok: false, error: malformedJson ? 'Malformed JSON request body.' : 'Historical tournament could not complete. No exchange order was submitted.' },
+      { status: malformedJson ? 400 : 503, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 }
