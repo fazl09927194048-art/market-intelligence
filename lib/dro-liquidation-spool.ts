@@ -50,7 +50,7 @@ export class JsonlLiquidationSpool {
   append(value: unknown): void {
     const serialized = JSON.stringify(value);
     if (typeof serialized !== 'string') throw new Error('Spool record is not JSON-serializable.');
-    const line = serialized + '\\n';
+    const line = serialized + '\n';
     const addedBytes = Buffer.byteLength(line);
     if (this.fileBytes + addedBytes > 64 * 1024 * 1024) {
       throw new Error('Persistent liquidation spool reached its 64 MiB safety limit.');
@@ -81,7 +81,7 @@ export class JsonlLiquidationSpool {
       const line = JSON.stringify(value);
       if (typeof line !== 'string') throw new Error('Spool contains a non-serializable record.');
       return line;
-    }).join('\\n') + (remaining.length ? '\\n' : '');
+    }).join('\n') + (remaining.length ? '\n' : '');
     const temporary = this.filePath + '.tmp';
     const fd = openSync(temporary, 'w', 0o600);
     try {
