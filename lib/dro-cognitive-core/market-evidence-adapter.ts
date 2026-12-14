@@ -95,7 +95,7 @@ export function buildMarketEvidencePacket(input:{
  }
  const packet=buildEvidencePacket(rows,symbol,timeframe,{
   nowMs:now,
-  maxAgeMsByKey:{'futures.ohlcv':Math.max(180_000,Number(input.technical?.confidence??0)*0+180_000),'futures.volume':180_000,'futures.trades':30_000,'news.verified':7_200_000,'cross_venue.ohlcv':180_000,'futures.open_interest_history':600_000,'futures.funding':600_000,'futures.liquidations':900_000},
+  maxAgeMsByKey:{'futures.ohlcv':Math.max(180_000,Number(input.technical?.confidence??0)*0+180_000),'futures.volume':180_000,'futures.trades':30_000,'news.verified':7_200_000,'cross_venue.ohlcv':180_000,'futures.open_interest_history':600_000,'futures.funding':32_400_000,'futures.liquidations':1_800_000},
  });
  return packet;
 }
