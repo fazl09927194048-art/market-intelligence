@@ -198,7 +198,7 @@ export function runHistoricalStrategyTournament(input:{
   now?:number;
 }):TournamentReport{
   const {candles,config}=input; const now=input.now??Date.now(); validateCandles(candles,now);
-  if(!config.sourceId?.trim()||! /^[A-Z0-9]{2,30}$/.test(config.symbol.toUpperCase())||!config.interval.trim())throw new Error('A valid symbol and interval are required.');
+  if(!config.sourceId?.trim()||! /^[A-Z0-9]{2,30}$/.test(config.symbol.toUpperCase())||!config.interval.trim())throw new Error('A valid source identity, symbol and interval are required.');
   const fee=config.feeBpsPerSide??5,slippage=config.slippageBpsPerSide??2;
   const horizon=Math.max(2,Math.min(100,Math.floor(config.horizonBars??12)));
   const stopMult=config.stopAtrMultiple??1.5,targetMult=config.targetAtrMultiple??2.25;
