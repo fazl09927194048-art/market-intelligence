@@ -204,7 +204,10 @@ export async function loadStoredHistoricalFuturesOpenInterest(input: {
   const points = pointResult.rows.map(row => {
     const point = { symbol: String(row.symbol), period: String(row.period), timestamp: Number(row.timestamp),
       sumOpenInterest: Number(row.sum_open_interest), sumOpenInterestValue: Number(row.sum_open_interest_value) };
-    if (!Number.isSafeInteger(point.timestamp) || !Number.isFinite(point.sumOpenInterest) || point.sumOpenInterest <= 0 ||
+    if (point.symbol !== window.symbol || point.period !== window.period ||
+        !Number.isSafeInteger(point.timestamp) || point.timestamp < window.startTime ||
+        point.timestamp > window.endTime || point.timestamp >= window.now ||
+        !Number.isFinite(point.sumOpenInterest) || point.sumOpenInterest <= 0 ||
         !Number.isFinite(point.sumOpenInterestValue) || point.sumOpenInterestValue <= 0) {
       throw new Error('Stored open-interest point failed integrity validation.');
     }
@@ -212,6 +215,13 @@ export async function loadStoredHistoricalFuturesOpenInterest(input: {
   });
   const coverage = coverageResult.rows.map(row => ({ startTime: Number(row.start_time),
     endTime: Number(row.end_time), period: String(row.period) }));
+  if (coverage.some(receipt => receipt.period !== window.period ||
+      !Number.isSafeInteger(receipt.startTime) || !Number.isSafeInteger(receipt.endTime) ||
+      receipt.startTime < 0 || receipt.endTime <= receipt.startTime ||
+      receipt.startTime > window.endTime || receipt.endTime < window.startTime ||
+      receipt.endTime >= window.now)) {
+    throw new Error('Stored open-interest coverage receipt failed integrity validation.');
+  }
   return { configured: true as const, points, coverage };
 }
 
