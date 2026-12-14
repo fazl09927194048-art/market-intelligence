@@ -29,6 +29,9 @@ export async function prepareChartImage(
     if (!image.naturalWidth || !image.naturalHeight) {
       throw new Error('The selected image has invalid dimensions.');
     }
+    if (image.naturalWidth * image.naturalHeight > 40_000_000) {
+      throw new Error('Image dimensions are too large to process safely. Crop the chart and retry.');
+    }
 
     const scale = Math.min(1, maxDimension / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
