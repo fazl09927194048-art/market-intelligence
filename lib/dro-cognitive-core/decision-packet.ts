@@ -34,6 +34,7 @@ export function evaluateCognitiveDecision(input:{
  opinions:AnalystOpinion[];
  proposedAction:ProposedAction;
  requiredEvidence?:string[];
+ scenarios?:{scenarios:ScenarioPath[];dominant:string};
  nowMs?:number;
 }):CognitiveDecisionPacket {
  const consensus=synthesizeFamilyConsensus(input.opinions);
