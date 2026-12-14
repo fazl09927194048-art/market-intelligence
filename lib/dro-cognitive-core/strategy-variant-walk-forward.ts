@@ -63,7 +63,8 @@ export type VariantWalkForwardRow = {
   test: VariantMetrics;
   selectionScore: number | null;
   researchScore: number | null;
-  trades: { split: 'TRAIN' | 'VALIDATION' | 'TEST'; signalAt: number; entryAt: number; exitAt: number; side: 'LONG' | 'SHORT'; netReturnPct: number }[];
+  trades: { split: 'TRAIN' | 'VALIDATION' | 'TEST'; signalAt: number; entryAt: number; exitAt: number; side: 'LONG' | 'SHORT'; netReturnPct: number; entryPrice: number; fundingReturnPct: number | null; fundingCoverageComplete: boolean }[];
+  fundingCoverageComplete: boolean;
   purgedTrainSignals: number;
   purgedValidationSignals: number;
 };
