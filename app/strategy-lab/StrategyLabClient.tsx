@@ -7,6 +7,7 @@ type TournamentRow = {
   status: string;
   missingEvidence: string[];
   selectionScore: number | null;
+  selectionBlockedReason?: string;
   train: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
   validation: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
   test: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
@@ -122,7 +123,7 @@ export default function StrategyLabClient() {
       <p style={styles.muted}>{report.source.symbol} · {report.source.interval} · {report.source.candleCount.toLocaleString()} persisted candles · evidence coverage {report.source.evidenceCoveragePct}%</p>
       <div style={styles.tableWrap}><table style={{borderCollapse:'collapse',width:'100%',minWidth:900}}><thead><tr>{['Strategy','Status','Validation N','Validation expectancy','Win rate','Profit factor','Max drawdown','Test N','Score'].map(name=><th key={name} style={styles.th}>{name}</th>)}</tr></thead>
       <tbody>{report.results.map(row=><tr key={row.strategyId}>
-        <td style={styles.td}><strong>{row.strategyId}</strong>{row.missingEvidence.length>0&&<div style={{color:'#d8a85f',fontSize:10,marginTop:4}}>Needs: {row.missingEvidence.join(', ')}</div>}</td>
+        <td style={styles.td}><strong>{row.strategyId}</strong>{row.missingEvidence.length>0&&<div style={{color:'#d8a85f',fontSize:10,marginTop:4}}>Needs: {row.missingEvidence.join(', ')}</div>}{row.selectionBlockedReason&&<div style={{color:'#d8a85f',fontSize:10,marginTop:4}}>Ranking blocked: funding costs incomplete</div>}</td>
         <td style={styles.td}><span style={{color:row.status==='EVALUATED'?'#75e4a0':row.status==='BLOCKED_MISSING_EVIDENCE'?'#e7bb72':'#a8b4c5'}}>{statusLabel(row.status)}</span></td>
         <td style={styles.td}>{row.validation.samples}</td><td style={styles.td}>{format(row.validation.expectancyPct)}</td><td style={styles.td}>{format(row.validation.winRatePct,1)}</td><td style={styles.td}>{number(row.validation.profitFactor)}</td><td style={styles.td}>{format(row.validation.maxDrawdownPct)}</td><td style={styles.td}>{row.test.samples}</td><td style={styles.td}>{number(row.selectionScore)}</td>
       </tr>)}</tbody></table></div>
