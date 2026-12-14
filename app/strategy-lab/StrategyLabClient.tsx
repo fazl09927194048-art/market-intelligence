@@ -56,9 +56,10 @@ export default function StrategyLabClient() {
   const [error,setError]=useState('');
   const [ingestion,setIngestion]=useState<any>(null);
   const [fundingIngestion,setFundingIngestion]=useState<any>(null);
+  const [openInterestIngestion,setOpenInterestIngestion]=useState<any>(null);
   const [report,setReport]=useState<Report|null>(null);
   const [variantReport,setVariantReport]=useState<VariantReport|null>(null);
-  const [lastAction,setLastAction]=useState<'ingest'|'funding'|'tournament'|'variants'|null>(null);
+  const [lastAction,setLastAction]=useState<'ingest'|'funding'|'openInterest'|'tournament'|'variants'|null>(null);
   const activeInterval=intervals.find(item=>item.value===interval)!;
     const post=async(path:string,body:unknown)=>{
     const headers: Record<string,string> = {'Content-Type':'application/json'};
@@ -94,6 +95,21 @@ export default function StrategyLabClient() {
       setFundingIngestion(result);
       setMessage('Historical Futures funding events archived. Re-run the 512-variant evaluator to apply funding cash flows.');
     }catch(e){setError(e instanceof Error?e.message:'Funding ingestion failed.');setMessage('Funding archive was not completed.');}
+    finally{setBusy(false);}
+  };
+
+  const ingestOpenInterest=async()=>{
+    setBusy(true);setError('');setOpenInterestIngestion(null);setLastAction('openInterest');
+    try{
+      const startMs=new Date(start).getTime(),endMs=new Date(end).getTime();
+      if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs)throw new Error('Choose a valid historical open-interest time range.');
+      if(endMs>=Date.now())throw new Error('The end of the open-interest window must be in the past.');
+      if(endMs-startMs>30*86_400_000)throw new Error('Binance historical open-interest data is available only for the latest 30 days. Shorten the selected range.');
+      if(interval==='1m')throw new Error('Binance open-interest statistics do not support 1-minute period. Choose 5m or higher.');
+      const result=await post('/api/historical-data/open-interest/ingest',{symbol,period:interval,startTime:Math.floor(startMs),endTime:Math.floor(endMs)});
+      setOpenInterestIngestion(result);
+      setMessage('Historical open-interest observations archived. Missing periods are preserved as missing, never filled with invented values.');
+    }catch(e){setError(e instanceof Error?e.message:'Open-interest ingestion failed.');setMessage('Open-interest archive was not completed.');}
     finally{setBusy(false);}
   };
 
@@ -153,6 +169,7 @@ export default function StrategyLabClient() {
       <div style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:16}}>
         <button style={styles.button} disabled={busy} onClick={ingest}>{busy&&lastAction==='ingest'?'INGESTING…':'INGEST & SAVE FUTURES HISTORY'}</button>
         <button style={styles.secondary} disabled={busy} onClick={ingestFunding}>{busy&&lastAction==='funding'?'ARCHIVING FUNDING…':'ARCHIVE HISTORICAL FUNDING'}</button>
+        <button style={styles.secondary} disabled={busy} onClick={ingestOpenInterest}>{busy&&lastAction==='openInterest'?'ARCHIVING OPEN INTEREST…':'ARCHIVE HISTORICAL OPEN INTEREST'}</button>
         <button style={styles.secondary} disabled={busy} onClick={runTournament}>{busy&&lastAction==='tournament'?'RUNNING…':'RUN 12-FAMILY TOURNAMENT'}</button>
         <button style={styles.button} disabled={busy} onClick={runVariants}>{busy&&lastAction==='variants'?'EVALUATING 512…':'EVALUATE 512 VARIANTS'}</button>
         <button style={styles.secondary} disabled={busy||!token} onClick={clearToken}>CLEAR TOKEN</button>
@@ -174,6 +191,13 @@ export default function StrategyLabClient() {
       <div><div style={styles.label}>Coverage recorded</div><strong>{String(fundingIngestion.coverageRecorded)}</strong></div>
       <div><div style={styles.label}>Storage</div><strong>{cell(fundingIngestion.storage)}</strong></div>
     </div><p style={styles.muted}>{fundingIngestion.symbol} · complete paginated archive window · no exchange orders</p></section>}
+
+    {openInterestIngestion&&<section style={styles.panel}><h2 style={{fontSize:15,marginTop:0}}>Open-interest archive receipt</h2><div style={styles.grid}>
+      <div><div style={styles.label}>Observations received</div><strong>{cell(openInterestIngestion.receivedPoints)}</strong></div>
+      <div><div style={styles.label}>Inserted / updated</div><strong>{cell(openInterestIngestion.insertedOrUpdatedPoints)}</strong></div>
+      <div><div style={styles.label}>Request window archived</div><strong>{String(openInterestIngestion.requestWindowArchived)}</strong></div>
+      <div><div style={styles.label}>Storage</div><strong>{cell(openInterestIngestion.storage)}</strong></div>
+    </div><p style={styles.muted}>{openInterestIngestion.symbol} · {openInterestIngestion.period} · {openInterestIngestion.caveat}</p></section>}
 
     {report&&<section style={styles.panel}><h2 style={{fontSize:16,margin:'0 0 8px'}}>3. Strategy tournament results</h2>
       <p style={styles.muted}>{report.source.symbol} · {report.source.interval} · {report.source.candleCount.toLocaleString()} persisted candles · evidence coverage {report.source.evidenceCoveragePct}%</p>
