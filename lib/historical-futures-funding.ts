@@ -102,6 +102,7 @@ export async function fetchHistoricalFuturesFunding(input: {
   const fetcher = input.fetcher ?? fetch;
   const events: HistoricalFundingEvent[] = [];
   let cursor = validated.startTime;
+  let queryComplete = false;
   while (cursor <= validated.endTime && events.length < MAX_EVENTS_PER_INGEST) {
     const url = new URL('https://fapi.binance.com/fapi/v1/fundingRate');
     url.searchParams.set('symbol', validated.symbol);
@@ -116,7 +117,7 @@ export async function fetchHistoricalFuturesFunding(input: {
     if (!response.ok) throw new Error('Binance Futures funding history returned HTTP ' + response.status + '.');
     const rows: unknown = await response.json();
     if (!Array.isArray(rows)) throw new Error('Binance Futures funding response is not an array.');
-    if (rows.length === 0) break;
+    if (rows.length === 0) { queryComplete = true; break; }
     let lastTime = cursor - 1;
     for (const raw of rows) {
       const event = parseHistoricalFundingEvent(raw, validated.symbol, validated.now);
@@ -127,15 +128,24 @@ export async function fetchHistoricalFuturesFunding(input: {
       events.push(event);
       if (events.length > MAX_EVENTS_PER_INGEST) throw new Error('Funding event cap exceeded.');
     }
-    if (rows.length < PAGE_SIZE || lastTime >= validated.endTime) break;
+    if (rows.length < PAGE_SIZE || lastTime >= validated.endTime) { queryComplete = true; break; }
     cursor = lastTime + 1;
   }
+  if (!queryComplete) throw new Error('Funding history exceeded the ingestion cap before the requested window was fully paginated.');
   return { ...validated, events, sourceId: FUNDING_SOURCE_ID, sourceVersion: SOURCE_VERSION };
 }
 
 export async function persistHistoricalFuturesFunding(input: {
   symbol: string; startTime: number; endTime: number; events: HistoricalFundingEvent[];
 }) {
+  const symbol = input.symbol.trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !Number.isSafeInteger(input.startTime) ||
+      !Number.isSafeInteger(input.endTime) || input.startTime < 0 || input.endTime < input.startTime ||
+      input.events.some(event => event.symbol !== symbol || event.fundingTime < input.startTime ||
+        event.fundingTime > input.endTime || !Number.isFinite(event.fundingRate) ||
+        Math.abs(event.fundingRate) > MAX_ABS_FUNDING_RATE || !Number.isFinite(event.markPrice) || event.markPrice <= 0)) {
+    throw new Error('Funding archive batch failed persistence validation.');
+  }
   const db = database();
   if (!db) return { configured: false, persisted: 0 };
   await ensureSchema(db);
@@ -166,7 +176,7 @@ export async function persistHistoricalFuturesFunding(input: {
       'INSERT INTO dro_historical_futures_funding_coverage (source_id,symbol,start_time,end_time,source_version)' +
       ' VALUES ($1,$2,$3,$4,$5) ON CONFLICT (source_id,symbol,start_time,end_time)' +
       ' DO UPDATE SET source_version=EXCLUDED.source_version,ingested_at=NOW()',
-      [FUNDING_SOURCE_ID, input.symbol, input.startTime, input.endTime, SOURCE_VERSION],
+      [FUNDING_SOURCE_ID, symbol, input.startTime, input.endTime, SOURCE_VERSION],
     );
     await client.query('COMMIT');
     return { configured: true, persisted };
