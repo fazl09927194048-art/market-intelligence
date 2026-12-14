@@ -43,7 +43,7 @@ export function buildMarketEvidencePacket(input:{
  }
  const independentVenues=data.independentVenues;
  if(independentVenues){
-  for(const venue of [independentVenues.coinbase,independentVenues.kraken]){
+  for(const venue of [independentVenues.coinbase,independentVenues.kraken,independentVenues.bybit,independentVenues.okx]){
    const candle=venue.candles.filter(item=>item.closeTime<=now).sort((a,b)=>b.closeTime-a.closeTime)[0];
    if(!candle||venue.status==='down'||!validTime(venue.observedAt))continue;
    rows.push({
