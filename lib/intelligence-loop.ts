@@ -24,6 +24,7 @@ import { evaluateCognitiveDecision } from '@/lib/dro-cognitive-core/decision-pac
 import { selectAdaptiveStrategy } from '@/lib/dro-cognitive-core/adaptive-strategy-router';
 import { buildDerivativesPressureSnapshot } from '@/lib/dro-cognitive-core/derivatives-pressure-service';
 import { analyzeDerivativesPressure, type DerivativesPressureReport } from '@/lib/dro-cognitive-core/derivatives-pressure-analyzer';
+import { loadStoredHistoricalFuturesOpenInterest } from '@/lib/historical-futures-open-interest';
 
 type Story = { title: string; source: string; publishedAt: string; url: string; category: string };
 const FEEDS = [
@@ -94,6 +95,22 @@ function buildMarketIntelligenceScore(technical:any,multi:any,risk:any,signal:an
 }
 
 const cycleInFlight=new Map<string,ReturnType<typeof runCycleInternal>>();
+async function loadStrategyOpenInterestChange(symbol:string,interval:string,now=Date.now()):Promise<number|null>{
+  const supportedPeriods=new Set(['5m','15m','30m','1h','2h','4h','6h','12h','1d']);
+  if(!supportedPeriods.has(interval))return null;
+  const periodMs:Record<string,number>={'5m':300_000,'15m':900_000,'30m':1_800_000,'1h':3_600_000,'2h':7_200_000,'4h':14_400_000,'6h':21_600_000,'12h':43_200_000,'1d':86_400_000};
+  try{
+    const archive=await loadStoredHistoricalFuturesOpenInterest({symbol,period:interval,startTime:now-30*86_400_000,endTime:now-1});
+    if(!archive.configured||archive.points.length<2)return null;
+    const latest=archive.points.at(-1)!;
+    const previous=archive.points.at(-2)!;
+    const duration=periodMs[interval];
+    if(now-latest.timestamp>duration*2||latest.timestamp-previous.timestamp>duration*3)return null;
+    if(previous.sumOpenInterest<=0)return null;
+    const changePct=((latest.sumOpenInterest-previous.sumOpenInterest)/previous.sumOpenInterest)*100;
+    return Number.isFinite(changePct)?changePct:null;
+  }catch{return null;}
+}
 async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:ChartContext,chartVision?:ChartVisionContext|null){
   await initializePersistentMemory();
   const [market, advanced, news, multiTimeFrame] = await Promise.all([getMarkets(), getAdvancedMarketData(safeSymbol, safeInterval, 200), loadNews(), analyzeMultiTimeframe(safeSymbol, safeInterval)]);
@@ -183,6 +200,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
     : 'UNKNOWN' as const;
   const dominantScenarioId=String(scenarios.dominant||'').toLowerCase();
   const strategyScenarioDirection=dominantScenarioId.includes('bull')?'LONG' as const:dominantScenarioId.includes('bear')?'SHORT' as const:'NEUTRAL' as const;
+  const strategyOpenInterestChangePct=await loadStrategyOpenInterestChange(safeSymbol,safeInterval);
   const strategySelection=selectAdaptiveStrategy({symbol:safeSymbol,interval:safeInterval,history:getStrategyTrackRecords(safeSymbol,safeInterval,marketRegime.regime),context:{
     regime:marketRegime.regime,trend:technical.structure.trend==='UP'||technical.structure.trend==='DOWN'||technical.structure.trend==='SIDEWAYS'?technical.structure.trend:'UNKNOWN',
     rsi:technical.indicators.rsi14,volatilityHigh:technical.volatility.regime==='HIGH',volumeExpansion:strategyVolumeExpansion,
@@ -191,7 +209,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
     orderBookImbalance:advanced.futures.orderBook.bids.length>0&&advanced.futures.orderBook.asks.length>0?advanced.microstructure.orderBookImbalance:null,
     tradesAvailable:Array.isArray(advanced.futures.trades)&&advanced.futures.trades.length>0,
     fundingAvailable:advanced.futures.fundingRate!==null,fundingRate:advanced.futures.fundingRate,
-    openInterestChangeAvailable:false,
+    openInterestChangeAvailable:strategyOpenInterestChangePct!==null,openInterestChangePct:strategyOpenInterestChangePct,
     liquidationFeedAvailable:advanced.sourceHealth['Binance Futures Liquidations']==='healthy',
     newsAvailable:newsImpact.sourceCount>0,breakingNews:newsImpact.level==='BREAKING',
     multiTimeframeConflict:multiTimeFrame.conflict,scenarioDirection:strategyScenarioDirection,riskScore:Number(risk.score)||0,
