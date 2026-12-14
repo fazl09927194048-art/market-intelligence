@@ -53,7 +53,7 @@ export type VariantWalkForwardRow = {
   strategyId: string;
   family: StrategyLibraryFamily;
   parameters: StrategyBlueprint['parameters'];
-  status: 'RANKED' | 'INSUFFICIENT_VALIDATION' | 'BLOCKED_MISSING_EVIDENCE' | 'RESEARCH_ONLY';
+  status: 'INSUFFICIENT_VALIDATION' | 'BLOCKED_MISSING_EVIDENCE' | 'RESEARCH_ONLY';
   missingEvidence: string[];
   train: VariantMetrics;
   validation: VariantMetrics;
