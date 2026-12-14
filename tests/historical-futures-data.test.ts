@@ -20,7 +20,7 @@ test('Futures kline parser validates OHLCV and preserves trade-flow fields',()=>
   assert.equal(parsed!.takerBuyBaseVolume,4);
   assert.equal(parseHistoricalFuturesKline(row(0,100_000),100_000),null);
   assert.throws(()=>parseHistoricalFuturesKline([0,100,99,101,100,1,59_999,2,1,1,1],100_000),/invariants/);
-  const missing=row(0,59_999); missing[5]=null;
+  const missing: unknown[]=row(0,59_999); missing[5]=null;
   assert.throws(()=>parseHistoricalFuturesKline(missing,100_000),/Non-numeric/);
 });
 
