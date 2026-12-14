@@ -31,6 +31,8 @@ test('historical window requires valid UTC candle boundaries and bounded range',
   );
   assert.throws(()=>validateHistoricalFuturesWindow({symbol:'BTCUSDT',interval:'1m',startTime:1,endTime:119_999,now:200_000}),/align/);
   assert.throws(()=>validateHistoricalFuturesWindow({symbol:'BTCUSDT',interval:'unsupported',startTime:0,endTime:1000,now:200_000}),/Unsupported/);
+  assert.doesNotThrow(()=>validateHistoricalFuturesWindow({symbol:'BTCUSDT',interval:'1w',startTime:345_600_000,endTime:604_800_000,now:1_000_000_000}));
+  assert.throws(()=>validateHistoricalFuturesWindow({symbol:'BTCUSDT',interval:'1w',startTime:0,endTime:604_800_000,now:1_000_000_000}),/Monday/);
 });
 
 test('history fetcher returns only closed, ordered and contiguous Futures candles',async()=>{
