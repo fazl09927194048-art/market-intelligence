@@ -205,17 +205,21 @@ export function runHistoricalStrategyTournament(input:{
   evidence?:TournamentEvidence[];
   now?:number;
 }):TournamentReport{
-  const {candles,config}=input; const now=input.now??Date.now(); validateCandles(candles,now);
+  const {candles,config}=input; const now=input.now??Date.now();
+  if(!Number.isSafeInteger(now)||now<=0)throw new Error('Tournament clock must be a positive safe integer timestamp.');
+  validateCandles(candles,now);
   if(!config.sourceId?.trim()||! /^[A-Z0-9]{2,30}$/.test(config.symbol.toUpperCase())||!config.interval.trim())throw new Error('A valid source identity, symbol and interval are required.');
   const fee=config.feeBpsPerSide??5,slippage=config.slippageBpsPerSide??2;
-  const horizon=Math.max(2,Math.min(100,Math.floor(config.horizonBars??12)));
+  const horizon=config.horizonBars??12;
+  if(!Number.isSafeInteger(horizon)||horizon<2||horizon>100)throw new Error('Horizon must be an integer between 2 and 100 bars.');
   const evidenceMaxAgeMs=config.evidenceMaxAgeMs??600_000;
   if(!Number.isFinite(evidenceMaxAgeMs)||evidenceMaxAgeMs<=0)throw new Error('Evidence freshness budget must be positive.');
   const minimumEvidenceCoveragePct=config.minimumEvidenceCoveragePct??70;
   if(!Number.isFinite(minimumEvidenceCoveragePct)||minimumEvidenceCoveragePct<=0||minimumEvidenceCoveragePct>100)throw new Error('Minimum evidence coverage must be within (0, 100].');
   const stopMult=config.stopAtrMultiple??1.5,targetMult=config.targetAtrMultiple??2.25;
-  if(![fee,slippage,stopMult,targetMult].every(Number.isFinite)||fee<0||slippage<0||stopMult<=0||targetMult<=0)throw new Error('Execution cost and risk parameters are invalid.');
-  const minSamples=Math.max(2,Math.floor(config.minimumValidationSamples??30));
+  if(![fee,slippage,stopMult,targetMult].every(Number.isFinite)||fee<0||slippage<0||fee>1000||slippage>1000||stopMult<.1||stopMult>20||targetMult<.1||targetMult>20)throw new Error('Execution cost and risk parameters are invalid.');
+  const minSamples=config.minimumValidationSamples??30;
+  if(!Number.isSafeInteger(minSamples)||minSamples<2||minSamples>10000)throw new Error('Minimum validation sample count must be an integer between 2 and 10000.');
   const ratios={train:config.trainRatio??.6,validation:config.validationRatio??.2,test:config.testRatio??.2};
   if(Object.values(ratios).some(x=>!Number.isFinite(x)||x<=0)||Math.abs(ratios.train+ratios.validation+ratios.test-1)>1e-9)throw new Error('Partition ratios must be positive and sum to one.');
   const n=candles.length, trainEnd=Math.floor(n*ratios.train), validationEnd=Math.floor(n*(ratios.train+ratios.validation));
