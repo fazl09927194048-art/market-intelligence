@@ -148,7 +148,7 @@ export function getStrategyTrackRecords(symbol?:string,interval?:string,regime?:
       const split=r.evidence.find(x=>x.startsWith('split:'))?.slice(6) as StrategyOutcomeSplit|undefined;
       const recordInterval=r.evidence.find(x=>x.startsWith('interval:'))?.slice(9);
       const timestamp=Number(r.evidence.find(x=>x.startsWith('sourceTimestamp:'))?.slice(16)??Date.parse(r.timestamp));
-      const maturedAt=Number(r.evidence.find(x=>x.startsWith('maturedAt:'))?.slice(9)??timestamp);
+      const maturedAt=Number(r.evidence.find(x=>x.startsWith('maturedAt:'))?.slice(10)??timestamp);
       if(!strategyId||!recordInterval||!split||!['TRAIN','VALIDATION','TEST'].includes(split)||!Number.isSafeInteger(timestamp)||!Number.isSafeInteger(maturedAt)||maturedAt<timestamp)return[];
       return[{id:r.evidence.find(x=>x.startsWith('tournamentTradeId:'))?.slice(18)??r.id,strategyId,symbol:r.symbol,interval:recordInterval,regime:r.regime,timestamp,maturedAt,split,netReturnPct:Number(r.returnPct)}];
     })
