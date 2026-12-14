@@ -21,6 +21,8 @@ import { buildMarketEvidencePacket, applyAnalystEvidenceContracts } from '@/lib/
 import { synthesizeFamilyConsensus } from '@/lib/dro-cognitive-core/family-consensus';
 import { evaluateCognitiveDecision } from '@/lib/dro-cognitive-core/decision-packet';
 import { selectAdaptiveStrategy } from '@/lib/dro-cognitive-core/adaptive-strategy-router';
+import { buildDerivativesPressureSnapshot } from '@/lib/dro-cognitive-core/derivatives-pressure-service';
+import { analyzeDerivativesPressure, type DerivativesPressureReport } from '@/lib/dro-cognitive-core/derivatives-pressure-analyzer';
 
 type Story = { title: string; source: string; publishedAt: string; url: string; category: string };
 const FEEDS = [
@@ -187,7 +189,32 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const liquidityConflict = (liquidityBrain.confidence >= 70 && liquidityBrain.bias !== 'NEUTRAL' && ((liquidityBrain.bias === 'BUY' && signal.signal === 'SHORT') || (liquidityBrain.bias === 'SELL' && signal.signal === 'LONG')));
   if (liquidityConflict) warnings.push(`Liquidity/order-flow conflict blocked directional execution: ${liquidityBrain.bias} liquidity pressure opposes ${signal.signal}.`);
   const proposedAction = signal.signal === 'LONG' || signal.signal === 'SHORT' ? signal.signal : 'NO_TRADE';
-  const cognitiveDecision = evaluateCognitiveDecision({packet:evidencePacket,opinions:eligibleAnalysts,proposedAction,requiredEvidence:['futures.ohlcv','futures.trades'],scenarios:{scenarios:scenarios.scenarios.map(row=>({id:row.id,probability:row.probability})),dominant:scenarios.dominant}});
+  let derivativesPressureReport: DerivativesPressureReport;
+  let derivativesPressureGeneratedAt = Date.now();
+  try {
+    const snapshot = await buildDerivativesPressureSnapshot({ symbol: safeSymbol, now: derivativesPressureGeneratedAt });
+    derivativesPressureReport = snapshot.report;
+    derivativesPressureGeneratedAt = snapshot.generatedAt;
+    warnings.push(...snapshot.warnings.map(message => 'Derivatives pressure: ' + message));
+  } catch (error) {
+    derivativesPressureReport = analyzeDerivativesPressure({
+      symbol: safeSymbol,
+      now: derivativesPressureGeneratedAt,
+      openInterest: [],
+      funding: [],
+      liquidations: [],
+      collector: { connected: false, lastHeartbeatAt: -1, lastEventAt: null, queueDepth: 20_000, receivedEvents: 0 },
+    });
+    warnings.push('Derivatives pressure service failed; directional decisions are vetoed until persisted evidence is available.');
+  }
+  const cognitiveDecision = evaluateCognitiveDecision({
+    packet:evidencePacket,
+    opinions:eligibleAnalysts,
+    proposedAction,
+    requiredEvidence:['futures.ohlcv','futures.trades'],
+    scenarios:{scenarios:scenarios.scenarios.map(row=>({id:row.id,probability:row.probability})),dominant:scenarios.dominant},
+    derivativesPressure:{report:derivativesPressureReport,generatedAt:derivativesPressureGeneratedAt},
+  });
   if(cognitiveDecision.governanceStatus==='VETOED')warnings.push('DRO COGNITIVE CORE veto: '+cognitiveDecision.abstentionReasons.join(' | '));
   if(analystReadiness.noDataCount>0)warnings.push(analystReadiness.noDataCount+' analyst(s) abstained with NO_DATA because their required evidence is not available or verified.');
   const cognitiveApproved=cognitiveDecision.approvedAction===proposedAction&&proposedAction!=='NO_TRADE';
@@ -228,7 +255,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
     const snapshotId=`${safeSymbol}:${safeInterval}:${forecastBucket}`;
     void recordForecastSnapshot({id:snapshotId,symbol:safeSymbol,interval:safeInterval,forecastAt,bias:forecast.bias,confidence:forecast.confidence,startPrice,expectedLow:forecast.expectedLow,expectedHigh:forecast.expectedHigh,horizonMs:horizonMs(safeInterval),cycleId}).catch(()=>undefined);
   }
-  return {cycleId,strategyVersion,generatedAt:forecastAt,symbol:safeSymbol,interval:safeInterval,chartContext:chart,marketRegime,liquidityBrain,intelligenceScore,strategySelection,tradePlan,chartPatterns,multiTimeframe:multiTimeFrame,risk,eventReaction,market,marketData:advanced,technical,signal:finalSignal,forecast,scenarios,analysts,consensus:{...consensus,confidence:gatedConfidence},cognitiveCore:{version:'dro-cognitive-core-v1',evidencePacket,decision:cognitiveDecision,analystsReady:eligibleAnalysts.length,analystsNoData:analystReadiness.noDataCount},confidenceGate,decisionAudit,invalidation,decisionTrace,news:assetNews.slice(0,30),events:events.slice(0,10),newsImpact,dataValid:market.markets.length>0&&candles.length>=20&&technical.confidence>=50,sourceHealth:{...market.sourceHealth,...advanced.sourceHealth},warnings, outcomeLearning, memoryLearning: { enabled: true, analystPredictionsRecorded: eligibleAnalysts.length, automaticEvaluation: true }};
+  return {cycleId,strategyVersion,generatedAt:forecastAt,symbol:safeSymbol,interval:safeInterval,chartContext:chart,marketRegime,liquidityBrain,intelligenceScore,strategySelection,tradePlan,chartPatterns,multiTimeframe:multiTimeFrame,risk,eventReaction,market,marketData:advanced,technical,signal:finalSignal,forecast,scenarios,analysts,consensus:{...consensus,confidence:gatedConfidence},cognitiveCore:{version:'dro-cognitive-core-v1',evidencePacket,decision:cognitiveDecision,derivativesPressure:{report:derivativesPressureReport,generatedAt:derivativesPressureGeneratedAt},analystsReady:eligibleAnalysts.length,analystsNoData:analystReadiness.noDataCount},confidenceGate,decisionAudit,invalidation,decisionTrace,news:assetNews.slice(0,30),events:events.slice(0,10),newsImpact,dataValid:market.markets.length>0&&candles.length>=20&&technical.confidence>=50,sourceHealth:{...market.sourceHealth,...advanced.sourceHealth},warnings, outcomeLearning, memoryLearning: { enabled: true, analystPredictionsRecorded: eligibleAnalysts.length, automaticEvaluation: true }};
 }
 
 export async function runIntelligenceCycle(symbol='BTCUSDT',interval='15m',chartInput?:Partial<ChartContext>|null,chartVision?:ChartVisionContext|null){
