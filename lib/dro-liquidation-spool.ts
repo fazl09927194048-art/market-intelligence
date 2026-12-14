@@ -35,7 +35,7 @@ export class JsonlLiquidationSpool {
   load(): unknown[] {
     const raw = readFileSync(this.filePath, 'utf8');
     if (!raw.trim()) return [];
-    const lines = raw.split('\\n').filter(Boolean);
+    const lines = raw.split('\\n');\n    if (lines[lines.length - 1] === '') lines.pop();\n    if (lines.some(line => !line.trim())) throw new Error('Persistent liquidation spool contains an empty record; refusing to discard it.');
     if (lines.length > this.maxEntries) throw new Error('Persistent liquidation spool exceeds configured capacity.');
     const parsed = lines.map((line, index) => {
       try { return JSON.parse(line) as unknown; }
