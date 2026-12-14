@@ -266,6 +266,33 @@ export async function POST(request: NextRequest) {
     }
     const interval = safeText(body?.interval || context.match(/\"interval\"\s*:\s*\"([A-Za-z0-9]+)\"/)?.[1] || '15m', 10);
 
+    const hasClientHistory = Array.isArray(body?.history);
+    const clientHistory = normalizeHistory(body?.history);
+    const sessionUserId = await getSessionUserId();
+    let persistedHistory: any[] = [];
+    // An explicitly supplied empty array means the client intentionally started a new chat.
+    // Only clients that omit the history field may resume the persisted conversation.
+    if (!hasClientHistory) {
+      try { persistedHistory = await getPersistentConversation(sessionUserId, 12); } catch { persistedHistory = []; }
+    }
+    // Never fall back to process-global memory: it can mix different sessions on a shared server.
+    const history = hasClientHistory ? clientHistory : persistedHistory;
+    const chatProviderConfigured = Boolean(process.env.DRO_CHAT_API_KEY || process.env.OPENAI_API_KEY);
+    const intent = detectIntent(message, history);
+    if (!imageData && !chatProviderConfigured && (intent === 'greeting' || intent === 'help')) {
+      const text = buildIndependentReply({}, message, false, history);
+      if (message) await persistConversationMessage(sessionUserId, 'user', message).catch(() => false);
+      await persistConversationMessage(sessionUserId, 'assistant', text).catch(() => false);
+      return NextResponse.json({
+        ok: true, text, provider: 'internal-engine', model: 'DRO-INTERNAL-RULES',
+        independent: true, generationMode: 'rules', chatProviderConfigured: false,
+        fallbackReason: 'CHAT_PROVIDER_NOT_CONFIGURED', apiKeyRequired: false,
+        imageAttached: false, imageAnalysisStatus: 'NO_IMAGE', chartEnabled: Boolean(body?.toolContext?.chart),
+        tradePlan: null, chartVision: null, imageTradePlan: null, imageIntelligence: null,
+        intelligence: null, chartData: null, generatedAt: new Date().toISOString(),
+      }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+
     let chartData: any = null;
     try {
       const live = await getLive(symbol, interval);
@@ -285,17 +312,6 @@ export async function POST(request: NextRequest) {
       chartData = { symbol, interval, dataQuality: 'unavailable' };
     }
 
-    const hasClientHistory = Array.isArray(body?.history);
-    const clientHistory = normalizeHistory(body?.history);
-    const sessionUserId = await getSessionUserId();
-    let persistedHistory: any[] = [];
-    // An explicitly supplied empty array means the client intentionally started a new chat.
-    // Only clients that omit the history field may resume the persisted conversation.
-    if (!hasClientHistory) {
-      try { persistedHistory = await getPersistentConversation(sessionUserId, 12); } catch { persistedHistory = []; }
-    }
-    // Never fall back to process-global memory: it can mix different sessions on a shared server.
-    const history = hasClientHistory ? clientHistory : persistedHistory;
     const chartVision = imageData ? await analyzeChartImage(imageData,{symbol,interval,chartData,clientContext:context}) : null;
     const imageTradePlan = chartVision ? buildImageTradePlan(chartVision) : null;
     const centralIntelligence = await runIntelligenceCycle(symbol, interval, null, chartVision);
