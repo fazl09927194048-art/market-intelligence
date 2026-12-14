@@ -219,3 +219,48 @@ export async function persistHistoricalFuturesCandles(input: {
     client.release();
   }
 }
+
+
+export async function loadStoredHistoricalFuturesCandles(input: {
+  symbol: string; interval: string; limit: number; now?: number;
+}) {
+  const symbol = input.symbol.trim().toUpperCase();
+  if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !futuresIntervalMs(input.interval)) {
+    throw new Error('Invalid stored Futures history query.');
+  }
+  if (!Number.isSafeInteger(input.limit) || input.limit < 120 || input.limit > MAX_CANDLES_PER_INGEST) {
+    throw new Error('Stored history limit must be between 120 and 10000 candles.');
+  }
+  const db = database();
+  if (!db) return { configured: false as const, candles: [] as HistoricalFuturesCandle[] };
+  await ensureSchema(db);
+  const result = await db.query(
+    `SELECT open_time,close_time,open_price,high_price,low_price,close_price,base_volume,quote_volume,trade_count,taker_buy_base_volume,taker_buy_quote_volume
+     FROM dro_historical_futures_candles
+     WHERE source_id=$1 AND market_type='FUTURES' AND symbol=$2 AND interval=$3
+     ORDER BY open_time DESC LIMIT $4`,
+    [FUTURES_SOURCE_ID, symbol, input.interval, input.limit],
+  );
+  const candles = result.rows.reverse().map(row => ({
+    openTime: Number(row.open_time), closeTime: Number(row.close_time),
+    open: Number(row.open_price), high: Number(row.high_price), low: Number(row.low_price),
+    close: Number(row.close_price), volume: Number(row.base_volume),
+    quoteVolume: Number(row.quote_volume), trades: Number(row.trade_count),
+    takerBuyBaseVolume: Number(row.taker_buy_base_volume),
+    takerBuyQuoteVolume: Number(row.taker_buy_quote_volume),
+  }));
+  const now = input.now ?? Date.now();
+  for (const candle of candles) {
+    if (![candle.openTime,candle.closeTime,candle.open,candle.high,candle.low,candle.close,candle.volume,
+      candle.quoteVolume,candle.trades,candle.takerBuyBaseVolume,candle.takerBuyQuoteVolume].every(Number.isFinite) ||
+      !Number.isSafeInteger(candle.openTime) || !Number.isSafeInteger(candle.closeTime) ||
+      candle.closeTime >= now || candle.open <= 0 || candle.high < Math.max(candle.open,candle.close) ||
+      candle.low > Math.min(candle.open,candle.close) || candle.high < candle.low ||
+      candle.close <= 0 || candle.volume < 0 || candle.quoteVolume < 0 || candle.trades < 0 ||
+      candle.takerBuyBaseVolume < 0 || candle.takerBuyBaseVolume > candle.volume + 1e-10 ||
+      candle.takerBuyQuoteVolume < 0 || candle.takerBuyQuoteVolume > candle.quoteVolume + 1e-8) {
+      throw new Error('Stored Futures history failed integrity validation.');
+    }
+  }
+  return { configured: true as const, candles };
+}
