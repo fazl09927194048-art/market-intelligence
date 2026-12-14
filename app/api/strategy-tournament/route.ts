@@ -1,20 +1,13 @@
 import { NextResponse } from 'next/server';
-import { getAdvancedMarketData } from '@/lib/market-advanced';
 import { checkLearningWriteAccess } from '@/lib/learning-auth';
 import { consumeRateLimit, tooLarge } from '@/lib/request-guard';
+import { FUTURES_SOURCE_ID, loadStoredHistoricalFuturesCandles } from '@/lib/historical-futures-data';
 import { executeStrategyTournament } from '@/lib/strategy-tournament-service';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 const INTERVALS = new Set(['1m','3m','5m','15m','30m','1h','2h','4h','6h','8h','12h','1d','3d','1w','1M']);
-function intervalMs(interval: string) {
-  const match = interval.match(/^(\d+)(m|h|d|w|M)$/);
-  if (!match) return null;
-  const amount = Number(match[1]);
-  const unit = match[2];
-  return amount * (unit === 'm' ? 60_000 : unit === 'h' ? 3_600_000 : unit === 'd' ? 86_400_000 : unit === 'w' ? 604_800_000 : 2_592_000_000);
-}
 
 export async function POST(request: Request) {
   const access = checkLearningWriteAccess(request);
@@ -36,31 +29,31 @@ export async function POST(request: Request) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ ok: false, error: 'A JSON object is required.' }, { status: 400 });
     const symbol = String(body.symbol ?? 'BTCUSDT').trim().toUpperCase();
     const interval = String(body.interval ?? '15m');
-    const limit = Number(body.limit ?? 500);
+    const limit = Number(body.limit ?? 5_000);
     if (!/^[A-Z0-9]{2,20}$/.test(symbol)) return NextResponse.json({ ok: false, error: 'Invalid symbol.' }, { status: 400 });
     if (!INTERVALS.has(interval)) return NextResponse.json({ ok: false, error: 'Unsupported Futures interval.' }, { status: 400 });
-    if (!Number.isInteger(limit) || limit < 120 || limit > 500) return NextResponse.json({ ok: false, error: 'Limit must be an integer between 120 and 500.' }, { status: 400 });
+    if (!Number.isInteger(limit) || limit < 120 || limit > 10_000) return NextResponse.json({ ok: false, error: 'Limit must be an integer between 120 and 10000.' }, { status: 400 });
+    if (!process.env.DATABASE_URL) return NextResponse.json(
+      { ok: false, error: 'Persistent historical Futures storage is required. Configure DATABASE_URL and ingest history first.' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    );
 
     const now = Date.now();
-    const market = await getAdvancedMarketData(symbol, interval, limit);
-    // Historical Futures evaluation never substitutes Spot candles.
-    const candles = market.futures.candles.filter(candle => candle.closeTime < now);
-    if (candles.length < 120) return NextResponse.json(
-      { ok: false, error: 'At least 120 fully closed Binance USD-M Futures candles are required.', sourceHealth: market.sourceHealth, warnings: market.warnings },
+    const stored = await loadStoredHistoricalFuturesCandles({ symbol, interval, limit, now });
+    if (!stored.configured) return NextResponse.json(
+      { ok: false, error: 'Historical Futures database is unavailable.' },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
-    const duration = intervalMs(interval);
-    const latest = candles[candles.length - 1];
-    if (!duration || now - latest.closeTime > duration * 3) return NextResponse.json(
-      { ok: false, error: 'Futures candle history is stale; no tournament was run.', latestClosedAt: latest.closeTime, sourceHealth: market.sourceHealth },
-      { status: 503, headers: { 'Cache-Control': 'no-store' } },
+    if (stored.candles.length < 120) return NextResponse.json(
+      { ok: false, error: 'At least 120 persisted, fully closed Futures candles are required. Run historical ingestion first.', receivedCandles: stored.candles.length },
+      { status: 422, headers: { 'Cache-Control': 'no-store' } },
     );
-
+    const candles = stored.candles.map(({ quoteVolume: _quoteVolume, trades: _trades, takerBuyBaseVolume: _takerBuyBaseVolume, takerBuyQuoteVolume: _takerBuyQuoteVolume, ...candle }) => candle);
     const result = await executeStrategyTournament({
       candles,
       now,
       config: {
-        sourceId: 'binance-usdm-futures',
+        sourceId: FUTURES_SOURCE_ID,
         symbol,
         interval,
         minimumValidationSamples: 30,
@@ -80,8 +73,8 @@ export async function POST(request: Request) {
       ok: true,
       report: { ...result.report, results: compactResults },
       ingestion: result.ingestion,
-      sourceHealth: market.sourceHealth,
-      warnings: [...result.report.warnings, ...market.warnings],
+      sourceHealth: { 'Persisted Binance USD-M Futures OHLCV': 'healthy' },
+      warnings: [...result.report.warnings, 'Historical Futures funding payments are not included in this OHLCV-only cost model. Results are not fee-complete or ready for live strategy selection.'],
       liveOrdersCreated: false,
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
