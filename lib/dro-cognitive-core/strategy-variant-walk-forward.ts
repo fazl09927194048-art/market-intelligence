@@ -414,7 +414,7 @@ export function runStrategyVariantWalkForward(input: {
       'TEST metrics are reporting-only and never affect ranking.',
       'Auxiliary-data strategies are blocked because this OHLCV-only evaluator does not ingest their required evidence.',
       'Three newly implemented OHLCV archetypes are still marked research-only until independently reviewed and promoted.',
-      'Funding cash flows use (entry, exit] event timing and recorded mark prices; uncovered trade intervals are never treated as funding-free.',
+      'Funding cash flows use (entry, exit] event timing and recorded mark prices. Uncovered trades show provisional pre-funding returns but are disqualified from research ranking.',
       'Final strategy selection remains disabled pending independent TEST review and production governance gates.',
       'The research leader is a validation-only diagnostic, not a best-strategy recommendation or trade signal.',
       'This is offline research only and does not submit exchange orders.',
