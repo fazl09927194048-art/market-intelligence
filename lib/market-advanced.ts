@@ -20,17 +20,6 @@ export type AdvancedMarketData = {
   };
 
 
-/** Keep Futures microstructure isolated: Spot is exposed separately and is never silently substituted. */
-export function selectPrimaryMicrostructure(data: Pick<AdvancedMarketData, 'spot' | 'futures'>) {
-  const orderBook = data.futures.orderBook;
-  const trades = data.futures.trades;
-  return {
-    orderBook,
-    trades,
-    complete: orderBook.bids.length > 0 && orderBook.asks.length > 0 && trades.length > 0,
-  };
-}
-
   symbol: string;
   spot: {
     price: number | null;
@@ -65,6 +54,17 @@ export function selectPrimaryMicrostructure(data: Pick<AdvancedMarketData, 'spot
   warnings: string[];
   fetchedAt: string;
 };
+
+/** Keep Futures microstructure isolated: Spot is exposed separately and is never silently substituted. */
+export function selectPrimaryMicrostructure(data: Pick<AdvancedMarketData, 'spot' | 'futures'>) {
+  const orderBook = data.futures.orderBook;
+  const trades = data.futures.trades;
+  return {
+    orderBook,
+    trades,
+    complete: orderBook.bids.length > 0 && orderBook.asks.length > 0 && trades.length > 0,
+  };
+}
 
 const TIMEOUT = 5000;
 const DEFAULT_LIMIT = 100;
