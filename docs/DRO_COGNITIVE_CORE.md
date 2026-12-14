@@ -97,6 +97,6 @@ The first multi-provider market-data increment adds Coinbase Exchange and Kraken
 - Two independent USD Spot reference venues that disagree by more than 2.00% trigger the high-severity CROSS_VENUE_PRICE_DIVERGENCE critic challenge and veto.
 - Independent venue requests are cached for 10 seconds and concurrent requests for the same symbol/timeframe are deduplicated to reduce rate-limit pressure. Evidence freshness is still measured from the exchange candle close timestamp, not from cache receipt time.
 
-The first supported reference timeframes are 1m, 5m, 15m, 1h, 4h and 1d. Symbols must have a USDT quote on the requested instrument; reference feeds are mapped to the corresponding USD product/pair. Unsupported pairs/timeframes remain unavailable rather than being approximated.
+The first supported reference timeframes are 1m, 5m, 15m, 1h and 1d. Symbols must have a USDT quote on the requested instrument; reference feeds are mapped to the corresponding USD product/pair. Unsupported pairs/timeframes remain unavailable rather than being approximated.
 
 This is cross-venue validation, not yet full independent multi-source Futures coverage. Funding, OI history, synchronized order books, liquidations and verified news remain separate work items.
