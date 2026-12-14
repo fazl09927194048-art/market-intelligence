@@ -176,3 +176,76 @@ export async function persistHistoricalLiquidationEvents(events: HistoricalLiqui
     throw error;
   } finally { client.release(); }
 }
+
+
+export type StoredLiquidationWindow = {
+  symbol: string;
+  startTime: number;
+  endTime: number;
+  limit?: number;
+};
+
+/**
+ * Loads only persisted snapshots for one symbol and bounded time window.
+ * Returned rows are NOT a complete liquidation tape; forceOrder is throttled.
+ */
+export async function loadStoredHistoricalLiquidationEvents(input: StoredLiquidationWindow) {
+  const symbol = input.symbol.trim().toUpperCase();
+  const now = Date.now();
+  const limit = input.limit ?? 5_000;
+  if (!/^[A-Z0-9]{2,20}$/.test(symbol) ||
+      !Number.isSafeInteger(input.startTime) || !Number.isSafeInteger(input.endTime) ||
+      input.startTime < 0 || input.endTime <= input.startTime || input.endTime > now ||
+      input.endTime - input.startTime > 24 * 60 * 60_000 ||
+      !Number.isSafeInteger(limit) || limit < 1 || limit > 5_000) {
+    throw new Error('Invalid stored liquidation query; use a maximum 24-hour window and at most 5,000 rows.');
+  }
+  const db = database();
+  if (!db) return {
+    configured: false as const, symbol, events: [] as HistoricalLiquidationEvent[],
+    coverage: { requestedStart: input.startTime, requestedEnd: input.endTime, returned: 0,
+      earliestObserved: null, latestObserved: null, completeHistoricalCoverage: false as const },
+    caveat: 'Binance forceOrder is a throttled snapshot stream, not a complete historical liquidation tape.',
+  };
+  await ensureSchema(db);
+  const result = await db.query(
+    'SELECT symbol,order_id,event_time,trade_time,liquidation_side,order_side,order_type,average_price,' +
+    'last_filled_quantity,last_fill_notional,cumulative_filled_quantity ' +
+    'FROM dro_historical_futures_liquidations WHERE source_id=$1 AND source_version=$2 AND symbol=$3 ' +
+    'AND trade_time >= $4 AND trade_time <= $5 ORDER BY trade_time DESC LIMIT $6',
+    [LIQUIDATION_SOURCE_ID, SOURCE_VERSION, symbol, input.startTime, input.endTime, limit],
+  );
+  const events = result.rows.map(row => {
+    const event: HistoricalLiquidationEvent = {
+      symbol: String(row.symbol), orderId: String(row.order_id),
+      eventTime: Number(row.event_time), tradeTime: Number(row.trade_time),
+      liquidationSide: row.liquidation_side === 'LONG' ? 'LONG' : 'SHORT',
+      orderSide: row.order_side === 'BUY' ? 'BUY' : 'SELL',
+      orderType: String(row.order_type), averagePrice: Number(row.average_price),
+      lastFilledQuantity: Number(row.last_filled_quantity),
+      lastFillNotional: Number(row.last_fill_notional),
+      cumulativeFilledQuantity: Number(row.cumulative_filled_quantity),
+    };
+    const parsed = parseBinanceLiquidationEvent({
+      e: 'forceOrder', E: event.eventTime, o: {
+        s: event.symbol, S: event.orderSide, i: event.orderId, T: event.tradeTime,
+        ap: event.averagePrice, l: event.lastFilledQuantity, z: event.cumulativeFilledQuantity, o: event.orderType,
+      },
+    }, now);
+    if (parsed.liquidationSide !== event.liquidationSide ||
+        Math.abs(parsed.lastFillNotional - event.lastFillNotional) > 1e-7) {
+      throw new Error('Stored liquidation row failed integrity validation.');
+    }
+    return event;
+  }).reverse();
+  const timestamps = events.map(event => event.tradeTime);
+  return {
+    configured: true as const, symbol, events,
+    coverage: {
+      requestedStart: input.startTime, requestedEnd: input.endTime, returned: events.length,
+      earliestObserved: timestamps[0] ?? null, latestObserved: timestamps[timestamps.length - 1] ?? null,
+      completeHistoricalCoverage: false as const,
+    },
+    caveat: 'Observed stream snapshots only. Missing timestamps and empty windows must never be interpreted as zero liquidations.',
+  };
+}
