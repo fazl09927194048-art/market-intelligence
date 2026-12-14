@@ -233,7 +233,7 @@ export function runHistoricalStrategyTournament(input:{
   const tradesByStrategy=new Map<TournamentStrategyId,TournamentTrade[]>();
   const missingByStrategy=new Map<TournamentStrategyId,string[]>();
   for(const def of STRATEGIES){
-    const missing=def.needs.filter(field=>![...evidenceMap.values()].some(e=>e[field as keyof TournamentEvidence]!==undefined&&e[field as keyof TournamentEvidence]!==null));
+    const missing=def.needs.filter(field=>![...evidenceMap.values()].some(e=>field==='newsValidated'?e.newsValidated===true:e[field as keyof TournamentEvidence]!==undefined&&e[field as keyof TournamentEvidence]!==null));
     missingByStrategy.set(def.id,missing);
     const trades:TournamentTrade[]=[];
     if(!missing.length){
@@ -255,7 +255,7 @@ export function runHistoricalStrategyTournament(input:{
           if(stopHit||targetHit){
             // Gap-through fills are conservatively priced at the worse opening price.
             if(stopHit){exit=side==='LONG'?Math.min(stop,bar.open):Math.max(stop,bar.open);reason='STOP_LOSS';}
-            else {exit=side==='LONG'?Math.max(target,bar.open):Math.min(target,bar.open);reason='TAKE_PROFIT';}
+            else {exit=target;reason='TAKE_PROFIT';}
             exitIndex=j;break;
           }
         }
