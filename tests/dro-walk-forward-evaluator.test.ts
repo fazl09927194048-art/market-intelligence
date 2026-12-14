@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateHypothesisPath, evaluateDirectionalForecastPath, splitWalkForward, summarizeNetReturns, type EvaluationCandle } from '../lib/dro-cognitive-core/walk-forward-evaluator';
+import { evaluateHypothesisPath, evaluateDirectionalForecastPath, splitWalkForward, splitPurgedWalkForward, summarizeNetReturns, type EvaluationCandle } from '../lib/dro-cognitive-core/walk-forward-evaluator';
 
 const hypothesis = { predictionAt:0, side:'LONG' as const, entry:100, stopLoss:95, takeProfit:110, horizonMs:20, feeBpsPerSide:5, slippageBpsPerSide:2 };
 const candles:EvaluationCandle[]=[
@@ -79,4 +79,14 @@ test('directional forecast evaluator does not score a horizon before it matures'
   {openTime:2000,closeTime:2999,open:102,high:105,low:101,close:104},
  ];
  assert.equal(evaluateDirectionalForecastPath({predictionAt:1000,side:'LONG',horizonMs:2000,feeBpsPerSide:0,slippageBpsPerSide:0},path,2999).status,'INCOMPLETE');
+});
+
+test('purged walk-forward removes training and validation labels that overlap the next partition',()=>{
+ const rows=Array.from({length:20},(_,i)=>({at:i*10+10,labelEnd:i*10+15}));
+ const split=splitPurgedWalkForward(rows,row=>row.at,row=>row.labelEnd);
+ assert.ok(split.purgedTrain>0);
+ assert.ok(split.purgedValidation>0);
+ assert.ok(split.train.every(row=>row.labelEnd<split.validation[0].at));
+ assert.ok(split.validation.every(row=>row.labelEnd<split.test[0].at));
+ assert.ok(split.test.length>0);
 });
