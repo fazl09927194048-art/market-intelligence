@@ -13,7 +13,7 @@ import { recordForecastSnapshot } from '@/lib/forecast-snapshots';
 import { buildScenarios } from '@/lib/scenario-engine';
 import { evaluateInvalidation } from '@/lib/invalidation-engine';
 import { buildDecisionTrace } from '@/lib/decision-trace';
-import { initializePersistentMemory, rememberAnalystOpinions, evaluateMaturedPredictions } from '@/lib/analyst-memory';
+import { initializePersistentMemory, rememberAnalystOpinions, evaluateMaturedPredictions, getStrategyTrackRecords } from '@/lib/analyst-memory';
 import { detectMarketRegime } from '@/lib/market-regime';
 import { analyzeLiquidityBrain } from '@/lib/liquidity-brain';
 import { getActiveStrategy } from '@/lib/strategy-evolution';
@@ -167,7 +167,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
     : 'UNKNOWN' as const;
   const dominantScenarioId=String(scenarios.dominant||'').toLowerCase();
   const strategyScenarioDirection=dominantScenarioId.includes('bull')?'LONG' as const:dominantScenarioId.includes('bear')?'SHORT' as const:'NEUTRAL' as const;
-  const strategySelection=selectAdaptiveStrategy({symbol:safeSymbol,interval:safeInterval,context:{
+  const strategySelection=selectAdaptiveStrategy({symbol:safeSymbol,interval:safeInterval,history:getStrategyTrackRecords(safeSymbol,safeInterval,marketRegime.regime),context:{
     regime:marketRegime.regime,trend:technical.structure.trend==='UP'||technical.structure.trend==='DOWN'||technical.structure.trend==='SIDEWAYS'?technical.structure.trend:'UNKNOWN',
     rsi:technical.indicators.rsi14,volatilityHigh:technical.volatility.regime==='HIGH',volumeExpansion:strategyVolumeExpansion,
     priceOutsideBand:strategyPriceOutsideBand,
