@@ -252,6 +252,7 @@ export function splitPurgedWalkForward<T>(
   labelEndOf: (row: T) => number,
   ratios = { train: 0.6, validation: 0.2, test: 0.2 },
 ): PurgedWalkForwardSplit<T> {
+  for(const row of rows){const start=timestampOf(row),end=labelEndOf(row);if(!Number.isFinite(end)||end<start)throw new Error('Every label end must be finite and no earlier than its observation timestamp.');}
   const base=splitWalkForward(rows,timestampOf,ratios);
   const validationStart=timestampOf(base.validation[0]);
   const testStart=timestampOf(base.test[0]);
