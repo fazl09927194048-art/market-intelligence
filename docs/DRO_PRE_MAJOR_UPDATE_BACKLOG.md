@@ -3,7 +3,7 @@
 Audit date: 2026-12-14
 Repository: `fazl09927194048-art/market-intelligence`
 Integration branch: `integration/dro-site-completion`
-Current integration head at audit: `23d0562681ff8b4df60c632963403c7a2a021b79`
+Latest audited implementation commit: `70a32ff1352e7100c6668c9055e9e581af1073cd`
 Production Render branch: `feature/dro-chat-workspace`
 Production commit: `f719ca27b9fc2d6b3a4fe3065c47f51491ba5606`
 
@@ -12,9 +12,10 @@ This is a pre-release inventory, not a declaration that all items are implemente
 ## Verified release facts
 
 - PR #5 (`integration/dro-site-completion` → `main`) is open and Draft; not merged.
-- Latest integration head `23d05626` passed CI: npm install, tests, TypeScript typecheck and production build. Runs:
-  - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49369981226
-  - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49369991467
+- Latest audited implementation commit `70a32ff` passed push CI: npm install, 221 tests, TypeScript typecheck and production build. Run:
+  - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49373536081
+- PR CI for the same commit was still running at the last audit check:
+  - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49373549755
 - Render service `market-intelligence` is configured to auto-deploy from `feature/dro-chat-workspace`, not the integration branch. Its latest Live deploy is commit `f719ca27` (2026-11-08). The integration branch has not been deployed.
 - PR #2 (`fix/phone-control-webrtc-v2`) is open/Draft and unmerged.
 - PR #3 (`feature/dro-digital-lab-v1`) is open, not Draft, and unmerged.
@@ -32,11 +33,17 @@ This is a pre-release inventory, not a declaration that all items are implemente
 - [ ] Deploy only after explicit release approval; verify live health, key routes and logs after deployment.
 
 ### B. DRO chat, image scan and core UX
-- [ ] End-to-end test `/api/chat` and `/dro`: Persian/English, follow-up context, provider-free mode, error handling and no silent empty replies.
-- [ ] Test image attach, image scanner, vision-provider optional behavior, malformed/large image handling and chart evidence provenance.
-- [ ] Verify Deep Scan end-to-end; the prior issue reported client-side failure. Do not mark complete based on UI presence alone.
-- [ ] Confirm upload/scan controls remain visible and usable on mobile.
-- [ ] Test conversation history persistence, clearing, reload and symbol/timeframe context.
+- [x] Code-audit `/api/chat` and `/dro`: Persian/English paths, internal provider-free fallback, request validation, response contract and history flow reviewed. Live browser/API smoke tests remain pending.
+- [x] Shared chart-image preprocessing now validates PNG/JPEG/WebP, bounds input size, resizes and compresses to an API-safe payload; AI workspace, full-page DRO chat and dedicated Image Scanner use it.
+- [x] Image Scanner API now enforces the actual streamed request-body limit (not only Content-Length), rejects malformed image data URLs with 400 and oversized requests with 413.
+- [x] Screenshot-derived visible prices are no longer injected as a `verified` browser quote; the image pipeline keeps them as visual evidence and independently runs the market intelligence cycle.
+- [x] Intelligence-cycle cache keys now fingerprint the full relevant chart-vision evidence to prevent different screenshots from reusing a stale vision-derived cycle.
+- [x] Explicit empty client history now means “new chat”; the server resumes persisted history only when a client omits the history field.
+- [x] Deep Scan route mapping verified: AI workspace sends the uploaded chart to `/api/chat`, which calls chart vision, the central intelligence cycle and specialist analyst brain; the response exposes image status, uncertainty, specialist coverage, consensus, risk and invalidation.
+- [ ] Run live end-to-end tests for Persian/English, multi-turn follow-up, provider-free mode, Vision configured/unconfigured, malformed/large images and Deep Scan. No live runtime claim until tested.
+- [ ] Confirm upload/scan controls remain visible and usable on supported mobile browsers and test camera/gallery selection.
+- [ ] Test conversation persistence, clear/new-chat, reload and symbol/timeframe context against a running deployment.
+
 - [ ] Audit every visible Settings control. Current `SettingsPanel.tsx` contains static/default controls and no-op handlers (including analysis depth, forecast horizon, several intelligence/chart toggles, tracked symbols, trading profile and security display toggles). Wire each to a real persisted behavior or clearly mark it informational/disabled; do not leave misleading interactive controls.
 - [ ] Replace the Settings APK download URL with a verified release asset; verify the asset can actually be downloaded and installed.
 
