@@ -19,11 +19,12 @@ export async function prepareChartImage(
   try {
     const image = new Image();
     image.decoding = 'async';
-    image.src = sourceUrl;
-    await new Promise<void>((resolve, reject) => {
+    const decoded = new Promise<void>((resolve, reject) => {
       image.onload = () => resolve();
       image.onerror = () => reject(new Error('The selected image could not be decoded.'));
     });
+    image.src = sourceUrl;
+    await decoded;
 
     if (!image.naturalWidth || !image.naturalHeight) {
       throw new Error('The selected image has invalid dimensions.');
