@@ -45,6 +45,7 @@ export type TournamentConfig = {
   minimumValidationSamples?: number;
   horizonBars?: number;
   evidenceMaxAgeMs?: number;
+  minimumEvidenceCoveragePct?: number;
   stopAtrMultiple?: number;
   targetAtrMultiple?: number;
 };
@@ -210,6 +211,8 @@ export function runHistoricalStrategyTournament(input:{
   const horizon=Math.max(2,Math.min(100,Math.floor(config.horizonBars??12)));
   const evidenceMaxAgeMs=config.evidenceMaxAgeMs??600_000;
   if(!Number.isFinite(evidenceMaxAgeMs)||evidenceMaxAgeMs<=0)throw new Error('Evidence freshness budget must be positive.');
+  const minimumEvidenceCoveragePct=config.minimumEvidenceCoveragePct??70;
+  if(!Number.isFinite(minimumEvidenceCoveragePct)||minimumEvidenceCoveragePct<=0||minimumEvidenceCoveragePct>100)throw new Error('Minimum evidence coverage must be within (0, 100].');
   const stopMult=config.stopAtrMultiple??1.5,targetMult=config.targetAtrMultiple??2.25;
   if(![fee,slippage,stopMult,targetMult].every(Number.isFinite)||fee<0||slippage<0||stopMult<=0||targetMult<=0)throw new Error('Execution cost and risk parameters are invalid.');
   const minSamples=Math.max(2,Math.floor(config.minimumValidationSamples??30));
@@ -241,7 +244,7 @@ export function runHistoricalStrategyTournament(input:{
   const tradesByStrategy=new Map<TournamentStrategyId,TournamentTrade[]>();
   const missingByStrategy=new Map<TournamentStrategyId,string[]>();
   for(const def of STRATEGIES){
-    const missing=def.needs.filter(field=>![...evidenceMap.values()].some(e=>field==='newsValidated'?e.newsValidated===true:e[field as keyof TournamentEvidence]!==undefined&&e[field as keyof TournamentEvidence]!==null));
+    const missing=def.needs.filter(field=>{const covered=[...evidenceMap.values()].filter(e=>field==='newsValidated'?e.newsValidated===true:e[field as keyof TournamentEvidence]!==undefined&&e[field as keyof TournamentEvidence]!==null).length;return covered/n*100<minimumEvidenceCoveragePct;});
     missingByStrategy.set(def.id,missing);
     const trades:TournamentTrade[]=[];
     if(!missing.length){
@@ -291,7 +294,7 @@ export function runHistoricalStrategyTournament(input:{
     execution:{entry:'NEXT_CANDLE_OPEN',ambiguousIntrabar:'STOP_FIRST',feeBpsPerSide:fee,slippageBpsPerSide:slippage,horizonBars:horizon,stopAtrMultiple:stopMult,targetAtrMultiple:targetMult},
     partitions:{train:trainEnd,validation:validationEnd-trainEnd,test:n-validationEnd,purgedTrain:Math.min(horizon+1,Math.max(0,trainEnd-40)),purgedValidation:Math.min(horizon+1,Math.max(0,validationEnd-trainEnd))},
     policy:{selectionUses:'VALIDATION_ONLY',testSetIsReportingOnly:true,minimumValidationSamples:minSamples},results,
-    warnings:['No live orders are created.','Strategies requiring absent evidence are blocked, not approximated.','Trade labels crossing a partition boundary are discarded; TEST results never affect selection.','Costs are explicit simulation assumptions, not exchange fills.','Auxiliary evidence is accepted only with source identity, validated status, candle-aligned observation time and bounded receipt age.']};
+    warnings:['No live orders are created.','Strategies requiring absent evidence are blocked, not approximated.','Trade labels crossing a partition boundary are discarded; TEST results never affect selection.','Costs are explicit simulation assumptions, not exchange fills.','Auxiliary evidence is accepted only with source identity, validated status, candle-aligned observation time and bounded receipt age.','Evidence-dependent strategies require the configured minimum historical evidence coverage across the full candle window.']};
 }
 
 
