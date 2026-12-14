@@ -3,10 +3,11 @@ import { ANALYST_CONTRACTS, validateAnalystContractCoverage } from './analyst-co
 import type { EvidencePacket } from './evidence-registry';
 import type { CriticReport } from './critic';
 import type { synthesizeFamilyConsensus } from './family-consensus';
+import type { ScenarioAssessment } from './scenario-adjudicator';
 type Consensus = ReturnType<typeof synthesizeFamilyConsensus>;
 export type ProposedAction = 'LONG'|'SHORT'|'NO_TRADE';
 export type VerificationReport = {version:'dro-verifier-v1';status:'VERIFIED'|'DEGRADED'|'REJECTED';ok:boolean;veto:boolean;checks:Array<{code:string;passed:boolean;severity:'HIGH'|'MEDIUM'|'LOW';message:string}>};
-export function verifyCognitiveDecision(input:{packet:EvidencePacket;opinions:AnalystOpinion[];consensus:Consensus;critic:CriticReport;action:ProposedAction;requiredEvidence?:string[]}):VerificationReport {
+export function verifyCognitiveDecision(input:{packet:EvidencePacket;opinions:AnalystOpinion[];consensus:Consensus;critic:CriticReport;scenarioAssessment?:ScenarioAssessment;action:ProposedAction;requiredEvidence?:string[]}):VerificationReport {
  const checks:VerificationReport['checks']=[];
  const add=(code:string,passed:boolean,severity:'HIGH'|'MEDIUM'|'LOW',message:string)=>checks.push({code,passed,severity,message});
  const coverage=validateAnalystContractCoverage();
@@ -20,6 +21,7 @@ export function verifyCognitiveDecision(input:{packet:EvidencePacket;opinions:An
  const unknown=input.opinions.filter(x=>!contractIds.has(x.id));
  add('NO_UNKNOWN_ANALYSTS',unknown.length===0,'MEDIUM',unknown.length?'Unknown analyst IDs: '+unknown.map(x=>x.id).join(', '):'All returned analyst IDs are registered.');
  if(input.action!=='NO_TRADE'){
+  add('SCENARIO_COHERENCE',input.scenarioAssessment?.ok===true,'HIGH',input.scenarioAssessment?.ok?'Bull/bear scenario path is coherent with independent family consensus.':'Scenario path is missing, malformed or conflicts with the proposed direction.');
   add('FAMILY_DIVERSITY',input.consensus.activeFamilies>=2,'HIGH','A trade proposal requires at least two independent evidence families.');
   add('CONSENSUS_DIRECTION',input.consensus.direction===input.action,'HIGH','Trade direction must match family-balanced consensus.');
   add('DIRECTIONAL_AGREEMENT',input.consensus.agreement>=60,'HIGH','Directional family agreement must be at least 60%; current: '+input.consensus.agreement+'%.');
