@@ -3,7 +3,7 @@
 Audit date: 2026-12-14
 Repository: `fazl09927194048-art/market-intelligence`
 Integration branch: `integration/dro-site-completion`
-Latest audited implementation commit: `70a32ff1352e7100c6668c9055e9e581af1073cd`
+Latest audited implementation commit: `501a660d2cd7e2d831f0171d649efe9eea663bf4`
 Production Render branch: `feature/dro-chat-workspace`
 Production commit: `f719ca27b9fc2d6b3a4fe3065c47f51491ba5606`
 
@@ -12,10 +12,9 @@ This is a pre-release inventory, not a declaration that all items are implemente
 ## Verified release facts
 
 - PR #5 (`integration/dro-site-completion` → `main`) is open and Draft; not merged.
-- Latest audited implementation commit `70a32ff` passed push CI: npm install, 221 tests, TypeScript typecheck and production build. Run:
-  - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49373536081
-- PR CI for the same commit was still running at the last audit check:
-  - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49373549755
+- Latest audited implementation commit `501a660` passed push and PR CI: npm install, 226 tests, TypeScript typecheck and production build. Runs:
+  - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49374654302
+  - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49374666988
 - Render service `market-intelligence` is configured to auto-deploy from `feature/dro-chat-workspace`, not the integration branch. Its latest Live deploy is commit `f719ca27` (2026-11-08). The integration branch has not been deployed.
 - PR #2 (`fix/phone-control-webrtc-v2`) is open/Draft and unmerged.
 - PR #3 (`feature/dro-digital-lab-v1`) is open, not Draft, and unmerged.
@@ -38,6 +37,8 @@ This is a pre-release inventory, not a declaration that all items are implemente
 - [x] Image Scanner API now enforces the actual streamed request-body limit (not only Content-Length), rejects malformed image data URLs with 400 and oversized requests with 413.
 - [x] Screenshot-derived visible prices are no longer injected as a `verified` browser quote; the image pipeline keeps them as visual evidence and independently runs the market intelligence cycle.
 - [x] Intelligence-cycle cache keys now fingerprint the full relevant chart-vision evidence to prevent different screenshots from reusing a stale vision-derived cycle.
+- [x] Directional chart-vision influence now requires `available=true`, confidence ≥55, visual quality ≥50, bullish/bearish direction and fewer than four unresolved uncertainties; shared gating is covered by five unit tests.
+- [x] Deep Scan UI now displays the image-only candidate plan separately from the final DRO plan and reports eligible analysts separately from total analyst reports/NO_DATA.
 - [x] Explicit empty client history now means “new chat”; the server resumes persisted history only when a client omits the history field.
 - [x] Deep Scan route mapping verified: AI workspace sends the uploaded chart to `/api/chat`, which calls chart vision, the central intelligence cycle and specialist analyst brain; the response exposes image status, uncertainty, specialist coverage, consensus, risk and invalidation.
 - [ ] Run live end-to-end tests for Persian/English, multi-turn follow-up, provider-free mode, Vision configured/unconfigured, malformed/large images and Deep Scan. No live runtime claim until tested.
