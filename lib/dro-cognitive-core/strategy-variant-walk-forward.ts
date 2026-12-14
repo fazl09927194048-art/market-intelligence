@@ -6,6 +6,7 @@
  * TEST is a sealed reporting partition. Auxiliary-data families fail closed.
  * No exchange orders or live-trading actions are performed.
  */
+import { calculateTradeFundingReturnPct, hasCompleteFundingCoverage, type HistoricalFundingEvent, type FundingCoverage } from '../historical-futures-funding';
 import {
   DRO_STRATEGY_LIBRARY,
   type StrategyBlueprint,
@@ -35,6 +36,8 @@ export type VariantWalkForwardConfig = {
   minimumValidationSamples?: number;
   maximumDrawdownPct?: number;
   stopAtrMultiple?: number;
+  fundingEvents?: HistoricalFundingEvent[];
+  fundingCoverage?: FundingCoverage[];
 };
 
 export type VariantMetrics = {
@@ -72,7 +75,8 @@ export type VariantWalkForwardReport = {
   partitions: { trainCandles: number; validationCandles: number; testCandles: number; purgedTrainSignals: number; purgedValidationSignals: number };
   execution: { entry: 'NEXT_CANDLE_OPEN'; ambiguousIntrabar: 'STOP_FIRST'; horizonBars: number; feeBpsPerSide: number; slippageBpsPerSide: number; stopAtrMultiple: number };
   policy: { totalVariants: number; validationOnlySelection: true; testSetReportingOnly: true; minimumValidationSamples: number; maximumDrawdownPct: number; confidenceZScore: number; multipleComparisonCorrection: 'BONFERRONI_512_VARIANTS' };
-  status: 'FUNDING_COSTS_INCOMPLETE' | 'NO_VALIDATED_VARIANT';
+  status: 'FUNDING_COVERAGE_INCOMPLETE' | 'NO_VALIDATED_VARIANT';
+  funding: { eventsLoaded: number; coveredTradeCount: number; uncoveredTradeCount: number; coverageComplete: boolean };
   selected: null;
   researchLeader: VariantWalkForwardRow | null;
   results: VariantWalkForwardRow[];
@@ -245,7 +249,7 @@ function evaluateBlueprint(input: {
   minimumSamples: number;
   maximumDrawdownPct: number;
 }): VariantWalkForwardRow {
-  const { blueprint, candles, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct } = input;
+  const { blueprint, candles, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct, fundingEvents, fundingCoverage } = input;
   const auxiliary = blueprint.requiredEvidence.filter(x => x !== 'closed_ohlcv');
   const unsupported = blueprint.executionStatus === 'RESEARCH_ONLY';
   const supportedOhlcvFamilies: StrategyLibraryFamily[] = [
@@ -258,7 +262,7 @@ function evaluateBlueprint(input: {
   if (missingEvidence.length) {
     return { strategyId: blueprint.id, family: blueprint.family, parameters: blueprint.parameters,
       status: unsupported ? 'RESEARCH_ONLY' : 'BLOCKED_MISSING_EVIDENCE', missingEvidence,
-      train: empty, validation: empty, test: empty, selectionScore: null, researchScore: null, trades: [], purgedTrainSignals: 0, purgedValidationSignals: 0 };
+      train: empty, validation: empty, test: empty, selectionScore: null, researchScore: null, trades: [], fundingCoverageComplete: false, purgedTrainSignals: 0, purgedValidationSignals: 0 };
   }
 
   const trades: Trade[] = [];
@@ -300,10 +304,17 @@ function evaluateBlueprint(input: {
       }
     }
     const gross = side === 'LONG' ? (exit - entry) / entry * 100 : (entry - exit) / entry * 100;
-    const net = gross - 2 * (fee + slippage) / 100;
+    const exitAt = candles[exitIndex].closeTime;
+    const fundingCoverageComplete = hasCompleteFundingCoverage(fundingCoverage ?? [], candles[entryIndex].openTime, exitAt);
+    const fundingReturnPct = fundingCoverageComplete
+      ? calculateTradeFundingReturnPct({ side, entryPrice: entry, entryTime: candles[entryIndex].openTime,
+          exitTime: exitAt, events: fundingEvents ?? [] })
+      : null;
+    const net = gross - 2 * (fee + slippage) / 100 + (fundingReturnPct ?? 0);
     if (!finite(net) || net <= -100) continue;
     trades.push({ split, signalAt: candles[i].closeTime, entryAt: candles[entryIndex].openTime,
-      exitAt: candles[exitIndex].closeTime, side, netReturnPct: Number(net.toFixed(6)) });
+      exitAt, side, netReturnPct: Number(net.toFixed(6)), entryPrice: entry,
+      fundingReturnPct, fundingCoverageComplete });
     nextAllowed = exitIndex + 1;
   }
   const train = calculateMetrics(trades.filter(t => t.split === 'TRAIN'));
@@ -311,7 +322,8 @@ function evaluateBlueprint(input: {
   const test = calculateMetrics(trades.filter(t => t.split === 'TEST'));
   const profitFactorEligible = validation.profitFactor === null ? validation.wins > 0 : validation.profitFactor > 1;
   const profitFactorScore = validation.profitFactor === null ? 3 : Math.min(3, validation.profitFactor ?? 0);
-  const eligible = validation.samples >= minimumSamples &&
+  const fundingCoverageComplete = trades.length > 0 && trades.every(trade => trade.fundingCoverageComplete);
+  const eligible = fundingCoverageComplete && validation.samples >= minimumSamples &&
     (validation.expectancyPct ?? -Infinity) > 0 &&
     profitFactorEligible &&
     (validation.maxDrawdownPct ?? Infinity) <= maximumDrawdownPct &&
@@ -323,8 +335,8 @@ function evaluateBlueprint(input: {
   const researchQualified = eligible && score !== null && score > 0;
   return { strategyId: blueprint.id, family: blueprint.family, parameters: blueprint.parameters,
     status: researchQualified ? 'RESEARCH_ONLY' : 'INSUFFICIENT_VALIDATION',
-    missingEvidence: researchQualified ? ['historical_funding_costs'] : [], train, validation, test,
-    selectionScore: null, researchScore: researchQualified ? score : null, trades,
+    missingEvidence: fundingCoverageComplete ? [] : ['complete_historical_funding_coverage'], train, validation, test,
+    selectionScore: null, researchScore: researchQualified ? score : null, trades, fundingCoverageComplete,
     purgedTrainSignals, purgedValidationSignals };
 }
 
@@ -368,6 +380,7 @@ export function runStrategyVariantWalkForward(input: {
   const boundaries = { trainEnd, validationEnd, length: candles.length };
   const results = DRO_STRATEGY_LIBRARY.map(blueprint => evaluateBlueprint({
     blueprint, candles, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct,
+    fundingEvents: config.fundingEvents ?? [], fundingCoverage: config.fundingCoverage ?? [],
   }));
   const researchRanked = results.filter(row => row.researchScore !== null)
     .sort((a,b) => (b.researchScore ?? -Infinity) - (a.researchScore ?? -Infinity) || a.strategyId.localeCompare(b.strategyId));
@@ -385,7 +398,13 @@ export function runStrategyVariantWalkForward(input: {
     policy: { totalVariants: DRO_STRATEGY_LIBRARY.length, validationOnlySelection: true, testSetReportingOnly: true,
       minimumValidationSamples: minimumSamples, maximumDrawdownPct, confidenceZScore: MULTIPLE_TEST_Z,
       multipleComparisonCorrection: 'BONFERRONI_512_VARIANTS' },
-    status: researchLeader ? 'FUNDING_COSTS_INCOMPLETE' : 'NO_VALIDATED_VARIANT',
+    status: results.some(row => row.trades.length > 0 && !row.fundingCoverageComplete) ? 'FUNDING_COVERAGE_INCOMPLETE' : 'NO_VALIDATED_VARIANT',
+    funding: {
+      eventsLoaded: config.fundingEvents?.length ?? 0,
+      coveredTradeCount: results.reduce((sum, row) => sum + row.trades.filter(trade => trade.fundingCoverageComplete).length, 0),
+      uncoveredTradeCount: results.reduce((sum, row) => sum + row.trades.filter(trade => !trade.fundingCoverageComplete).length, 0),
+      coverageComplete: results.some(row => row.researchScore !== null) && results.filter(row => row.trades.length > 0).every(row => row.fundingCoverageComplete),
+    },
     selected: null,
     researchLeader,
     results: [...researchRanked, ...results.filter(x => x.researchScore === null).sort((a,b) => a.strategyId.localeCompare(b.strategyId))],
@@ -394,7 +413,8 @@ export function runStrategyVariantWalkForward(input: {
       'TEST metrics are reporting-only and never affect ranking.',
       'Auxiliary-data strategies are blocked because this OHLCV-only evaluator does not ingest their required evidence.',
       'Three newly implemented OHLCV archetypes are still marked research-only until independently reviewed and promoted.',
-      'Funding payments are not included; all positive research candidates remain non-selectable and selectionScore is suppressed.',
+      'Funding cash flows use (entry, exit] event timing and recorded mark prices; uncovered trade intervals are never treated as funding-free.',
+      'Final strategy selection remains disabled pending independent TEST review and production governance gates.',
       'The research leader is a validation-only diagnostic, not a best-strategy recommendation or trade signal.',
       'This is offline research only and does not submit exchange orders.',
     ],
