@@ -28,6 +28,8 @@ async function main() {
   let lastEventAt = 0;
   let received = 0;
   let rejected = 0;
+  const receivedBySymbol: Record<string, number> = Object.fromEntries(config.symbols.map(symbol => [symbol, 0]));
+  const lastEventBySymbol: Record<string, number | null> = Object.fromEntries(config.symbols.map(symbol => [symbol, null]));
   const streams = config.symbols.map(symbol => `${symbol.toLowerCase()}@forceOrder`);
   const wsUrl = `wss://fstream.binance.com/stream?streams=${streams.join('/')}`;
 
@@ -122,8 +124,12 @@ async function main() {
         }
         queue.push(data);
         received++;
+        receivedBySymbol[symbol]++;
         const eventTime = Number(data.E);
-        if (Number.isFinite(eventTime)) lastEventAt = Math.max(lastEventAt, eventTime);
+        if (Number.isFinite(eventTime)) {
+          lastEventAt = Math.max(lastEventAt, eventTime);
+          lastEventBySymbol[symbol] = Math.max(lastEventBySymbol[symbol] || 0, eventTime);
+        }
       } catch {
         rejected++;
       }
@@ -149,6 +155,8 @@ async function main() {
       rejected,
       queued: queue.length,
       lastEventAt: lastEventAt || null,
+      receivedBySymbol,
+      lastEventBySymbol,
     });
   }, 60_000);
 
