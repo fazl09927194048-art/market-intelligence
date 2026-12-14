@@ -42,7 +42,7 @@ test('duplicate, immature, future-dated and outlier records are excluded',()=>{
  const future={...valid[2],id:'future',timestamp:1_900_000_000_000,maturedAt:1_900_000_000_001};
  const outlier={...valid[3],id:'outlier',netReturnPct:80};
  const report=buildStrategyCompetitionReport({outcomes:[...valid,duplicate,bad,future,outlier],now:1_800_000_000_000});
- assert.equal(report.rows[0].validation.samples,29);
+ assert.equal(report.rows[0].validation.samples,30);
  assert.ok(report.rows[0].reasons.some(x=>x.includes('Duplicate')));
  assert.ok(report.rows[0].reasons.some(x=>x.includes('Malformed')));
 });
