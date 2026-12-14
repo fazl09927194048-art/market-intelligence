@@ -225,7 +225,7 @@ function calculateMetrics(trades: Trade[]): VariantMetrics {
     samples: returns.length, wins: wins.length, losses: losses.length,
     winRatePct: Number((wins.length / returns.length * 100).toFixed(4)),
     expectancyPct: Number(mean.toFixed(6)),
-    profitFactor: grossLosses > 0 ? Number((grossWins / grossLosses).toFixed(5)) : grossWins > 0 ? 999 : 0,
+    profitFactor: grossLosses > 0 ? Number((grossWins / grossLosses).toFixed(5)) : grossWins > 0 ? null : 0,
     maxDrawdownPct: Number(drawdown.toFixed(5)),
     standardErrorPct: standardError === null ? null : Number(standardError.toFixed(6)),
     expectancyLowerBoundPct: standardError === null ? null : Number((mean - 1.96 * standardError).toFixed(6)),
@@ -270,13 +270,13 @@ function evaluateBlueprint(input: {
     const entryIndex = i + 1;
     const boundary = split === 'TRAIN' ? boundaries.trainEnd : split === 'VALIDATION' ? boundaries.validationEnd : boundaries.length;
     const entryLimit = entryIndex + horizon;
+    const side = signal(blueprint, candles, closes, i);
+    if (!side) continue;
     if (entryLimit >= boundary) {
       if (split === 'TRAIN') purgedTrainSignals++;
       if (split === 'VALIDATION') purgedValidationSignals++;
       continue;
     }
-    const side = signal(blueprint, candles, closes, i);
-    if (!side) continue;
     const volatility = atr(candles, 14, i);
     if (volatility === null) continue;
     const entry = candles[entryIndex].open;
@@ -307,14 +307,16 @@ function evaluateBlueprint(input: {
   const train = calculateMetrics(trades.filter(t => t.split === 'TRAIN'));
   const validation = calculateMetrics(trades.filter(t => t.split === 'VALIDATION'));
   const test = calculateMetrics(trades.filter(t => t.split === 'TEST'));
+  const profitFactorEligible = validation.profitFactor === null ? validation.wins > 0 : validation.profitFactor > 1;
+  const profitFactorScore = validation.profitFactor === null ? 3 : Math.min(3, validation.profitFactor ?? 0);
   const eligible = validation.samples >= minimumSamples &&
     (validation.expectancyPct ?? -Infinity) > 0 &&
-    (validation.profitFactor ?? 0) > 1 &&
+    profitFactorEligible &&
     (validation.maxDrawdownPct ?? Infinity) <= maximumDrawdownPct &&
     (validation.expectancyLowerBoundPct ?? -Infinity) > 0;
   const shrinkage = Math.min(.4, validation.samples / (validation.samples + 30));
   const score = eligible ? Number((((validation.expectancyLowerBoundPct ?? 0) * 8 +
-    Math.min(3, validation.profitFactor ?? 0) * 2 -
+    profitFactorScore * 2 -
     (validation.maxDrawdownPct ?? 0) * .35) * shrinkage).toFixed(5)) : null;
   const researchQualified = eligible && score !== null && score > 0;
   return { strategyId: blueprint.id, family: blueprint.family, parameters: blueprint.parameters,
