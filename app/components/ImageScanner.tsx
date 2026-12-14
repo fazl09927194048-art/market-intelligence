@@ -27,7 +27,7 @@ export default function ImageScanner({symbol,interval,fa}:{symbol:string;interva
   };
   const img=result?.image||null, plan=result?.imageTradePlan||null, analysis=result?.analysis||null;
   return <section className="section imageScanner" id="image-scan">
-    <div className="sectionHead"><h2>{fa?'اسکن کامل نمودار':'FULL CHART SCAN'}</h2><small>{fa?'تصویر → بینایی → ۳۳ تحلیلگر → DRO':'IMAGE → VISION → 33 ANALYSTS → DRO'}</small></div>
+    <div className="sectionHead"><h2>{fa?'اسکن کامل نمودار':'FULL CHART SCAN'}</h2><small>{fa?'تصویر → بیناییِ اختیاری → تحلیلگران → DRO':'IMAGE → OPTIONAL VISION → SPECIALISTS → DRO'}</small></div>
     <div className="body">
       <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const input=e.currentTarget;const f=input.files?.[0];if(f)void read(f);input.value=''}} />
       {imageData&&<img src={imageData} alt="Chart preview" style={{maxWidth:'100%',maxHeight:420,display:'block',margin:'14px 0',borderRadius:12}} />}
