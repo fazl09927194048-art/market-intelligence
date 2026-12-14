@@ -76,3 +76,10 @@ This is a conservative first integration. It can increase `NO TRADE` frequency u
 - Latest regression coverage includes missing provider, invalid health label, malformed receipt time, empty packet and timeframe/unit-aware deduplication.
 
 - The Futures open-interest REST adapter now preserves only the exchange-provided observation timestamp; missing or malformed timestamps remain `null` rather than being replaced with local `Date.now()`. Regression tests cover valid, absent and malformed payloads.
+
+## Decision-time freshness and analyst-specific budgets — 14 December 2026
+
+- Evidence age is measured against the decision packet's `nowMs`, not merely the time the adapter received the response. A recently received but already old observation is therefore marked STALE.
+- Local receipt timestamps implausibly ahead of packet creation time are INVALID. Invalid receipt timestamps remain null in the record rather than being replaced with a synthetic timestamp.
+- Each specialist's declared `maxAgeMs` is enforced when its required evidence is checked. A candle may be acceptable for a slower-horizon analyst while being too old for a fast-horizon analyst; the shared packet freshness threshold cannot silently override the stricter contract.
+- Regression tests cover delayed decision processing, future receipt timestamps and different freshness budgets for Trend versus Swing.
