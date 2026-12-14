@@ -1,3 +1,4 @@
+import { getIndependentVenueSnapshots } from './independent-venue-data';
 export type Candle = {
   openTime: number;
   open: number;
@@ -53,7 +54,6 @@ export type AdvancedMarketData = {
 };
 
 const TIMEOUT = 5000;
-import { getIndependentVenueSnapshots } from './independent-venue-data';
 const DEFAULT_LIMIT = 100;
 const MAX_LIMIT = 500;
 
