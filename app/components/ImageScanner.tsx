@@ -1,5 +1,5 @@
 'use client';
-import React,{useState} from 'react';
+import React,{useRef,useState} from 'react';
 import { prepareChartImage } from '@/lib/browser-chart-image';
 
 export default function ImageScanner({symbol,interval,fa}:{symbol:string;interval:string;fa:boolean}){
@@ -7,10 +7,12 @@ export default function ImageScanner({symbol,interval,fa}:{symbol:string;interva
   const [result,setResult]=useState<any>(null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState('');
+  const selectionRef=useRef(0);
   const read=async(file:File)=>{
+    const selection=++selectionRef.current;
     setError('');setResult(null);setImageData('');
-    try{setImageData(await prepareChartImage(file,{maxInputBytes:12*1024*1024,maxDataUrlChars:14_000_000,maxDimension:2400}));}
-    catch(e){setError(e instanceof Error?e.message:(fa?'خطا در آماده‌سازی تصویر.':'Could not prepare the image.'));}
+    try{const encoded=await prepareChartImage(file,{maxInputBytes:12*1024*1024,maxDataUrlChars:14_000_000,maxDimension:2400});if(selection===selectionRef.current)setImageData(encoded);}
+    catch(e){if(selection===selectionRef.current)setError(e instanceof Error?e.message:(fa?'خطا در آماده‌سازی تصویر.':'Could not prepare the image.'));}
   };
   const scan=async()=>{
     if(!imageData)return;
