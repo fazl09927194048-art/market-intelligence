@@ -10,9 +10,9 @@ const outcome={
   timestamp:1730000000000,maturedAt:1730000480000,split:'VALIDATION' as const,netReturnPct:0.42
 };
 
-test('tournament memory ingestion preserves source time, maturity time and split',()=>{
-  const result=recordStrategyTournamentOutcomes([outcome],sourceId);
-  assert.deepEqual(result,{recorded:1,duplicates:0,rejected:0});
+test('tournament memory ingestion preserves source time, maturity time and split',async()=>{
+  const result=await recordStrategyTournamentOutcomes([outcome],sourceId);
+  assert.equal(result.recorded,1);\n  assert.equal(result.duplicates,0);\n  assert.equal(result.rejected,0);\n  assert.equal(result.recorded,result.persisted+result.runtimeOnly);
   const rows=getAnalystMemory('strategy:'+strategyId,20);
   const stored=rows.find(row=>row.evidence.includes('tournamentTradeId:'+tradeId));
   assert.ok(stored);
@@ -22,15 +22,15 @@ test('tournament memory ingestion preserves source time, maturity time and split
   assert.ok(stored!.evidence.includes('sourceId:'+sourceId));
 });
 
-test('replaying the same tournament trade is idempotent',()=>{
-  const result=recordStrategyTournamentOutcomes([outcome],sourceId);
-  assert.deepEqual(result,{recorded:0,duplicates:1,rejected:0});
+test('replaying the same tournament trade is idempotent',async()=>{
+  const result=await recordStrategyTournamentOutcomes([outcome],sourceId);
+  assert.equal(result.recorded,0);\n  assert.equal(result.duplicates,1);\n  assert.equal(result.rejected,0);
 });
 
-test('invalid maturity ordering and missing provenance are rejected',()=>{
+test('invalid maturity ordering and missing provenance are rejected',async()=>{
   const bad={...outcome,id:tradeId+':bad',maturedAt:outcome.timestamp-1};
-  const result=recordStrategyTournamentOutcomes([bad],' ');
-  assert.deepEqual(result,{recorded:0,duplicates:0,rejected:1});
-  const result2=recordStrategyTournamentOutcomes([bad],sourceId);
-  assert.deepEqual(result2,{recorded:0,duplicates:0,rejected:1});
+  const result=await recordStrategyTournamentOutcomes([bad],' ');
+  assert.equal(result.recorded,0);\n  assert.equal(result.duplicates,0);\n  assert.equal(result.rejected,1);
+  const result2=await recordStrategyTournamentOutcomes([bad],sourceId);
+  assert.equal(result2.recorded,0);\n  assert.equal(result2.duplicates,0);\n  assert.equal(result2.rejected,1);
 });
