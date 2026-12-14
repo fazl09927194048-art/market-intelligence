@@ -69,3 +69,21 @@ test('open-interest contraction with liquidation pressure is context only, not a
   assert.equal(report.status, 'CONTEXT_ONLY');
   assert.equal(report.bias, 'NEUTRAL');
 });
+
+test('stale open-interest and funding cannot support a derivatives setup', () => {
+  const staleOi = analyzeDerivativesPressure({
+    ...input,
+    openInterest: input.openInterest.map(point => ({ ...point, timestamp: point.timestamp - 6 * 60_000 })),
+  });
+  assert.equal(staleOi.status, 'NO_TRADE');
+  assert.equal(staleOi.metrics.openInterestChangePct, null);
+  assert.ok(staleOi.missingEvidence.some(item => item.includes('latest no older than 10 minutes')));
+
+  const staleFunding = analyzeDerivativesPressure({
+    ...input,
+    funding: input.funding.map(event => ({ ...event, fundingTime: now - 10 * 60 * 60_000 })),
+  });
+  assert.equal(staleFunding.status, 'NO_TRADE');
+  assert.equal(staleFunding.metrics.fundingRate, null);
+  assert.ok(staleFunding.missingEvidence.some(item => item.includes('no older than 9 hours')));
+});
