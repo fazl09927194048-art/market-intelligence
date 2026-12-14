@@ -13,6 +13,15 @@ function health(value:'healthy'|'degraded'|'down'|undefined):'healthy'|'degraded
 function validTime(value:number|null|undefined):number|null {
  return typeof value==='number'&&Number.isFinite(value)&&value>0?value:null;
 }
+function timeframeFreshnessMs(timeframe:string):number {
+ const match=/^(\\d+)(s|m|h|d|w|M)$/.exec(timeframe);
+ if(!match)return 180_000;
+ const amount=Number(match[1]);
+ const unit=match[2];
+ if(!Number.isSafeInteger(amount)||amount<=0)return 180_000;
+ const duration=amount*({s:1_000,m:60_000,h:3_600_000,d:86_400_000,w:604_800_000,M:2_678_400_000}[unit as 's'|'m'|'h'|'d'|'w'|'M']);
+ return Number.isFinite(duration)?Math.max(180_000,duration+30_000):180_000;
+}
 
 /**
  * Converts only source-timestamped observations into evidence.
@@ -32,7 +41,15 @@ export function buildMarketEvidencePacket(input:{
  const {data,symbol,timeframe}=input, now=input.nowMs??Date.now();
  const rows:EvidenceInput[]=[];
  const futuresHealth=data.sourceHealth['Binance Futures OHLCV'];
- const closedCandles=data.futures.candles.filter(c=>c.closeTime<=now);
+ const candleFreshnessMs=timeframeFreshnessMs(timeframe);
+ const closedCandles=data.futures.candles.filter(c=>
+  Number.isSafeInteger(c.openTime)&&Number.isSafeInteger(c.closeTime)&&
+  c.closeTime<=now&&c.closeTime===c.openTime+({s:1_000,m:60_000,h:3_600_000,d:86_400_000,w:604_800_000,M:2_678_400_000}[timeframe.match(/(s|m|h|d|w|M)$/)?.[1] as 's'|'m'|'h'|'d'|'w'|'M']??0)*Number(timeframe.match(/^\\d+/)?.[0]??0)-1&&
+  now-c.closeTime<=candleFreshnessMs&&
+  [c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&
+  c.open>0&&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close)&&
+  c.high>=c.low&&c.volume>=0
+ );
  const lastClosed=closedCandles[closedCandles.length-1];
  if(lastClosed&&health(futuresHealth)!=='down'){
   rows.push({key:'futures.ohlcv',source:'binance-usdm-klines',providerId:'binance',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:now,value:{open:lastClosed.open,high:lastClosed.high,low:lastClosed.low,close:lastClosed.close,volume:lastClosed.volume,openTime:lastClosed.openTime,closeTime:lastClosed.closeTime},sourceStatus:health(futuresHealth),provenance:['Binance USD-M Futures Kline','Closed candle only']});
@@ -46,15 +63,22 @@ export function buildMarketEvidencePacket(input:{
  const independentVenues=data.independentVenues;
  if(independentVenues){
   for(const venue of [independentVenues.coinbase,independentVenues.kraken,independentVenues.bybit,independentVenues.okx]){
-   const candle=venue.candles.filter(item=>item.closeTime<=now).sort((a,b)=>b.closeTime-a.closeTime)[0];
-   if(!candle||venue.status==='down'||!validTime(venue.observedAt))continue;
+   const candle=venue.candles.filter(item=>
+    Number.isSafeInteger(item.openTime)&&Number.isSafeInteger(item.closeTime)&&
+    item.closeTime<=now&&item.closeTime===item.openTime+({s:1_000,m:60_000,h:3_600_000,d:86_400_000,w:604_800_000,M:2_678_400_000}[timeframe.match(/(s|m|h|d|w|M)$/)?.[1] as 's'|'m'|'h'|'d'|'w'|'M']??0)*Number(timeframe.match(/^\\d+/)?.[0]??0)-1&&
+    now-item.closeTime<=candleFreshnessMs&&
+    [item.open,item.high,item.low,item.close,item.volume].every(Number.isFinite)&&
+    item.open>0&&item.high>=Math.max(item.open,item.close)&&item.low<=Math.min(item.open,item.close)&&
+    item.high>=item.low&&item.volume>=0
+   ).sort((a,b)=>b.closeTime-a.closeTime)[0];
+   if(!candle||venue.status==='down'||!validTime(venue.receivedAt)||venue.observedAt!==candle.closeTime)continue;
    rows.push({
     key:'cross_venue.ohlcv',
     source:venue.source,
     providerId:venue.providerId,
     symbol,
     timeframe,
-    observedAt:venue.observedAt,
+    observedAt:candle.closeTime,
     receivedAt:venue.receivedAt,
     value:{open:candle.open,high:candle.high,low:candle.low,close:candle.close,volume:candle.volume,openTime:candle.openTime,closeTime:candle.closeTime,quoteCurrency:venue.providerId==='coinbase'||venue.providerId==='kraken'?'USD':'USDT',marketType:'SPOT_REFERENCE'},
     unit:venue.providerId==='coinbase'||venue.providerId==='kraken'?'USD_reference_spot_candle':'USDT_reference_spot_candle',
@@ -95,7 +119,7 @@ export function buildMarketEvidencePacket(input:{
  }
  const packet=buildEvidencePacket(rows,symbol,timeframe,{
   nowMs:now,
-  maxAgeMsByKey:{'futures.ohlcv':Math.max(180_000,Number(input.technical?.confidence??0)*0+180_000),'futures.volume':180_000,'futures.trades':30_000,'news.verified':7_200_000,'cross_venue.ohlcv':180_000,'futures.open_interest_history':600_000,'futures.funding':32_400_000,'futures.liquidations':1_800_000},
+  maxAgeMsByKey:{'futures.ohlcv':candleFreshnessMs,'futures.volume':candleFreshnessMs,'futures.trades':30_000,'news.verified':7_200_000,'cross_venue.ohlcv':candleFreshnessMs,'futures.open_interest_history':600_000,'futures.funding':32_400_000,'futures.liquidations':1_800_000},
  });
  return packet;
 }
