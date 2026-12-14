@@ -30,7 +30,10 @@ export async function POST(request: Request) {
   if (tooLarge(request, 8_192)) return NextResponse.json({ ok: false, error: 'Request body is too large.' }, { status: 413 });
 
   try {
-    const body = await request.json() as { symbol?: unknown; interval?: unknown; limit?: unknown };
+    const rawBody = await request.text();
+    if (new TextEncoder().encode(rawBody).byteLength > 8_192) return NextResponse.json({ ok: false, error: 'Request body is too large.' }, { status: 413 });
+    const body = JSON.parse(rawBody) as { symbol?: unknown; interval?: unknown; limit?: unknown };
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({ ok: false, error: 'A JSON object is required.' }, { status: 400 });
     const symbol = String(body.symbol ?? 'BTCUSDT').trim().toUpperCase();
     const interval = String(body.interval ?? '15m');
     const limit = Number(body.limit ?? 500);
