@@ -157,7 +157,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const liquidityConflict = (liquidityBrain.confidence >= 70 && liquidityBrain.bias !== 'NEUTRAL' && ((liquidityBrain.bias === 'BUY' && signal.signal === 'SHORT') || (liquidityBrain.bias === 'SELL' && signal.signal === 'LONG')));
   if (liquidityConflict) warnings.push(`Liquidity/order-flow conflict blocked directional execution: ${liquidityBrain.bias} liquidity pressure opposes ${signal.signal}.`);
   const proposedAction = signal.signal === 'LONG' || signal.signal === 'SHORT' ? signal.signal : 'NO_TRADE';
-  const cognitiveDecision = evaluateCognitiveDecision({packet:evidencePacket,opinions:eligibleAnalysts,proposedAction,requiredEvidence:['futures.ohlcv','futures.trades']});
+  const cognitiveDecision = evaluateCognitiveDecision({packet:evidencePacket,opinions:eligibleAnalysts,proposedAction,requiredEvidence:['futures.ohlcv','futures.trades'],scenarios:{scenarios:scenarios.scenarios.map(row=>({id:row.id,probability:row.probability})),dominant:scenarios.dominant}});
   if(cognitiveDecision.governanceStatus==='VETOED')warnings.push('DRO COGNITIVE CORE veto: '+cognitiveDecision.abstentionReasons.join(' | '));
   if(analystReadiness.noDataCount>0)warnings.push(analystReadiness.noDataCount+' analyst(s) abstained with NO_DATA because their required evidence is not available or verified.');
   const cognitiveApproved=cognitiveDecision.approvedAction===proposedAction&&proposedAction!=='NO_TRADE';
