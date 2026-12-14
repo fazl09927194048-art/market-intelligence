@@ -154,3 +154,12 @@ test('tournament report discloses validated auxiliary evidence provenance and co
   assert.deepEqual(report.source.evidenceSources,['funding-archive-A']);
   assert.equal(report.source.evidenceCoveragePct,100);
 });
+
+
+test('rejects invalid tournament clock, horizon and sample thresholds',()=>{
+  const candles=sampleCandles();
+  assert.throws(()=>runHistoricalStrategyTournament({candles,config,now:NaN}),/clock/);
+  assert.throws(()=>runHistoricalStrategyTournament({candles,config:{...config,horizonBars:1.5}}),/Horizon/);
+  assert.throws(()=>runHistoricalStrategyTournament({candles,config:{...config,minimumValidationSamples:NaN}}),/sample count/);
+  assert.throws(()=>runHistoricalStrategyTournament({candles,config:{...config,feeBpsPerSide:1001}}),/risk parameters/);
+});
