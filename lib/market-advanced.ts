@@ -59,11 +59,14 @@ async function getJson(url: string): Promise<any> {
 }
 function n(value: unknown): number | null { const parsed = typeof value === 'number' ? value : Number(value); return Number.isFinite(parsed) ? parsed : null; }
 function positive(value: unknown): number | null { const parsed = n(value); return parsed !== null && parsed >= 0 ? parsed : null; }
-function candle(row: unknown): Candle | null {
+export function parseCandleObservation(row: unknown): Candle | null {
   if (!Array.isArray(row) || row.length < 7) return null;
   const values = row.slice(0, 7).map(n); if (values.some(v => v === null)) return null;
   const [openTime, open, high, low, close, volume, closeTime] = values as number[];
-  if (open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0 || high < low) return null;
+  if (!Number.isSafeInteger(openTime) || !Number.isSafeInteger(closeTime) || openTime < 0 || closeTime <= openTime) return null;
+  if (open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0) return null;
+  // Enforce OHLC invariants so malformed exchange rows cannot contaminate indicators or backtests.
+  if (high < Math.max(open, close) || low > Math.min(open, close) || high < low) return null;
   return { openTime, open, high, low, close, volume, closeTime };
 }
 function level(row: unknown): OrderBookLevel | null { if (!Array.isArray(row) || row.length < 2) return null; const price = positive(row[0]); const quantity = positive(row[1]); return price !== null && quantity !== null ? { price, quantity } : null; }
@@ -92,7 +95,7 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
   const warnings: string[] = []; const sourceHealth: Record<string, 'healthy' | 'degraded' | 'down'> = {};
   const [spotPrice, spotCandles, orderBook, trades, futuresPrice, futuresCandles, futuresOrderBook, futuresTrades, funding, oi, liquidations] = await Promise.all([
     safe('Binance Spot Price', async () => n((await getJson(`${spotBase}/ticker/price?symbol=${symbol}`))?.price), null, warnings, sourceHealth),
-    safe('Binance Spot OHLCV', async () => (await getJson(`${spotBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`)).map(candle).filter(Boolean) as Candle[], [], warnings, sourceHealth),
+    safe('Binance Spot OHLCV', async () => (await getJson(`${spotBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`)).map(parseCandleObservation).filter(Boolean) as Candle[], [], warnings, sourceHealth),
     safe('Binance Spot Order Book', async () => { const data = await getJson(`${spotBase}/depth?symbol=${symbol}&limit=100`); return { bids: (data?.bids ?? []).map(level).filter(Boolean) as OrderBookLevel[], asks: (data?.asks ?? []).map(level).filter(Boolean) as OrderBookLevel[], lastUpdateId: n(data?.lastUpdateId) }; }, { bids: [], asks: [], lastUpdateId: null }, warnings, sourceHealth),
     safe('Binance Spot Trades', async () => { const rows = await getJson(`${spotBase}/trades?symbol=${symbol}&limit=100`); const result: Trade[] = []; for (const row of Array.isArray(rows) ? rows : []) { const r = row as Record<string, unknown>; const id = n(r.id), price = n(r.price), quantity = n(r.qty), time = n(r.time); if (id === null || price === null || price <= 0 || quantity === null || quantity < 0 || time === null) continue; result.push({ id, price, quantity, time, isBuyerMaker: Boolean(r.isBuyerMaker) }); } return result; }, [], warnings, sourceHealth),
     safe('Binance Futures Price', async () => n((await getJson(`${futuresBase}/ticker/price?symbol=${symbol}`))?.price), null, warnings, sourceHealth),
