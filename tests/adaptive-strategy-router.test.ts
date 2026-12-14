@@ -86,6 +86,23 @@ test('open-interest strategy is blocked when the availability flag has no finite
   assert.ok(candidate.missingEvidence.includes('open-interest change percentage'));
  }
 });
+test('invalid numeric context fails closed before any strategy score is computed',()=>{
+ const invalidContexts=[
+  {...base,rsi:Number.NaN},
+  {...base,rsi:101},
+  {...base,orderBookImbalance:Number.POSITIVE_INFINITY},
+  {...base,orderBookImbalance:1.5},
+  {...base,fundingRate:Number.NaN},
+  {...base,openInterestChangePct:-100},
+ ];
+ for(const context of invalidContexts){
+  const result=selectAdaptiveStrategy({context,symbol:'BTCUSDT',interval:'15m'});
+  assert.equal(result.status,'NO_TRADE');
+  assert.equal(result.selected,null);
+  assert.equal(result.candidates.length,0);
+  assert.ok(result.abstentionReasons.some(x=>x.includes('Invalid strategy context')));
+ }
+});
 test('invalid risk score fails closed instead of ranking strategies with a non-finite score',()=>{
  for(const riskScore of [Number.NaN,Number.POSITIVE_INFINITY,-1,101]){
   const result=selectAdaptiveStrategy({context:{...base,riskScore},symbol:'BTCUSDT',interval:'15m'});
