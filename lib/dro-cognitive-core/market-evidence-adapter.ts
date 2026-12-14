@@ -41,6 +41,26 @@ export function buildMarketEvidencePacket(input:{
  if(latestTrade&&tradeHealth!=='down'){
   rows.push({key:'futures.trades',source:'binance-usdm-trades',providerId:'binance',symbol,observedAt:latestTrade.time,receivedAt:now,value:{count:data.futures.trades.length,latestTradeTime:latestTrade.time,latestPrice:latestTrade.price,latestQuantity:latestTrade.quantity},sourceStatus:tradeHealth,provenance:['Binance USD-M recent trades','Timestamp from exchange trade event']});
  }
+ const independentVenues=data.independentVenues;
+ if(independentVenues){
+  for(const venue of [independentVenues.coinbase,independentVenues.kraken]){
+   const candle=venue.candles.filter(item=>item.closeTime<=now).sort((a,b)=>b.closeTime-a.closeTime)[0];
+   if(!candle||venue.status==='down'||!validTime(venue.observedAt))continue;
+   rows.push({
+    key:'cross_venue.ohlcv',
+    source:venue.source,
+    providerId:venue.providerId,
+    symbol,
+    timeframe,
+    observedAt:venue.observedAt,
+    receivedAt:venue.receivedAt,
+    value:{open:candle.open,high:candle.high,low:candle.low,close:candle.close,volume:candle.volume,openTime:candle.openTime,closeTime:candle.closeTime,quoteCurrency:'USD',marketType:'SPOT_REFERENCE'},
+    unit:'USD_reference_spot_candle',
+    sourceStatus:venue.status,
+    provenance:[venue.providerId+' public exchange OHLCV endpoint','Closed candle only','Independent USD-quoted Spot reference; not a Futures execution price'],
+   });
+  }
+ }
  const newsHealth=input.news.length?'healthy':'down';
  for(const item of input.news.slice(0,30)){
   const published=Date.parse(item.publishedAt);
