@@ -1,0 +1,135 @@
+'use client';
+
+import React, { useMemo, useState } from 'react';
+
+type TournamentRow = {
+  strategyId: string;
+  status: string;
+  missingEvidence: string[];
+  selectionScore: number | null;
+  train: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
+  validation: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
+  test: { samples: number; expectancyPct: number | null; winRatePct: number | null; profitFactor: number | null; maxDrawdownPct: number | null };
+  tradeCount: number;
+  validationTrades: number;
+  testTrades: number;
+};
+type Report = { source: { symbol: string; interval: string; candleCount: number; firstOpenTime: number; lastCloseTime: number; evidenceSources: string[]; evidenceCoveragePct: number }; results: TournamentRow[]; warnings: string[] };
+const intervals = [{value:'1m',label:'1 minute',ms:60_000},{value:'5m',label:'5 minutes',ms:300_000},{value:'15m',label:'15 minutes',ms:900_000},{value:'30m',label:'30 minutes',ms:1_800_000},{value:'1h',label:'1 hour',ms:3_600_000},{value:'4h',label:'4 hours',ms:14_400_000},{value:'1d',label:'1 day',ms:86_400_000}];
+const localDateTime = (time:number) => { const date=new Date(time); return new Date(time-date.getTimezoneOffset()*60_000).toISOString().slice(0,16); };
+const format = (value:number|null|undefined, digits=3) => value==null||!Number.isFinite(value)?'—':value.toFixed(digits)+'%';
+const number = (value:number|null|undefined) => value==null||!Number.isFinite(value)?'—':value.toFixed(2);
+const statusLabel = (value:string) => value.replaceAll('_',' ').toLowerCase();
+
+export default function StrategyLabClient() {
+  const initialEnd = Date.now()-3_600_000;
+  const [token,setToken]=useState('');
+  const [symbol,setSymbol]=useState('BTCUSDT');
+  const [interval,setInterval]=useState('15m');
+  const [start,setStart]=useState(localDateTime(Date.now()-60*86_400_000));
+  const [end,setEnd]=useState(localDateTime(initialEnd));
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('Connect with your learning token, then ingest a historical window.');
+  const [error,setError]=useState('');
+  const [ingestion,setIngestion]=useState<any>(null);
+  const [report,setReport]=useState<Report|null>(null);
+  const [lastAction,setLastAction]=useState<'ingest'|'tournament'|null>(null);
+  const activeInterval=intervals.find(item=>item.value===interval)!;
+  const authHeaders=useMemo(()=>token.trim()?{Authorization:'Bearer '+token.trim()}:{},[token]);
+
+  const post=async(path:string,body:unknown)=>{
+    const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...authHeaders},cache:'no-store',body:JSON.stringify(body)});
+    const data=await response.json().catch(()=>({error:'Invalid server response.'}));
+    if(!response.ok||!data.ok)throw new Error(data.error||'Request failed with HTTP '+response.status);
+    return data;
+  };
+
+  const ingest=async()=>{
+    setBusy(true);setError('');setReport(null);setIngestion(null);setLastAction('ingest');
+    try{
+      const startMs=new Date(start).getTime(),endMs=new Date(end).getTime();
+      if(!Number.isFinite(startMs)||!Number.isFinite(endMs)||endMs<=startMs)throw new Error('Choose a valid historical time range.');
+      const startTime=Math.floor(startMs/activeInterval.ms)*activeInterval.ms;
+      const endTime=Math.floor(endMs/activeInterval.ms)*activeInterval.ms;
+      if(endTime>=Date.now())throw new Error('The end of the historical window must be in the past.');
+      const result=await post('/api/historical-data/ingest',{symbol,interval,startTime,endTime});
+      setIngestion(result);
+      setMessage('Historical Futures candles ingested and stored. Run the tournament when ready.');
+    }catch(e){setError(e instanceof Error?e.message:'Historical ingestion failed.');setMessage('Ingestion did not complete.');}
+    finally{setBusy(false);}
+  };
+
+  const runTournament=async()=>{
+    setBusy(true);setError('');setReport(null);setLastAction('tournament');
+    try{
+      const result=await post('/api/strategy-tournament',{symbol,interval,limit:10_000});
+      setReport(result.report);
+      setMessage('Tournament completed using persisted Binance USD-M Futures candles. No live orders were created.');
+    }catch(e){setError(e instanceof Error?e.message:'Tournament failed.');setMessage('Tournament did not complete.');}
+    finally{setBusy(false);}
+  };
+
+  const clearToken=()=>setToken('');
+  const cell=(value:unknown)=>String(value??'—');
+  const styles:Record<string,React.CSSProperties>={
+    page:{minHeight:'100vh',background:'#05070a',color:'#f4f7fb',padding:'28px 18px 90px',fontFamily:'Inter,system-ui,sans-serif'},
+    wrap:{maxWidth:1250,margin:'0 auto'},
+    panel:{background:'linear-gradient(145deg,#0d1219,#090d12)',border:'1px solid #202936',borderRadius:16,padding:18,marginTop:16},
+    label:{display:'block',fontSize:11,color:'#9aa6b7',marginBottom:7,fontWeight:700},
+    input:{width:'100%',background:'#080c11',color:'#edf2f8',border:'1px solid #2a3442',borderRadius:9,padding:'11px 12px',fontSize:13,minWidth:0},
+    button:{background:'#153a28',border:'1px solid #2d754b',color:'#b8f5cd',borderRadius:9,padding:'11px 16px',fontWeight:800,cursor:'pointer'},
+    secondary:{background:'#101923',border:'1px solid #344254',color:'#d2dbe7',borderRadius:9,padding:'11px 16px',fontWeight:800,cursor:'pointer'},
+    muted:{color:'#8793a4',fontSize:12,lineHeight:1.6},
+    grid:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))',gap:12},
+    tableWrap:{overflowX:'auto',marginTop:12},
+    th:{textAlign:'left',fontSize:10,color:'#91a0b3',padding:'11px 10px',borderBottom:'1px solid #293341',whiteSpace:'nowrap'},
+    td:{fontSize:12,padding:'12px 10px',borderBottom:'1px solid #1b2530',whiteSpace:'nowrap'},
+  };
+
+  return <main style={styles.page}><div style={styles.wrap}>
+    <a href="/" style={{color:'#80e5a5',textDecoration:'none',fontSize:12,fontWeight:800}}>← MARKET INTELLIGENCE</a>
+    <div style={{marginTop:22,display:'flex',justifyContent:'space-between',gap:16,flexWrap:'wrap',alignItems:'end'}}>
+      <div><div style={{fontSize:10,color:'#70df9a',fontWeight:900,letterSpacing:'.16em'}}>DRO · RESEARCH WORKSPACE</div><h1 style={{fontSize:'clamp(30px,5vw,52px)',letterSpacing:'-.05em',margin:'8px 0'}}>Historical Strategy Lab</h1><p style={styles.muted}>Collect real USD-M Futures history, persist its provenance, and compare strategies on chronological train / validation / test partitions.</p></div>
+      <span style={{fontSize:10,border:'1px solid #3c3320',color:'#e6c27a',padding:'7px 10px',borderRadius:99}}>PAPER RESEARCH · NO LIVE ORDERS</span>
+    </div>
+
+    <section style={styles.panel}>
+      <h2 style={{fontSize:16,margin:'0 0 14px'}}>1. Secure connection and data window</h2>
+      <div style={styles.grid}>
+        <div style={{gridColumn:'1 / -1'}}><label style={styles.label}>Learning write token (used only in this page session)</label><input style={styles.input} type="password" autoComplete="off" value={token} onChange={e=>setToken(e.target.value)} placeholder="Enter DRO_LEARNING_TOKEN" /><div style={{...styles.muted,marginTop:6}}>The token is not saved to local storage or sent anywhere except the two DRO endpoints below.</div></div>
+        <div><label style={styles.label}>Futures symbol</label><input style={styles.input} value={symbol} onChange={e=>setSymbol(e.target.value.toUpperCase())} maxLength={20}/></div>
+        <div><label style={styles.label}>Timeframe</label><select style={styles.input} value={interval} onChange={e=>setInterval(e.target.value)}>{intervals.map(item=><option key={item.value} value={item.value}>{item.value} · {item.label}</option>)}</select></div>
+        <div><label style={styles.label}>History start (local time)</label><input style={styles.input} type="datetime-local" value={start} onChange={e=>setStart(e.target.value)}/></div>
+        <div><label style={styles.label}>History end (local time)</label><input style={styles.input} type="datetime-local" value={end} onChange={e=>setEnd(e.target.value)}/></div>
+      </div>
+      <div style={{display:'flex',gap:10,flexWrap:'wrap',marginTop:16}}>
+        <button style={styles.button} disabled={busy} onClick={ingest}>{busy&&lastAction==='ingest'?'INGESTING…':'INGEST & SAVE FUTURES HISTORY'}</button>
+        <button style={styles.secondary} disabled={busy} onClick={runTournament}>{busy&&lastAction==='tournament'?'RUNNING…':'RUN STRATEGY TOURNAMENT'}</button>
+        <button style={styles.secondary} disabled={busy||!token} onClick={clearToken}>CLEAR TOKEN</button>
+      </div>
+      <p style={{...styles.muted,marginBottom:0}}>{message}</p>
+      {error&&<p role="alert" style={{color:'#ff8792',fontSize:12,marginBottom:0}}>{error}</p>}
+    </section>
+
+    {ingestion&&<section style={styles.panel}><h2 style={{fontSize:15,marginTop:0}}>2. Ingestion receipt</h2><div style={styles.grid}>
+      <div><div style={styles.label}>Source</div><strong>{cell(ingestion.source?.id)}</strong></div>
+      <div><div style={styles.label}>Closed candles received</div><strong>{cell(ingestion.receivedCandles)}</strong></div>
+      <div><div style={styles.label}>Inserted / updated</div><strong>{cell(ingestion.insertedOrUpdatedCandles)}</strong></div>
+      <div><div style={styles.label}>Storage</div><strong>{cell(ingestion.storage)}</strong></div>
+    </div><p style={styles.muted}>Contiguous: {String(ingestion.contiguous)} · {ingestion.symbol} · {ingestion.interval}</p></section>}
+
+    {report&&<section style={styles.panel}><h2 style={{fontSize:16,margin:'0 0 8px'}}>3. Strategy tournament results</h2>
+      <p style={styles.muted}>{report.source.symbol} · {report.source.interval} · {report.source.candleCount.toLocaleString()} persisted candles · evidence coverage {report.source.evidenceCoveragePct}%</p>
+      <div style={styles.tableWrap}><table style={{borderCollapse:'collapse',width:'100%',minWidth:900}}><thead><tr>{['Strategy','Status','Validation N','Validation expectancy','Win rate','Profit factor','Max drawdown','Test N','Score'].map(name=><th key={name} style={styles.th}>{name}</th>)}</tr></thead>
+      <tbody>{report.results.map(row=><tr key={row.strategyId}>
+        <td style={styles.td}><strong>{row.strategyId}</strong>{row.missingEvidence.length>0&&<div style={{color:'#d8a85f',fontSize:10,marginTop:4}}>Needs: {row.missingEvidence.join(', ')}</div>}</td>
+        <td style={styles.td}><span style={{color:row.status==='EVALUATED'?'#75e4a0':row.status==='BLOCKED_MISSING_EVIDENCE'?'#e7bb72':'#a8b4c5'}}>{statusLabel(row.status)}</span></td>
+        <td style={styles.td}>{row.validation.samples}</td><td style={styles.td}>{format(row.validation.expectancyPct)}</td><td style={styles.td}>{format(row.validation.winRatePct,1)}</td><td style={styles.td}>{number(row.validation.profitFactor)}</td><td style={styles.td}>{format(row.validation.maxDrawdownPct)}</td><td style={styles.td}>{row.test.samples}</td><td style={styles.td}>{number(row.selectionScore)}</td>
+      </tr>)}</tbody></table></div>
+      <div style={{marginTop:16,padding:13,border:'1px solid #5b4724',borderRadius:10,background:'#17130b',color:'#e8c98d',fontSize:12,lineHeight:1.6}}>Important: this dataset does not yet include historical Futures funding payments. Fees and slippage are assumptions; rankings are preliminary research only and must not authorize live trading.</div>
+      {report.warnings.map((warning,index)=><p key={index} style={{...styles.muted,margin:'8px 0 0'}}>• {warning}</p>)}
+    </section>}
+
+    <section style={{...styles.panel,borderColor:'#1c2a22'}}><h2 style={{fontSize:14,marginTop:0}}>Safety guarantees in this workspace</h2><ul style={{...styles.muted,paddingLeft:18,marginBottom:0}}><li>Futures data is stored separately from Spot and never silently substituted.</li><li>Open candles, malformed OHLCV and discontinuous history are rejected.</li><li>Selection uses Validation only; Test is reporting-only.</li><li>Missing derivatives, order-flow, liquidation, higher-timeframe and news evidence keeps dependent strategies blocked.</li><li>No API in this workspace creates, modifies or closes an exchange order.</li></ul></section>
+  </div></main>;
+}
