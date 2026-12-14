@@ -25,7 +25,8 @@ export type DerivativesPressureReport = {
   status: 'CONTEXT_ONLY' | 'SETUP_CANDIDATE' | 'NO_TRADE';
   bias: DerivativesSide;
   pressureScore: number;
-  confidenceLabel: 'LOW' | 'MODERATE' | 'ELEVATED';
+  evidenceQuality: 'LOW' | 'MODERATE' | 'HIGH';
+  pressureScoreIsHeuristic: true;
   confidenceIsWinProbability: false;
   metrics: {
     openInterestChangePct: number | null;
@@ -146,12 +147,12 @@ export function analyzeDerivativesPressure(input: DerivativesPressureInput): Der
       takerBuySellRatio !== null && takerBuySellRatio > 1.05) {
     bias = 'LONG';
     pressureScore = 72;
-    evidence.push('Potential long-side squeeze/recovery context: OI expansion, positive funding, observed long liquidations and positive price/taker flow alignment.');
+    evidence.push('Potential post-long-liquidation flush recovery: OI expansion, positive funding, observed long liquidations and positive price/taker flow alignment.');
   } else if (oiRising && crowdedShort && shortSweep && priceChangePct !== null && priceChangePct < 0 &&
       takerBuySellRatio !== null && takerBuySellRatio < 0.95) {
     bias = 'SHORT';
     pressureScore = 72;
-    evidence.push('Potential short-side squeeze/continuation context: OI expansion, negative funding, observed short liquidations and negative price/taker flow alignment.');
+    evidence.push('Potential post-short-liquidation squeeze-fade: OI expansion, negative funding, observed short liquidations and negative price/taker flow alignment.');
   } else if (oiFalling && (longSweep || shortSweep)) {
     pressureScore = 35;
     warnings.push('Open interest contraction during liquidation pressure can indicate position closure; no directional continuation is inferred.');
@@ -165,7 +166,7 @@ export function analyzeDerivativesPressure(input: DerivativesPressureInput): Der
   }
   const status = missingEvidence.length ? 'NO_TRADE' : bias === 'NEUTRAL' ? 'CONTEXT_ONLY' : 'SETUP_CANDIDATE';
   if (status === 'SETUP_CANDIDATE') warnings.push('Candidate is research context only; it is not an approved trade or calibrated win probability.');
-  const confidenceLabel = status === 'SETUP_CANDIDATE' ? 'MODERATE' : missingEvidence.length >= 3 ? 'LOW' : 'ELEVATED';
+  const evidenceQuality = missingEvidence.length ? 'LOW' : status === 'SETUP_CANDIDATE' ? 'MODERATE' : 'HIGH';
 
   return {
     version: 'dro-derivatives-pressure-v1',
@@ -173,7 +174,8 @@ export function analyzeDerivativesPressure(input: DerivativesPressureInput): Der
     status,
     bias,
     pressureScore: clamp(Math.round(pressureScore), 0, 100),
-    confidenceLabel,
+    evidenceQuality,
+    pressureScoreIsHeuristic: true,
     confidenceIsWinProbability: false,
     metrics: {
       openInterestChangePct,
