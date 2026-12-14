@@ -23,6 +23,13 @@ const GRANULARITY: Record<string, { coinbase: number; kraken: number }> = {
   '1d': { coinbase: 86400, kraken: 1440 },
 };
 
+export function hasIndependentVenueDataRights(provider: IndependentVenue, env: Record<string, string | undefined> = process.env): boolean {
+  const reference = provider === 'coinbase'
+    ? env.DRO_COINBASE_AI_AND_EXTERNAL_DISPLAY_LICENSE_REFERENCE
+    : env.DRO_KRAKEN_COMMERCIAL_MARKET_DATA_PERMISSION_REFERENCE;
+  return typeof reference === 'string' && reference.trim().length > 0;
+}
+
 function number(value: unknown): number | null {
   const parsed = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(parsed) ? parsed : null;
@@ -103,6 +110,7 @@ async function requestJson(url: string): Promise<unknown> {
 
 async function loadCoinbase(symbol: string, granularity: number, now: number): Promise<IndependentVenueSnapshot> {
   const receivedAt = Date.now();
+  if (!hasIndependentVenueDataRights('coinbase')) return { candles: [], source: 'coinbase-exchange-candles', providerId: 'coinbase', observedAt: null, receivedAt, status: 'down', warning: 'Disabled: explicit permission for AI processing, derived analytics and external display is not configured.' };
   const product = coinbaseProduct(symbol);
   if (!product) return { candles: [], source: 'coinbase-exchange-candles', providerId: 'coinbase', observedAt: null, receivedAt, status: 'down', warning: 'Unsupported quote asset for Coinbase USD reference feed.' };
   try {
@@ -118,6 +126,7 @@ async function loadCoinbase(symbol: string, granularity: number, now: number): P
 
 async function loadKraken(symbol: string, interval: number, now: number): Promise<IndependentVenueSnapshot> {
   const receivedAt = Date.now();
+  if (!hasIndependentVenueDataRights('kraken')) return { candles: [], source: 'kraken-spot-ohlc', providerId: 'kraken', observedAt: null, receivedAt, status: 'down', warning: 'Disabled: explicit commercial market-data permission is not configured.' };
   const pair = krakenPair(symbol);
   if (!pair) return { candles: [], source: 'kraken-spot-ohlc', providerId: 'kraken', observedAt: null, receivedAt, status: 'down', warning: 'Unsupported quote asset for Kraken USD reference feed.' };
   try {
