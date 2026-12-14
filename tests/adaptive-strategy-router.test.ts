@@ -26,6 +26,13 @@ test('router exposes the expanded library and selects an evidence-ready contextu
  assert.equal(result.strategyLibrary.variantSelection,'PENDING_VARIANT_BACKTEST');
 });
 
+test('near-equal eligible strategies with opposite directions force NO_TRADE',()=>{
+ const result=selectAdaptiveStrategy({context:{...base,rsi:72},symbol:'BTCUSDT',interval:'15m'});
+ assert.equal(result.status,'NO_TRADE');
+ assert.equal(result.selected,null);
+ assert.ok(result.abstentionReasons.some(x=>x.includes('Competing evidence-ready strategies disagree')));
+ assert.equal(result.policy.opposingStrategyConflictMargin,8);
+});
 test('missing strategy-specific evidence blocks strategies rather than fabricating readiness',()=>{
  const result=selectAdaptiveStrategy({context:{...base,orderBookAvailable:false,orderBookImbalance:null,tradesAvailable:false},symbol:'BTCUSDT',interval:'5m'});
  const liquidity=result.candidates.find(x=>x.id==='liquidity-imbalance')!;
