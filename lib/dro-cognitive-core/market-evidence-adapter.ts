@@ -13,14 +13,19 @@ function health(value:'healthy'|'degraded'|'down'|undefined):'healthy'|'degraded
 function validTime(value:number|null|undefined):number|null {
  return typeof value==='number'&&Number.isFinite(value)&&value>0?value:null;
 }
-function timeframeFreshnessMs(timeframe:string):number {
- const match=/^(\\d+)(s|m|h|d|w|M)$/.exec(timeframe);
- if(!match)return 180_000;
+function timeframeDurationMs(timeframe:string):number|null {
+ const match=/^(\d+)(s|m|h|d|w|M)$/.exec(timeframe);
+ if(!match)return null;
  const amount=Number(match[1]);
  const unit=match[2];
- if(!Number.isSafeInteger(amount)||amount<=0)return 180_000;
- const duration=amount*({s:1_000,m:60_000,h:3_600_000,d:86_400_000,w:604_800_000,M:2_678_400_000}[unit as 's'|'m'|'h'|'d'|'w'|'M']);
- return Number.isFinite(duration)?Math.max(180_000,duration+30_000):180_000;
+ if(!Number.isSafeInteger(amount)||amount<=0)return null;
+ const unitMs={s:1_000,m:60_000,h:3_600_000,d:86_400_000,w:604_800_000,M:2_678_400_000}[unit as 's'|'m'|'h'|'d'|'w'|'M'];
+ const duration=amount*unitMs;
+ return Number.isSafeInteger(duration)&&duration>0?duration:null;
+}
+function timeframeFreshnessMs(timeframe:string):number {
+ const duration=timeframeDurationMs(timeframe);
+ return duration===null?180_000:Math.max(180_000,duration+30_000);
 }
 
 /**
@@ -44,7 +49,7 @@ export function buildMarketEvidencePacket(input:{
  const candleFreshnessMs=timeframeFreshnessMs(timeframe);
  const closedCandles=data.futures.candles.filter(c=>
   Number.isSafeInteger(c.openTime)&&Number.isSafeInteger(c.closeTime)&&
-  c.closeTime<=now&&c.closeTime===c.openTime+({s:1_000,m:60_000,h:3_600_000,d:86_400_000,w:604_800_000,M:2_678_400_000}[timeframe.match(/(s|m|h|d|w|M)$/)?.[1] as 's'|'m'|'h'|'d'|'w'|'M']??0)*Number(timeframe.match(/^\\d+/)?.[0]??0)-1&&
+  c.closeTime<=now&&c.closeTime===c.openTime+(timeframeDurationMs(timeframe)??0)-1&&
   now-c.closeTime<=candleFreshnessMs&&
   [c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&
   c.open>0&&c.high>=Math.max(c.open,c.close)&&c.low<=Math.min(c.open,c.close)&&
@@ -65,7 +70,7 @@ export function buildMarketEvidencePacket(input:{
   for(const venue of [independentVenues.coinbase,independentVenues.kraken,independentVenues.bybit,independentVenues.okx]){
    const candle=venue.candles.filter(item=>
     Number.isSafeInteger(item.openTime)&&Number.isSafeInteger(item.closeTime)&&
-    item.closeTime<=now&&item.closeTime===item.openTime+({s:1_000,m:60_000,h:3_600_000,d:86_400_000,w:604_800_000,M:2_678_400_000}[timeframe.match(/(s|m|h|d|w|M)$/)?.[1] as 's'|'m'|'h'|'d'|'w'|'M']??0)*Number(timeframe.match(/^\\d+/)?.[0]??0)-1&&
+    item.closeTime<=now&&item.closeTime===item.openTime+(timeframeDurationMs(timeframe)??0)-1&&
     now-item.closeTime<=candleFreshnessMs&&
     [item.open,item.high,item.low,item.close,item.volume].every(Number.isFinite)&&
     item.open>0&&item.high>=Math.max(item.open,item.close)&&item.low<=Math.min(item.open,item.close)&&
