@@ -6,7 +6,7 @@ import { buildMemoryContext, initializePersistentMemory, getAdaptiveAnalystWeigh
 import { detectMarketRegime } from './market-regime';
 import type { ChartVisionContext } from './signal';
 
-export type AnalystOpinion = { id:string; name:string; thesis:string; direction:'LONG'|'SHORT'|'NEUTRAL'; score:number; confidence:number; evidence:string[]; conflicts:string[]; independentMethod:string; memory?:{observations:number;evaluatedPredictions:number;winRate:number|null;averageReturnPct:number|null;currentWeight:number;recentLessons:string[]}; evidenceStatus?:'READY'|'NO_DATA'; evidenceIds?:string[]; missingEvidence?:string[]; };
+export type AnalystOpinion = { id:string; name:string; thesis:string; direction:'LONG'|'SHORT'|'NEUTRAL'; score:number; confidence:number; evidence:string[]; conflicts:string[]; independentMethod:string; memory?:{observations:number;evaluatedPredictions:number;winRate:number|null;averageReturnPct:number|null;currentWeight:number;confidenceReliability?:number;brierScore?:number|null;calibrationError?:number|null;recentLessons:string[]}; evidenceStatus?:'READY'|'NO_DATA'; evidenceIds?:string[]; missingEvidence?:string[]; };
 const clamp=(x:number,a:number,b:number)=>Math.max(a,Math.min(b,x));
 const dir=(s:number):AnalystOpinion['direction']=>s>=25?'LONG':s<=-25?'SHORT':'NEUTRAL';
 
@@ -85,7 +85,7 @@ export async function runAnalystBrain(data:AdvancedMarketData, t:TechnicalAnalys
     }
     evidence.push(method);
     const confidence=clamp(Math.round(45+Math.abs(s)*0.55+(t.confidence-75)*0.25-conflicts.length*5),0,96);
-    return {id:a.id,name:a.name,thesis:`Independent ${a.specialty} view using ${method}. Adaptive weight ${effectiveWeight.toFixed(3)}.`,direction:dir(s),score:Math.round(clamp(s,-100,100)),confidence,evidence,conflicts,independentMethod:method,memory:{observations:memory.profile.observations,evaluatedPredictions:memory.profile.evaluatedPredictions,winRate:memory.profile.winRate,averageReturnPct:memory.profile.averageReturnPct,currentWeight:effectiveWeight,recentLessons:memory.profile.recentLessons}};
+    return {id:a.id,name:a.name,thesis:`Independent ${a.specialty} view using ${method}. Adaptive weight ${effectiveWeight.toFixed(3)}.`,direction:dir(s),score:Math.round(clamp(s,-100,100)),confidence,evidence,conflicts,independentMethod:method,memory:{observations:memory.profile.observations,evaluatedPredictions:memory.profile.evaluatedPredictions,winRate:memory.profile.winRate,averageReturnPct:memory.profile.averageReturnPct,currentWeight:effectiveWeight,confidenceReliability:memory.profile.confidenceReliability,brierScore:memory.profile.brierScore,calibrationError:memory.profile.calibrationError,recentLessons:memory.profile.recentLessons}};
   });
   // Prediction persistence is centralized in intelligence-loop after the execution price is known.
   // Saving here first would create an entry without entryPrice and block the later evaluable record.
