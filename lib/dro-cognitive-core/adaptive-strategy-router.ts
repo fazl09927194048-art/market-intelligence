@@ -82,7 +82,7 @@ const defs:Definition[]=[
 const evidenceName:Record<keyof StrategyContext,string>={regime:'market regime',trend:'price trend',rsi:'RSI',volatilityHigh:'volatility state',volumeExpansion:'volume expansion',priceOutsideBand:'Bollinger/range position',orderBookAvailable:'order book',orderBookImbalance:'order-book imbalance',tradesAvailable:'trade flow',fundingAvailable:'funding rate',fundingRate:'funding rate value',openInterestChangeAvailable:'open-interest change series',liquidationFeedAvailable:'liquidation stream',newsAvailable:'news feed',breakingNews:'event status',multiTimeframeConflict:'multi-timeframe alignment',scenarioDirection:'scenario direction',riskScore:'risk score'};
 export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:string;interval:string;history?:StrategyTrackRecord[];minimumFitScore?:number}):StrategySelection{
  const c=input.context, minimumFitScore=clamp(input.minimumFitScore??55,0,100);
- const candidates=defs.map(d=>{
+ const candidates:StrategyCandidate[]=defs.map(d=>{
   const missingEvidence=d.requires.filter(k=>{const v=c[k];return v===null||v===false||v==='UNKNOWN'||v==='INSIDE'&&k==='priceOutsideBand';}).map(k=>evidenceName[k]);
   const ready=missingEvidence.length===0;
   const fit=clamp(d.fit(c),0,100);
