@@ -128,6 +128,81 @@ export function evaluateHypothesisPath(
   };
 }
 
+
+export type DirectionalForecastEvaluation = {
+  status: 'EVALUATED' | 'INCOMPLETE' | 'INVALID';
+  entryPrice: number | null;
+  exitPrice: number | null;
+  exitAt: number | null;
+  grossReturnPct: number | null;
+  netReturnPct: number | null;
+  maxFavorableExcursionPct: number | null;
+  maxAdverseExcursionPct: number | null;
+  noTrade: { returnPct: 0; avoidedLossPct: number; missedGainPct: number } | null;
+  reason: string;
+};
+
+/**
+ * Evaluates a directional forecast at the next candle boundary, entering at that
+ * candle's open and exiting at the fixed horizon close. Only complete, contiguous
+ * closed candles are eligible. This is a paper evaluation, not a fill simulation.
+ */
+export function evaluateDirectionalForecastPath(
+  input: { predictionAt: number; side: 'LONG' | 'SHORT'; horizonMs: number; feeBpsPerSide: number; slippageBpsPerSide: number },
+  history: EvaluationCandle[],
+  now = Date.now(),
+): DirectionalForecastEvaluation {
+  const invalidResult = (status: DirectionalForecastEvaluation['status'], reason: string): DirectionalForecastEvaluation =>
+    ({ status, entryPrice: null, exitPrice: null, exitAt: null, grossReturnPct: null, netReturnPct: null,
+       maxFavorableExcursionPct: null, maxAdverseExcursionPct: null, noTrade: null, reason });
+  if (!Number.isSafeInteger(input.predictionAt) || input.predictionAt < 0 ||
+      !Number.isFinite(input.horizonMs) || input.horizonMs <= 0 ||
+      !Number.isFinite(input.feeBpsPerSide) || input.feeBpsPerSide < 0 ||
+      !Number.isFinite(input.slippageBpsPerSide) || input.slippageBpsPerSide < 0 ||
+      (input.side !== 'LONG' && input.side !== 'SHORT'))
+    return invalidResult('INVALID', 'Directional forecast fields are invalid.');
+  const horizonEnd = input.predictionAt + input.horizonMs;
+  if (!Number.isSafeInteger(horizonEnd) || horizonEnd > now)
+    return invalidResult('INCOMPLETE', 'Forecast horizon has not matured.');
+  const sorted = [...history].sort((a,b)=>a.openTime-b.openTime);
+  for (let i=0;i<sorted.length;i++) {
+    const c=sorted[i];
+    if (![c.openTime,c.closeTime,c.open,c.high,c.low,c.close].every(Number.isFinite) ||
+        !Number.isSafeInteger(c.openTime) || !Number.isSafeInteger(c.closeTime) ||
+        c.closeTime<=c.openTime || !finitePositive(c.open) || !finitePositive(c.high) ||
+        !finitePositive(c.low) || !finitePositive(c.close) ||
+        c.high<Math.max(c.open,c.close) || c.low>Math.min(c.open,c.close) || c.high<c.low)
+      return invalidResult('INVALID','History contains a malformed OHLC candle.');
+    if (i>0 && sorted[i-1].closeTime >= c.openTime)
+      return invalidResult('INVALID','History contains overlapping candles.');
+  }
+  const path=sorted.filter(c=>c.openTime>=input.predictionAt && c.closeTime<horizonEnd && c.closeTime<now);
+  if (!path.length || path[0].openTime!==input.predictionAt)
+    return invalidResult('INCOMPLETE','No fully closed candle begins exactly at the forecast entry boundary.');
+  if (path[path.length-1].closeTime+1<horizonEnd)
+    return invalidResult('INCOMPLETE','Closed candles do not cover the full forecast horizon.');
+  for(let i=1;i<path.length;i++){
+    if(path[i].openTime!==path[i-1].closeTime+1)
+      return invalidResult('INCOMPLETE','Candle history contains a gap; forecast outcome is not scored.');
+  }
+  const entry=path[0].open, exit=path[path.length-1].close;
+  if(!finitePositive(entry)||!finitePositive(exit))return invalidResult('INVALID','Entry or exit price is invalid.');
+  let favorable=0, adverse=0;
+  for(const c of path){
+    favorable=Math.max(favorable,input.side==='LONG'?(c.high-entry)/entry*100:(entry-c.low)/entry*100);
+    adverse=Math.max(adverse,input.side==='LONG'?(entry-c.low)/entry*100:(c.high-entry)/entry*100);
+  }
+  const gross=input.side==='LONG'?(exit-entry)/entry*100:(entry-exit)/entry*100;
+  const costs=2*(input.feeBpsPerSide+input.slippageBpsPerSide)/100;
+  const net=gross-costs;
+  return {status:'EVALUATED',entryPrice:entry,exitPrice:exit,exitAt:path[path.length-1].closeTime,
+    grossReturnPct:Number(gross.toFixed(6)),netReturnPct:Number(net.toFixed(6)),
+    maxFavorableExcursionPct:Number(clamp(favorable,-100,1000).toFixed(6)),
+    maxAdverseExcursionPct:Number(clamp(adverse,0,1000).toFixed(6)),
+    noTrade:{returnPct:0,avoidedLossPct:Number(Math.max(0,-net).toFixed(6)),missedGainPct:Number(Math.max(0,net).toFixed(6))},
+    reason:'Fixed-horizon directional forecast scored on fully closed contiguous candles; fees and slippage are explicit.'};
+}
+
 export type WalkForwardSplit<T> = {
   train: T[];
   validation: T[];
