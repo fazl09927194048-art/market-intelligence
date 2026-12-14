@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { prepareChartImage } from '@/lib/browser-chart-image';
 
 type Message = { role: 'user' | 'assistant'; text: string; time: number };
+const readAnalysisPreferences=()=>{const defaults={analysisDepth:'advanced',forecastHorizon:'short',scanMode:'full',chartAnalysis:true,useMultiTimeframe:true,includeNewsImpact:true,requireValidation:true,showConsensus:true,detectPatterns:true,analyzeScreenshots:true,includeTradeLevels:true};try{return {...defaults,...JSON.parse(localStorage.getItem('dro_analysis_preferences')||'{}')}}catch{return defaults}};
 const starters = [
   ['◈', 'Analyze the market', 'Analyze the current crypto market. Separate verified live data from assumptions and explain the risks.'],
   ['⌁', 'Explain a complex idea', 'Explain a complex topic clearly, step by step, with examples.'],
@@ -45,8 +46,8 @@ export default function DROChatPage() {
     const userMessage: Message = { role: 'user', text: imageName ? userText + '\n[Image attached: ' + imageName + ']' : userText, time: Date.now() };
     setMessages(prev => [...prev, userMessage].slice(-80)); setInput('');
     try {
-      const context = { interface: 'DRO full-page chat', symbol, interval, timestamp: new Date().toISOString(), mode: 'evidence-first' };
-      const response = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, cache: 'no-store', body: JSON.stringify({ message: userText, symbol, interval, context: JSON.stringify(context), history: messages.slice(-12).map(({role, text}) => ({role, text})), imageData: imageData || undefined, toolContext: { dro: true, chart: true, symbol, interval, source: 'dro-page' } }) });
+      const analysisPreferences=readAnalysisPreferences(); const context = { interface: 'DRO full-page chat', symbol, interval, timestamp: new Date().toISOString(), mode: 'evidence-first', analysisPreferences };
+      const response = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, cache: 'no-store', body: JSON.stringify({ message: userText, symbol, interval, context: JSON.stringify(context), history: messages.slice(-12).map(({role, text}) => ({role, text})), imageData: imageData || undefined, toolContext: { dro: true, chart: true, symbol, interval, source: 'dro-page', analysisPreferences } }) });
       let data: any; try { data = await response.json(); } catch { throw new Error(fa ? 'پاسخ نامعتبر از سرور دریافت شد.' : 'The server returned an invalid response.'); }
       if (!response.ok) throw new Error(data?.error || (fa ? 'پاسخ از DRO دریافت نشد.' : 'DRO could not respond.'));
       let reply = String(data?.text || data?.answer || (fa ? 'پاسخ متنی دریافت نشد.' : 'No text response was returned.'));
