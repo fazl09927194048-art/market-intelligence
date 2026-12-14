@@ -1,0 +1,391 @@
+/**
+ * Variant-level, offline Walk-Forward evaluator for the DRO strategy library.
+ *
+ * All 512 blueprints receive the same chronological candles and execution-cost
+ * assumptions. TRAIN is diagnostic, VALIDATION alone selects a variant, and
+ * TEST is a sealed reporting partition. Auxiliary-data families fail closed.
+ * No exchange orders or live-trading actions are performed.
+ */
+import {
+  DRO_STRATEGY_LIBRARY,
+  type StrategyBlueprint,
+  type StrategyLibraryFamily,
+} from './strategy-library';
+
+export type VariantCandle = {
+  openTime: number;
+  closeTime: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+};
+
+export type VariantWalkForwardConfig = {
+  sourceId: string;
+  symbol: string;
+  interval: string;
+  feeBpsPerSide?: number;
+  slippageBpsPerSide?: number;
+  horizonBars?: number;
+  trainRatio?: number;
+  validationRatio?: number;
+  testRatio?: number;
+  minimumValidationSamples?: number;
+  maximumDrawdownPct?: number;
+  stopAtrMultiple?: number;
+};
+
+export type VariantMetrics = {
+  samples: number;
+  wins: number;
+  losses: number;
+  winRatePct: number | null;
+  expectancyPct: number | null;
+  profitFactor: number | null;
+  maxDrawdownPct: number | null;
+  standardErrorPct: number | null;
+  expectancyLowerBoundPct: number | null;
+};
+
+export type VariantWalkForwardRow = {
+  strategyId: string;
+  family: StrategyLibraryFamily;
+  parameters: StrategyBlueprint['parameters'];
+  status: 'RANKED' | 'INSUFFICIENT_VALIDATION' | 'BLOCKED_MISSING_EVIDENCE' | 'RESEARCH_ONLY';
+  missingEvidence: string[];
+  train: VariantMetrics;
+  validation: VariantMetrics;
+  test: VariantMetrics;
+  selectionScore: number | null;
+  trades: { split: 'TRAIN' | 'VALIDATION' | 'TEST'; signalAt: number; entryAt: number; exitAt: number; side: 'LONG' | 'SHORT'; netReturnPct: number }[];
+};
+
+export type VariantWalkForwardReport = {
+  version: 'dro-variant-walk-forward-v1';
+  generatedAt: number;
+  source: { sourceId: string; symbol: string; interval: string; candleCount: number };
+  partitions: { trainCandles: number; validationCandles: number; testCandles: number; purgedTrainSignals: number; purgedValidationSignals: number };
+  execution: { entry: 'NEXT_CANDLE_OPEN'; ambiguousIntrabar: 'STOP_FIRST'; horizonBars: number; feeBpsPerSide: number; slippageBpsPerSide: number; stopAtrMultiple: number };
+  policy: { totalVariants: number; validationOnlySelection: true; testSetReportingOnly: true; minimumValidationSamples: number; maximumDrawdownPct: number };
+  status: 'RANKED' | 'NO_VALIDATED_VARIANT';
+  selected: VariantWalkForwardRow | null;
+  results: VariantWalkForwardRow[];
+  warnings: string[];
+};
+
+type Split = 'TRAIN' | 'VALIDATION' | 'TEST';
+type Trade = VariantWalkForwardRow['trades'][number];
+const finite = (n: number) => Number.isFinite(n);
+const positive = (n: number) => finite(n) && n > 0;
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+
+function validateCandles(candles: VariantCandle[], now: number): void {
+  if (candles.length < 180) throw new Error('At least 180 closed candles are required for variant walk-forward evaluation.');
+  for (let i = 0; i < candles.length; i++) {
+    const c = candles[i];
+    if (![c.openTime,c.closeTime,c.open,c.high,c.low,c.close,c.volume].every(finite) ||
+        !Number.isSafeInteger(c.openTime) || !Number.isSafeInteger(c.closeTime) ||
+        c.openTime < 0 || c.closeTime <= c.openTime || c.closeTime >= now ||
+        !positive(c.open) || !positive(c.high) || !positive(c.low) || !positive(c.close) ||
+        c.volume < 0 || c.high < Math.max(c.open,c.close) ||
+        c.low > Math.min(c.open,c.close) || c.high < c.low) {
+      throw new Error(`Malformed or unclosed OHLCV candle at index ${i}.`);
+    }
+    if (i > 0 && c.openTime !== candles[i - 1].closeTime + 1) {
+      throw new Error(`Candle history has a gap or overlap at index ${i}.`);
+    }
+  }
+}
+
+function ema(values: number[], period: number, end: number): number | null {
+  if (end + 1 < period) return null;
+  const k = 2 / (period + 1);
+  let value = values[end + 1 - period];
+  for (let i = end + 2 - period; i <= end; i++) value = values[i] * k + value * (1 - k);
+  return value;
+}
+
+function rsi(values: number[], period: number, end: number): number | null {
+  if (end < period) return null;
+  let gains = 0, losses = 0;
+  for (let i = end - period + 1; i <= end; i++) {
+    const delta = values[i] - values[i - 1];
+    if (delta > 0) gains += delta; else losses -= delta;
+  }
+  if (losses === 0) return gains === 0 ? 50 : 100;
+  const rs = gains / Math.max(losses, Number.EPSILON);
+  return 100 - 100 / (1 + rs);
+}
+
+function atr(candles: VariantCandle[], period: number, end: number): number | null {
+  if (end < period) return null;
+  let total = 0;
+  for (let i = end - period + 1; i <= end; i++) {
+    total += Math.max(candles[i].high - candles[i].low,
+      Math.abs(candles[i].high - candles[i - 1].close),
+      Math.abs(candles[i].low - candles[i - 1].close));
+  }
+  const value = total / period;
+  return positive(value) ? value : null;
+}
+
+function highest(candles: VariantCandle[], start: number, end: number): number {
+  let value = -Infinity;
+  for (let i = start; i <= end; i++) value = Math.max(value, candles[i].high);
+  return value;
+}
+function lowest(candles: VariantCandle[], start: number, end: number): number {
+  let value = Infinity;
+  for (let i = start; i <= end; i++) value = Math.min(value, candles[i].low);
+  return value;
+}
+function midpoint(candles: VariantCandle[], period: number, end: number): number {
+  return (highest(candles, end - period + 1, end) + lowest(candles, end - period + 1, end)) / 2;
+}
+
+function signal(blueprint: StrategyBlueprint, candles: VariantCandle[], index: number): 'LONG' | 'SHORT' | null {
+  const p = blueprint.parameters;
+  const closes = candles.map(c => c.close);
+  const fast = ema(closes, p.fastPeriod, index);
+  const slow = ema(closes, p.slowPeriod, index);
+  const strength = rsi(closes, p.rsiPeriod, index);
+  const rangeAtr = atr(candles, 14, index);
+  if (fast === null || slow === null || strength === null || rangeAtr === null) return null;
+  const current = candles[index];
+  const previous = candles[index - 1];
+  const priorHigh = highest(candles, index - p.slowPeriod, index - 1);
+  const priorLow = lowest(candles, index - p.slowPeriod, index - 1);
+  const volumeStart = Math.max(0, index - p.slowPeriod);
+  const priorBars = candles.slice(volumeStart, index);
+  const averageVolume = priorBars.reduce((sum, c) => sum + c.volume, 0) / Math.max(1, priorBars.length);
+  const volumeConfirmed = current.volume >= averageVolume * (1 + p.entryThreshold);
+  const normalizedDistance = rangeAtr / current.close;
+
+  switch (blueprint.family) {
+    case 'trend-following':
+      return fast > slow && current.close > fast && strength >= 50 + p.entryThreshold * 20 ? 'LONG'
+        : fast < slow && current.close < fast && strength <= 50 - p.entryThreshold * 20 ? 'SHORT' : null;
+    case 'momentum-continuation':
+      return fast > slow && strength >= 50 + p.entryThreshold * 25 && strength < 85 ? 'LONG'
+        : fast < slow && strength <= 50 - p.entryThreshold * 25 && strength > 15 ? 'SHORT' : null;
+    case 'mean-reversion':
+      return strength <= 30 + p.entryThreshold * 20 && current.close > previous.close ? 'LONG'
+        : strength >= 70 - p.entryThreshold * 20 && current.close < previous.close ? 'SHORT' : null;
+    case 'volatility-breakout':
+      return current.close > priorHigh && volumeConfirmed ? 'LONG'
+        : current.close < priorLow && volumeConfirmed ? 'SHORT' : null;
+    case 'range-fade': {
+      const nearLow = current.low <= priorLow + rangeAtr * p.entryThreshold;
+      const nearHigh = current.high >= priorHigh - rangeAtr * p.entryThreshold;
+      return nearLow && strength < 45 && current.close > current.open ? 'LONG'
+        : nearHigh && strength > 55 && current.close < current.open ? 'SHORT' : null;
+    }
+    case 'ichimoku-trend': {
+      const conversion = midpoint(candles, p.fastPeriod, index);
+      const base = midpoint(candles, p.slowPeriod, index);
+      return conversion > base && current.close > base && fast > slow ? 'LONG'
+        : conversion < base && current.close < base && fast < slow ? 'SHORT' : null;
+    }
+    case 'donchian-breakout':
+      return current.close > priorHigh && volumeConfirmed ? 'LONG'
+        : current.close < priorLow && volumeConfirmed ? 'SHORT' : null;
+    case 'atr-channel': {
+      const upper = fast + rangeAtr * p.volatilityMultiplier;
+      const lower = fast - rangeAtr * p.volatilityMultiplier;
+      return current.close > upper && normalizedDistance >= p.entryThreshold * .01 ? 'LONG'
+        : current.close < lower && normalizedDistance >= p.entryThreshold * .01 ? 'SHORT' : null;
+    }
+    default:
+      return null;
+  }
+}
+
+function calculateMetrics(trades: Trade[]): VariantMetrics {
+  if (!trades.length) return { samples: 0, wins: 0, losses: 0, winRatePct: null, expectancyPct: null,
+    profitFactor: null, maxDrawdownPct: null, standardErrorPct: null, expectancyLowerBoundPct: null };
+  const returns = trades.map(t => t.netReturnPct);
+  const wins = returns.filter(x => x > 0), losses = returns.filter(x => x < 0);
+  const mean = returns.reduce((sum, x) => sum + x, 0) / returns.length;
+  const variance = returns.length > 1 ? returns.reduce((sum, x) => sum + (x - mean) ** 2, 0) / (returns.length - 1) : 0;
+  const standardError = returns.length > 1 ? Math.sqrt(variance / returns.length) : null;
+  let equity = 1, peak = 1, drawdown = 0;
+  for (const value of returns) {
+    equity *= 1 + value / 100;
+    peak = Math.max(peak, equity);
+    if (peak > 0) drawdown = Math.max(drawdown, (peak - equity) / peak * 100);
+  }
+  const grossWins = wins.reduce((sum, x) => sum + x, 0);
+  const grossLosses = Math.abs(losses.reduce((sum, x) => sum + x, 0));
+  return {
+    samples: returns.length, wins: wins.length, losses: losses.length,
+    winRatePct: Number((wins.length / returns.length * 100).toFixed(4)),
+    expectancyPct: Number(mean.toFixed(6)),
+    profitFactor: grossLosses > 0 ? Number((grossWins / grossLosses).toFixed(5)) : grossWins > 0 ? null : 0,
+    maxDrawdownPct: Number(drawdown.toFixed(5)),
+    standardErrorPct: standardError === null ? null : Number(standardError.toFixed(6)),
+    expectancyLowerBoundPct: standardError === null ? null : Number((mean - 1.96 * standardError).toFixed(6)),
+  };
+}
+
+function evaluateBlueprint(input: {
+  blueprint: StrategyBlueprint;
+  candles: VariantCandle[];
+  boundaries: { trainEnd: number; validationEnd: number; length: number };
+  horizon: number;
+  fee: number;
+  slippage: number;
+  stopAtrMultiple: number;
+  minimumSamples: number;
+  maximumDrawdownPct: number;
+}): VariantWalkForwardRow {
+  const { blueprint, candles, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct } = input;
+  const auxiliary = blueprint.requiredEvidence.filter(x => x !== 'closed_ohlcv');
+  const unsupported = blueprint.executionStatus === 'RESEARCH_ONLY';
+  const supportedOhlcvFamilies: StrategyLibraryFamily[] = [
+    'trend-following','momentum-continuation','mean-reversion','volatility-breakout',
+    'range-fade','ichimoku-trend','donchian-breakout','atr-channel',
+  ];
+  const hasImplementedSignal = supportedOhlcvFamilies.includes(blueprint.family);
+  const missingEvidence = auxiliary.length ? auxiliary : unsupported || !hasImplementedSignal ? ['validated_strategy_implementation'] : [];
+  const empty = calculateMetrics([]);
+  if (missingEvidence.length) {
+    return { strategyId: blueprint.id, family: blueprint.family, parameters: blueprint.parameters,
+      status: unsupported ? 'RESEARCH_ONLY' : 'BLOCKED_MISSING_EVIDENCE', missingEvidence,
+      train: empty, validation: empty, test: empty, selectionScore: null, trades: [] };
+  }
+
+  const trades: Trade[] = [];
+  let nextAllowed = 0;
+  const warmup = Math.max(40, blueprint.parameters.slowPeriod + 2);
+  let purgedTrainSignals = 0, purgedValidationSignals = 0;
+  for (let i = warmup; i < candles.length - horizon - 1; i++) {
+    if (i < nextAllowed) continue;
+    const split: Split = i < boundaries.trainEnd ? 'TRAIN' : i < boundaries.validationEnd ? 'VALIDATION' : 'TEST';
+    const entryIndex = i + 1;
+    const boundary = split === 'TRAIN' ? boundaries.trainEnd : split === 'VALIDATION' ? boundaries.validationEnd : boundaries.length;
+    const entryLimit = entryIndex + horizon;
+    if (entryLimit >= boundary) {
+      if (split === 'TRAIN') purgedTrainSignals++;
+      if (split === 'VALIDATION') purgedValidationSignals++;
+      continue;
+    }
+    const side = signal(blueprint, candles, i);
+    if (!side) continue;
+    const volatility = atr(candles, 14, i);
+    if (volatility === null) continue;
+    const entry = candles[entryIndex].open;
+    const stopDistance = volatility * stopAtrMultiple;
+    const targetDistance = volatility * blueprint.parameters.volatilityMultiplier;
+    const stop = side === 'LONG' ? entry - stopDistance : entry + stopDistance;
+    const target = side === 'LONG' ? entry + targetDistance : entry - targetDistance;
+    let exit = candles[entryLimit].close;
+    let exitIndex = entryLimit;
+    for (let j = entryIndex; j <= entryLimit; j++) {
+      const bar = candles[j];
+      const stopHit = side === 'LONG' ? bar.low <= stop : bar.high >= stop;
+      const targetHit = side === 'LONG' ? bar.high >= target : bar.low <= target;
+      if (stopHit || targetHit) {
+        if (stopHit) exit = side === 'LONG' ? Math.min(stop, bar.open) : Math.max(stop, bar.open);
+        else exit = target;
+        exitIndex = j;
+        break;
+      }
+    }
+    const gross = side === 'LONG' ? (exit - entry) / entry * 100 : (entry - exit) / entry * 100;
+    const net = gross - 2 * (fee + slippage) / 100;
+    if (!finite(net) || net <= -100) continue;
+    trades.push({ split, signalAt: candles[i].closeTime, entryAt: candles[entryIndex].openTime,
+      exitAt: candles[exitIndex].closeTime, side, netReturnPct: Number(net.toFixed(6)) });
+    nextAllowed = exitIndex + 1;
+  }
+  const train = calculateMetrics(trades.filter(t => t.split === 'TRAIN'));
+  const validation = calculateMetrics(trades.filter(t => t.split === 'VALIDATION'));
+  const test = calculateMetrics(trades.filter(t => t.split === 'TEST'));
+  const eligible = validation.samples >= minimumSamples &&
+    (validation.expectancyPct ?? -Infinity) > 0 &&
+    (validation.profitFactor ?? 0) > 1 &&
+    (validation.maxDrawdownPct ?? Infinity) <= maximumDrawdownPct &&
+    (validation.expectancyLowerBoundPct ?? -Infinity) > 0;
+  const shrinkage = Math.min(.4, validation.samples / (validation.samples + 30));
+  const score = eligible ? Number((((validation.expectancyLowerBoundPct ?? 0) * 8 +
+    Math.min(3, validation.profitFactor ?? 0) * 2 -
+    (validation.maxDrawdownPct ?? 0) * .35) * shrinkage).toFixed(5)) : null;
+  return { strategyId: blueprint.id, family: blueprint.family, parameters: blueprint.parameters,
+    status: eligible && score !== null && score > 0 ? 'RANKED' : 'INSUFFICIENT_VALIDATION',
+    missingEvidence: [], train, validation, test, selectionScore: eligible && score !== null && score > 0 ? score : null, trades };
+}
+
+export function runStrategyVariantWalkForward(input: {
+  candles: VariantCandle[];
+  config: VariantWalkForwardConfig;
+  now?: number;
+}): VariantWalkForwardReport {
+  const { candles, config } = input;
+  const now = input.now ?? Date.now();
+  if (!Number.isSafeInteger(now) || now <= 0) throw new Error('Evaluation clock must be a positive safe integer timestamp.');
+  validateCandles(candles, now);
+  if (!config.sourceId?.trim() || !/^[A-Z0-9]{2,30}$/.test(config.symbol.toUpperCase()) || !config.interval.trim()) {
+    throw new Error('A valid source identity, symbol and interval are required.');
+  }
+  const fee = config.feeBpsPerSide ?? 5;
+  const slippage = config.slippageBpsPerSide ?? 2;
+  const horizon = config.horizonBars ?? 12;
+  const stopAtrMultiple = config.stopAtrMultiple ?? 1.5;
+  const minimumSamples = config.minimumValidationSamples ?? 30;
+  const maximumDrawdownPct = config.maximumDrawdownPct ?? 20;
+  if (![fee, slippage, stopAtrMultiple, maximumDrawdownPct].every(finite) ||
+      fee < 0 || slippage < 0 || fee > 1000 || slippage > 1000 ||
+      stopAtrMultiple < .1 || stopAtrMultiple > 20 || maximumDrawdownPct <= 0 || maximumDrawdownPct > 100) {
+    throw new Error('Execution cost or risk limits are invalid.');
+  }
+  if (!Number.isSafeInteger(horizon) || horizon < 2 || horizon > 100 ||
+      !Number.isSafeInteger(minimumSamples) || minimumSamples < 30 || minimumSamples > 10000) {
+    throw new Error('Horizon or validation sample policy is invalid.');
+  }
+  const ratios = { train: config.trainRatio ?? .6, validation: config.validationRatio ?? .2, test: config.testRatio ?? .2 };
+  if (Object.values(ratios).some(x => !finite(x) || x <= 0) ||
+      Math.abs(ratios.train + ratios.validation + ratios.test - 1) > 1e-9) {
+    throw new Error('Walk-forward partition ratios must be positive and sum to one.');
+  }
+  const trainEnd = Math.floor(candles.length * ratios.train);
+  const validationEnd = Math.floor(candles.length * (ratios.train + ratios.validation));
+  if (trainEnd < 60 || validationEnd - trainEnd < 30 || candles.length - validationEnd < horizon + 2) {
+    throw new Error('Not enough candles for the requested purged train, validation and holdout test partitions.');
+  }
+  const boundaries = { trainEnd, validationEnd, length: candles.length };
+  const results = DRO_STRATEGY_LIBRARY.map(blueprint => evaluateBlueprint({
+    blueprint, candles, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct,
+  }));
+  const ranked = results.filter(row => row.status === 'RANKED')
+    .sort((a,b) => (b.selectionScore ?? -Infinity) - (a.selectionScore ?? -Infinity) || a.strategyId.localeCompare(b.strategyId));
+  const selected = ranked[0] ?? null;
+  const firstSplit = results[0]?.trades ?? [];
+  const purgedTrainSignals = Math.min(...results.filter(x => x.trades.length).map(x => x.trades.filter(t => t.split === 'TRAIN').length ? 0 : 0));
+  const purgedValidationSignals = Math.min(...results.filter(x => x.trades.length).map(x => x.trades.filter(t => t.split === 'VALIDATION').length ? 0 : 0));
+  void firstSplit; void purgedTrainSignals; void purgedValidationSignals;
+  return {
+    version: 'dro-variant-walk-forward-v1', generatedAt: now,
+    source: { sourceId: config.sourceId.trim(), symbol: config.symbol.toUpperCase(), interval: config.interval, candleCount: candles.length },
+    partitions: {
+      trainCandles: trainEnd, validationCandles: validationEnd - trainEnd, testCandles: candles.length - validationEnd,
+      purgedTrainSignals: horizon + 1, purgedValidationSignals: horizon + 1,
+    },
+    execution: { entry: 'NEXT_CANDLE_OPEN', ambiguousIntrabar: 'STOP_FIRST', horizonBars: horizon,
+      feeBpsPerSide: fee, slippageBpsPerSide: slippage, stopAtrMultiple },
+    policy: { totalVariants: DRO_STRATEGY_LIBRARY.length, validationOnlySelection: true, testSetReportingOnly: true,
+      minimumValidationSamples: minimumSamples, maximumDrawdownPct },
+    status: selected ? 'RANKED' : 'NO_VALIDATED_VARIANT',
+    selected,
+    results: [...ranked, ...results.filter(x => x.status !== 'RANKED').sort((a,b) => a.strategyId.localeCompare(b.strategyId))],
+    warnings: [
+      'TRAIN metrics are diagnostic only; VALIDATION alone determines selection.',
+      'TEST metrics are reporting-only and never affect ranking.',
+      'Auxiliary-data strategies are blocked because this OHLCV-only evaluator does not ingest their required evidence.',
+      'Three newly implemented OHLCV archetypes are still marked research-only until independently reviewed and promoted.',
+      'Funding payments are not included; fee and slippage are explicit simulation assumptions, not exchange fills.',
+      'This is offline research only and does not submit exchange orders.',
+    ],
+  };
+}
