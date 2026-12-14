@@ -25,6 +25,10 @@ const labels: Record<string, string> = {
   funding: 'Funding',
   liquidationStream: 'Liquidation stream',
   synchronizedPriceAndTakerFlow: 'Price + taker flow',
+  openInterestAt: 'Open-interest observation',
+  fundingAt: 'Funding observation',
+  liquidationAt: 'Liquidation observation',
+  collectorHeartbeatAt: 'Collector heartbeat',
 };
 
 function stamp(value?: number | null) {
@@ -67,7 +71,7 @@ export default function DataQualityPage() {
   }, [refresh]);
 
   const healthEntries = data ? Object.entries(data.sourceHealth) : [];
-  const allHealthy = healthEntries.length > 0 && healthEntries.every(([, value]) => ['AVAILABLE', 'COVERED', 'HEALTHY'].includes(value));
+  const allHealthy = healthEntries.length > 0 && healthEntries.every(([, value]) => ['AVAILABLE', 'COVERED', 'HEALTHY', 'CONNECTED'].includes(value));
 
   return <main style={{ minHeight: '100vh', background: '#0b0e12', color: '#edf2f7', padding: '24px', fontFamily: 'Inter,system-ui,sans-serif' }}>
     <style jsx>{`
@@ -102,7 +106,7 @@ export default function DataQualityPage() {
         </div>
         <section className="card">
           <h2 style={{ marginTop: 0 }}>Source health</h2>
-          {healthEntries.map(([key, value]) => <div className="row" key={key}><span>{labels[key] || key}</span><strong className={['AVAILABLE','COVERED','HEALTHY'].includes(value) ? 'good' : value === 'INCOMPLETE' || value === 'UNHEALTHY' || value === 'STALE_OR_INCOMPLETE' ? 'warn' : 'bad'}>{stateLabel(value)} · {value}</strong></div>)}
+          {healthEntries.map(([key, value]) => <div className="row" key={key}><span>{labels[key] || key}</span><strong className={['AVAILABLE','COVERED','HEALTHY','CONNECTED'].includes(value) ? 'good' : value === 'INCOMPLETE' || value === 'UNHEALTHY' || value === 'STALE_OR_INCOMPLETE' ? 'warn' : 'bad'}>{stateLabel(value)} · {value}</strong></div>)}
         </section>
         <div className="grid">
           <section className="card"><h2 style={{ marginTop: 0 }}>Last observed evidence</h2>
