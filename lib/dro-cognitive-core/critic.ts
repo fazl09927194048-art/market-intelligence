@@ -23,21 +23,22 @@ export function buildCriticReport(opinions:AnalystOpinion[],packet:EvidencePacke
  const providerIds=new Set(validProviders);
  const independentSources=providerIds.size;
  if(independentSources<3)challenges.push({code:'LOW_SOURCE_DIVERSITY',severity:'HIGH',message:'Only '+independentSources+' independent valid provider(s) are represented after endpoint aliases are consolidated; at least three are required before directional approval.',analystIds:[],evidenceIds:packet.records.filter(x=>x.status==='VALID').map(x=>x.id)});
- const venueCloses=packet.records.filter(record=>record.key==='cross_venue.ohlcv'&&record.status==='VALID'&&record.unit==='USD_reference_spot_candle'&&record.value&&typeof record.value==='object'&&typeof (record.value as Record<string,unknown>).close==='number')
-  .map(record=>({providerId:canonicalProviderId(record.providerId),close:Number((record.value as Record<string,unknown>).close),id:record.id,observedAt:record.observedAt?Date.parse(record.observedAt):NaN,timeframe:record.timeframe}))
-  .filter((record):record is {providerId:string;close:number;id:string;observedAt:number;timeframe:string|null}=>record.providerId!==null&&Number.isFinite(record.close)&&record.close>0&&Number.isFinite(record.observedAt));
- const uniqueVenueCloses=[...new Map(venueCloses.map(record=>[record.providerId,record])).values()];
- if(uniqueVenueCloses.length>=2){
-  const timestamps=uniqueVenueCloses.map(record=>record.observedAt);
-  const timeframes=new Set(uniqueVenueCloses.map(record=>record.timeframe));
+ const venueCloses=packet.records.filter(record=>record.key==='cross_venue.ohlcv'&&record.status==='VALID'&&(record.unit==='USD_reference_spot_candle'||record.unit==='USDT_reference_spot_candle')&&record.value&&typeof record.value==='object'&&typeof (record.value as Record<string,unknown>).close==='number')
+  .map(record=>({providerId:canonicalProviderId(record.providerId),close:Number((record.value as Record<string,unknown>).close),id:record.id,observedAt:record.observedAt?Date.parse(record.observedAt):NaN,timeframe:record.timeframe,unit:record.unit}))
+  .filter((record):record is {providerId:string;close:number;id:string;observedAt:number;timeframe:string|null;unit:string}=>record.providerId!==null&&Number.isFinite(record.close)&&record.close>0&&Number.isFinite(record.observedAt));
+ const byQuoteCurrency=new Map<string,typeof venueCloses>();
+ for(const record of venueCloses){const bucket=byQuoteCurrency.get(record.unit)??[];bucket.push(record);byQuoteCurrency.set(record.unit,bucket);}
+ for(const [unit,records] of byQuoteCurrency){
+  const unique=[...new Map(records.map(record=>[record.providerId,record])).values()];
+  if(unique.length<2)continue;
+  const timestamps=unique.map(record=>record.observedAt),timeframes=new Set(unique.map(record=>record.timeframe));
   const timestampSkewMs=Math.max(...timestamps)-Math.min(...timestamps);
-  // Never compare prices from different candle closes/timeframes as if they were synchronous.
   if(timeframes.size>1||timestampSkewMs>2_000){
-   challenges.push({code:'CROSS_VENUE_TIMESTAMP_MISMATCH',severity:'MEDIUM',message:'Independent USD Spot reference candles are not synchronized (timestamp skew '+timestampSkewMs+' ms); price divergence is not evaluated until matching observations arrive.',analystIds:[],evidenceIds:uniqueVenueCloses.map(record=>record.id)});
+   challenges.push({code:'CROSS_VENUE_TIMESTAMP_MISMATCH',severity:'MEDIUM',message:'Independent '+unit+' Spot reference candles are not synchronized (timestamp skew '+timestampSkewMs+' ms); price divergence is not evaluated until matching observations arrive.',analystIds:[],evidenceIds:unique.map(record=>record.id)});
   }else{
-   const prices=uniqueVenueCloses.map(record=>record.close);
-   const reference=(Math.max(...prices)-Math.min(...prices))/((Math.max(...prices)+Math.min(...prices))/2);
-   if(reference>0.02)challenges.push({code:'CROSS_VENUE_PRICE_DIVERGENCE',severity:'HIGH',message:'Independent USD Spot reference venues disagree by '+(reference*100).toFixed(2)+'%; cross-venue price divergence exceeds the 2.00% safety threshold.',analystIds:[],evidenceIds:uniqueVenueCloses.map(record=>record.id)});
+   const prices=unique.map(record=>record.close);
+   const divergence=(Math.max(...prices)-Math.min(...prices))/((Math.max(...prices)+Math.min(...prices))/2);
+   if(divergence>0.02)challenges.push({code:'CROSS_VENUE_PRICE_DIVERGENCE',severity:'HIGH',message:'Independent '+unit+' Spot reference venues disagree by '+(divergence*100).toFixed(2)+'%; cross-venue price divergence exceeds the 2.00% safety threshold.',analystIds:[],evidenceIds:unique.map(record=>record.id)});
   }
  }
  if(consensus.activeFamilies<3)challenges.push({code:'LOW_FAMILY_DIVERSITY',severity:consensus.activeFamilies<2?'HIGH':'MEDIUM',message:'Only '+consensus.activeFamilies+' evidence families currently contribute; the decision may be concentrated in a narrow evidence domain.',analystIds:[],evidenceIds:[]});
