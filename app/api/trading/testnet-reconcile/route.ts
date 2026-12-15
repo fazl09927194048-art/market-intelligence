@@ -33,6 +33,11 @@ function safeOrderView(value: unknown) {
     status: orderStatus(row),
     executedQty: row.executedQty === undefined ? null : String(row.executedQty),
     avgPrice: row.avgPrice === undefined ? null : String(row.avgPrice),
+    side: row.side === undefined ? null : String(row.side).toUpperCase(),
+    type: row.type === undefined ? null : String(row.type).toUpperCase(),
+    positionSide: row.positionSide === undefined ? null : String(row.positionSide).toUpperCase(),
+    closePosition: row.closePosition === undefined ? null : String(row.closePosition).toLowerCase() === 'true',
+    stopPrice: row.stopPrice === undefined ? null : String(row.stopPrice),
   };
 }
 
@@ -106,13 +111,34 @@ export async function GET(request: NextRequest) {
       } catch { /* report inconclusive below */ }
 
       const foundOrders = observations.filter(item => item.lookup === 'FOUND');
+      const entrySide = String(observations[0]?.order?.side ?? '').toUpperCase();
+      const expectedExitSide = entrySide === 'BUY' ? 'SELL' : entrySide === 'SELL' ? 'BUY' : '';
+      const isProtection = (row: Record<string, unknown>, id: string, type: string) =>
+        clientId(row) === id &&
+        String(row.type ?? '').toUpperCase() === type &&
+        String(row.status ?? '').toUpperCase() === 'NEW' &&
+        String(row.side ?? '').toUpperCase() === expectedExitSide &&
+        String(row.positionSide ?? 'BOTH').toUpperCase() === 'BOTH' &&
+        (row.closePosition === true || String(row.closePosition).toLowerCase() === 'true');
       const protections = command.intent === 'TESTNET_ORDER_HARNESS'
         ? {
-            stopVisible: openOrdersAvailable && openOrders.some(row => clientId(row) === String(ids.stop ?? '') && String(row.type ?? '').toUpperCase() === 'STOP_MARKET'),
-            takeProfitVisible: openOrdersAvailable && openOrders.some(row => clientId(row) === String(ids.takeProfit ?? '') && String(row.type ?? '').toUpperCase() === 'TAKE_PROFIT_MARKET'),
+            stopVisible: openOrdersAvailable && openOrders.some(row => isProtection(row, String(ids.stop ?? ''), 'STOP_MARKET')),
+            takeProfitVisible: openOrdersAvailable && openOrders.some(row => isProtection(row, String(ids.takeProfit ?? ''), 'TAKE_PROFIT_MARKET')),
+            expectedExitSide: expectedExitSide || null,
           }
         : null;
+      const positionAmount = position?.positionAmt === undefined ? 0 : Number(position.positionAmt);
+      const positionDirectionMatches = !Number.isFinite(positionAmount) || positionAmount === 0 || !entrySide
+        ? null
+        : entrySide === 'BUY' ? positionAmount > 0 : positionAmount < 0;
       const conclusive = observations.every(item => item.lookup === 'FOUND') && openOrdersAvailable && positionsAvailable;
+      const livePosition = Number.isFinite(positionAmount) && positionAmount !== 0;
+      const protectionMissing = command.intent === 'TESTNET_ORDER_HARNESS' && livePosition &&
+        protections !== null && (!protections.stopVisible || !protections.takeProfitVisible);
+      const state = !conclusive ? 'RECONCILIATION_REQUIRED'
+        : positionDirectionMatches === false ? 'POSITION_SIDE_MISMATCH'
+        : protectionMissing ? 'UNPROTECTED_POSITION'
+        : 'OBSERVATIONS_COMPLETE_REVIEW_REQUIRED';
       reports.push({
         commandId: command.id, intent: command.intent, localState: command.status, symbol,
         exchangeEnvironment: 'TESTNET', orders: observations,
@@ -121,9 +147,9 @@ export async function GET(request: NextRequest) {
           amount: position?.positionAmt === undefined ? '0' : String(position.positionAmt),
           entryPrice: position?.entryPrice === undefined ? null : String(position.entryPrice),
           leverage: position?.leverage === undefined ? null : String(position.leverage),
+          directionMatchesEntry: positionDirectionMatches,
         } : null,
-        state: conclusive ? 'OBSERVATIONS_COMPLETE_REVIEW_REQUIRED' : 'RECONCILIATION_REQUIRED',
-        conclusive, foundOrderLookups: foundOrders.length,
+        state, conclusive, foundOrderLookups: foundOrders.length,
         note: 'Read-only inspection only. No order was submitted, canceled, or modified; local command state was not changed.',
       });
     }
