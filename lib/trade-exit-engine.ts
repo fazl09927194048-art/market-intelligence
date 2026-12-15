@@ -6,7 +6,7 @@ const n=(v:unknown)=>{const x=Number(v);return Number.isFinite(x)?x:undefined};
 export async function evaluateTradeExits(userId:string,exchangeId:string,symbol?:string):Promise<{checked:number;executionMode:'ADVISORY_ONLY';decisions:ExitDecision[]}>{
  await ensureExchangeSchema();
  const args:any[]=[userId,exchangeId];
- let where="user_id=$1 AND exchange_id=$2 AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')";
+ let where="user_id=$1 AND exchange_id=$2 AND parent_trade_id IS NULL AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')";
  if(symbol){args.push(symbol.toUpperCase());where+=" AND symbol=$3";}
  const r=await db().query("SELECT id,symbol,side,state,average_fill_price,current_price,unrealized_pnl,unrealized_pnl_pct,stop_price,take_profit_price,planned_horizon_minutes,created_at,thesis_status,risk_level FROM trades WHERE "+where+" ORDER BY created_at DESC LIMIT 100",args);
  const decisions:ExitDecision[]=[];
