@@ -149,20 +149,32 @@ export async function POST(request: NextRequest) {
     const updatedPosition = updatedPositionRows.find((row: Record<string, unknown>) => String(row.symbol || '').toUpperCase() === symbol);
     const afterAmount = num(updatedPosition?.positionAmt);
     const filled = num(updatedOrder?.executedQty);
-    const expectedMagnitude = Math.max(0, Math.abs(positionAmount) - (filled ?? executedQuantity));
+    const expectedExecutedQuantity = filled ?? executedQuantity;
+    const expectedAveragePrice = num(updatedOrder?.avgPrice);
+    const expectedMagnitude = Math.max(0, Math.abs(positionAmount) - expectedExecutedQuantity);
     const actualMagnitude = afterAmount === null ? null : Math.abs(afterAmount);
     const tolerance = Math.max(1e-8, Math.abs(positionAmount) * 1e-6);
     const sameDirection = afterAmount !== null && (afterAmount === 0 || Math.sign(afterAmount) === Math.sign(positionAmount));
     const positionReconciled = actualMagnitude !== null && sameDirection && Math.abs(actualMagnitude - expectedMagnitude) <= tolerance;
+    const fillQuantityTolerance = Math.max(1e-10, expectedExecutedQuantity * 1e-8);
+    const fillPriceTolerance = expectedAveragePrice !== null && expectedAveragePrice > 0
+      ? Math.max(1e-8, expectedAveragePrice * 1e-8) : 0;
+    const accountingReconciled = accounting.complete &&
+      Math.abs(accounting.executedQuantity - expectedExecutedQuantity) <= fillQuantityTolerance &&
+      expectedAveragePrice !== null && expectedAveragePrice > 0 &&
+      accounting.averagePrice !== null &&
+      Math.abs(accounting.averagePrice - expectedAveragePrice) <= fillPriceTolerance;
     const finalStatus = String(updatedOrder?.status || '').toUpperCase();
-    const confirmed = ['FILLED', 'PARTIALLY_FILLED'].includes(finalStatus) && positionReconciled;
+    const confirmed = ['FILLED', 'PARTIALLY_FILLED'].includes(finalStatus) &&
+      positionReconciled && accountingReconciled;
     await persist(confirmed ? 'CLOSE_RECONCILED' : 'RECONCILIATION_REQUIRED', {
-      orderId, finalStatus, executedQuantity: filled ?? executedQuantity,
+      orderId, finalStatus, executedQuantity: expectedExecutedQuantity,
       averagePrice: accounting.averagePrice, fillAccounting: accounting,
-      feesComplete: accounting.complete, commissionsByAsset: accounting.commissionsByAsset,
+      feesComplete: accounting.complete, accountingReconciled,
+      commissionsByAsset: accounting.commissionsByAsset,
       realizedPnlFromFills: accounting.realizedPnl, beforePositionAmount: positionAmount,
       afterPositionAmount: afterAmount, positionReconciled,
-      reason: confirmed ? null : 'Exchange order and resulting position could not both be fully reconciled.',
+      reason: confirmed ? null : 'Order status, complete fill accounting, weighted average price and resulting position must all reconcile.',
     });
 
     return NextResponse.json({
