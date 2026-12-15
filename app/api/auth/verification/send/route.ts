@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createVerificationCode, findUserForVerification } from '@/lib/auth';
+import { consumeRateLimit } from '@/lib/request-guard';
 
 async function sendEmail(to:string, code:string, name:string) {
   const key=process.env.RESEND_API_KEY;
@@ -19,6 +20,8 @@ async function sendPhone(to:string) {
   if(!r.ok) throw new Error('ارسال پیامک تأیید ناموفق بود');
 }
 export async function POST(request:Request){
+  const rate=consumeRateLimit(request,'auth-verification-send',4);
+  if(!rate.allowed)return NextResponse.json({ok:false,error:'درخواست ارسال کد بیش از حد مجاز است. کمی بعد دوباره تلاش کن.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   try{
     const body=await request.json(); const channel=body.channel==='phone'?'phone':'email';
     const user=await findUserForVerification(String(body.identifier||''));
