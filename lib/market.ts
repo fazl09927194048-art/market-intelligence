@@ -58,15 +58,17 @@ function validNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function makeSnapshot(input: Omit<MarketSnapshot, 'freshnessMs' | 'quality'>): MarketSnapshot {
-  const now = Date.now();
-  const fetchedAtMs = Date.parse(input.fetchedAt);
+export function assessSnapshotFreshness(fetchedAt: string, now = Date.now()): { freshnessMs: number; quality: 'live' | 'stale' } {
+  const fetchedAtMs = Date.parse(fetchedAt);
   // A future source timestamp is not "fresh"; treat clock-skewed data as unknown/stale.
   const freshnessMs = Number.isFinite(fetchedAtMs) && fetchedAtMs > 0 && fetchedAtMs <= now + 30_000
     ? Math.max(0, now - fetchedAtMs)
     : Number.POSITIVE_INFINITY;
-  const quality = freshnessMs <= MAX_SNAPSHOT_AGE_MS ? 'live' : 'stale';
-  return { ...input, freshnessMs, quality };
+  return { freshnessMs, quality: freshnessMs <= MAX_SNAPSHOT_AGE_MS ? 'live' : 'stale' };
+}
+
+function makeSnapshot(input: Omit<MarketSnapshot, 'freshnessMs' | 'quality'>): MarketSnapshot {
+  return { ...input, ...assessSnapshotFreshness(input.fetchedAt) };
 }
 
 function sourceTimestamp(value: unknown, unitMs = 1000): string {
