@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runIntelligenceCycle } from '@/lib/intelligence-loop';
 import { normalizeInterval } from '@/lib/chart-context';
+import { consumeRateLimit } from '@/lib/request-guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -10,6 +11,8 @@ function cleanSymbol(value: unknown) {
 }
 
 export async function GET(request: NextRequest) {
+  const rate=consumeRateLimit(request,'dro-analysis',20);
+  if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   try {
     const symbol = cleanSymbol(request.nextUrl.searchParams.get('symbol'));
     const interval = normalizeInterval(request.nextUrl.searchParams.get('interval'), '15m');
