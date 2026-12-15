@@ -14,6 +14,7 @@ export class ExchangeManager{
  async openOrders(n:string,c:ExchangeCredentials,s?:string){return getExchangeAdapter(n).getOpenOrders(c,s)}
  async history(n:string,c:ExchangeCredentials,s:string,l?:number){return getExchangeAdapter(n).getOrderHistory(c,s,l)}
  async positions(n:string,c:ExchangeCredentials){return getExchangeAdapter(n).getPositions(c)}
+ async protectionOrders(n:string,c:ExchangeCredentials,s?:string){const adapter=getExchangeAdapter(n);if(!adapter.getProtectionOrders)return {orders:[],complete:false,blockers:['Native protection discovery is not supported by this exchange adapter.']};return adapter.getProtectionOrders(c,s)}
  async positionMode(n:string,c:ExchangeCredentials){return getExchangeAdapter(n).getPositionMode(c)}
  async createOrder(n:string,c:ExchangeCredentials,p:Record<string,unknown>){return getExchangeAdapter(n).createOrder(c,p)}
  async cancel(n:string,c:ExchangeCredentials,s:string,o?:string,cid?:string){return getExchangeAdapter(n).cancelOrder(c,s,o,cid)}
