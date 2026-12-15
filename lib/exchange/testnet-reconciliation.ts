@@ -44,9 +44,14 @@ export function assessTestnetReconciliation(input: ReconciliationAssessmentInput
   const rawAmount = input.position?.positionAmt;
   const positionAmount = rawAmount === undefined || rawAmount === null ? 0 : Number(rawAmount);
   const positionAmountValid = Number.isFinite(positionAmount);
+  // Entry orders should point in the same direction as the open position.
+  // A reduce-only partial-close order must point in the opposite direction.
+  const isPartialClose = input.intent === 'TESTNET_PARTIAL_CLOSE';
   const positionDirectionMatches = !positionAmountValid || positionAmount === 0 || !entrySide
     ? null
-    : entrySide === 'BUY' ? positionAmount > 0 : positionAmount < 0;
+    : isPartialClose
+      ? entrySide === 'SELL' ? positionAmount > 0 : positionAmount < 0
+      : entrySide === 'BUY' ? positionAmount > 0 : positionAmount < 0;
   const conclusive = input.observations.length > 0 &&
     input.observations.every(item => item.lookup === 'FOUND') &&
     input.openOrdersAvailable && input.positionsAvailable && positionAmountValid;
