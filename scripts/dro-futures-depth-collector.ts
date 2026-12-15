@@ -66,7 +66,7 @@ async function main() {
     throw new Error('DRO_FUTURES_DEPTH_INGEST_URL must use HTTPS.');
   }
 
-  const books = new Map(symbols.map(symbol => [symbol, new BinanceFuturesDepthSynchronizer({ maxBufferedEvents: 2_000, maxLevels: 1_000 })]));
+  const books = new Map<string, BinanceFuturesDepthSynchronizer>(symbols.map(symbol => [symbol, new BinanceFuturesDepthSynchronizer({ maxBufferedEvents: 2_000, maxLevels: 1_000 })] as const));
   let socket: WebSocket | null = null;
   let reconnectTimer: NodeJS.Timeout | null = null;
   let reconnectAttempt = 0;
