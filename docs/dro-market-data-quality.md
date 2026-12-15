@@ -98,3 +98,12 @@ Stage 3 code and CI coverage for synchronized Futures depth are complete. The re
 - After submission it checks the exchange order status, retrieves execution fills, and compares the exchange-reported resulting position with the expected remaining quantity. If any verification fails, it persists RECONCILIATION_REQUIRED and never reports a successful close.
 - The close endpoint caps the requested close notional at 100 USDT. It does not create LIVE orders, and unit-level planners/accounting tests use synthetic data only.
 - These endpoints are not deployed or enabled in production. Testnet execution still requires deliberate operator enablement and credentials stored in Render's secret manager.
+
+
+### Stage 4 continuation — read-only restart reconciliation
+
+- Added authenticated `GET /api/trading/testnet-reconcile` to inspect unresolved Testnet harness and partial-close commands after a process restart or network interruption.
+- The endpoint is read-only: it loads the user's unresolved local command records, checks deterministic client order IDs against the configured TESTNET Futures exchange, inspects open orders and current positions, and reports incomplete lookups as unresolved.
+- It never submits, cancels, or modifies an exchange order, and it does not automatically rewrite local command state. A complete observation is labeled `OBSERVATIONS_COMPLETE_REVIEW_REQUIRED`, not silently promoted to a successful trade state.
+- The endpoint is capped at 50 oldest unresolved commands per request and is rate-limited. LIVE and Spot connections are rejected.
+- This is a recovery inspection surface, not a fully automated reconciliation engine. Operator review and subsequent verified state transitions remain required; no LIVE execution is enabled.
