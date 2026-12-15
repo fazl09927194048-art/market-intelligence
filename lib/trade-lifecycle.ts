@@ -1,6 +1,6 @@
 import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
-import {convertFillsToQuoteFees,splitTradingSymbol,calculateEntryFeeAllocation,calculateUnallocatedEntryFees} from '@/lib/trade-fees';
+import {convertFillsToQuoteFees,splitTradingSymbol,calculateEntryFeeAllocation,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation} from '@/lib/trade-fees';
 import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity} from '@/lib/exchange/lifecycle-state';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
@@ -87,6 +87,15 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    }
    if(row.trade_id){
     await db().query("UPDATE trades SET fees=CASE WHEN $2 THEN $3 ELSE fees END,fees_complete=$2,entry_fees_complete=$2,updated_at=now() WHERE id=$1",[row.trade_id,Boolean(feeAccounting.complete),feeQuoteTotal]);
+    if(!row.parent_trade_id&&feeAccounting.complete){
+     const parentFees=await db().query("SELECT id,fees,fees_allocated,closed_quantity,filled_quantity,realized_pnl FROM trades WHERE id=$1 AND user_id=$2 AND parent_trade_id IS NULL LIMIT 1",[row.trade_id,userId]);
+     const parentFeeRow=parentFees.rows[0];
+     if(parentFeeRow){
+      const target=calculateTargetEntryFeeAllocation(feeQuoteTotal,num(parentFeeRow.closed_quantity)??0,num(parentFeeRow.filled_quantity)??executed);
+      const adjustment=target-(num(parentFeeRow.fees_allocated)??0);
+      if(Math.abs(adjustment)>1e-12) await db().query("UPDATE trades SET realized_pnl=COALESCE(realized_pnl,0)-$2,fees_allocated=$3,updated_at=now() WHERE id=$1 AND user_id=$4",[row.trade_id,adjustment,target,userId]);
+     }
+    }
     const tradeState=String(row.trade_state||'UNKNOWN').toUpperCase();
     let nextTrade=lifecycleState(nextOrder,tradeState,executed,requested,Boolean(row.parent_trade_id));
     if(!validTransition(tradeState,nextTrade)) nextTrade='RECONCILIATION_REQUIRED';
@@ -140,10 +149,11 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
         : 0;
        const entryFeeTotal=num(p.fees)??0;
        const priorEntryFeesAllocated=num(p.fees_allocated)??0;
-       const entryFeeAllocation=calculateEntryFeeAllocation(entryFeeTotal,priorEntryFeesAllocated,deltaFilled,positionBasis);
+       const targetEntryFeesAllocated=calculateTargetEntryFeeAllocation(entryFeeTotal,nextClosed,positionBasis);
+       const entryFeeAllocation=targetEntryFeesAllocated-priorEntryFeesAllocated;
        const netRealizedDelta=grossRealizedDelta-entryFeeAllocation-feeDelta;
        const nextRealized=priorRealized+netRealizedDelta;
-       await db().query("UPDATE trades SET filled_quantity=GREATEST(COALESCE(filled_quantity,0),$1),closed_quantity=$2,remaining_quantity=$3,realized_pnl=$4,fees_allocated=COALESCE(fees_allocated,0)+$8,fees_complete=entry_fees_complete AND $9,unrealized_pnl=CASE WHEN $5<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$6,closed_at=CASE WHEN $6='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$7",[positionBasis,nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id,entryFeeAllocation,Boolean(feeAccounting.complete)]);
+       await db().query("UPDATE trades SET filled_quantity=GREATEST(COALESCE(filled_quantity,0),$1),closed_quantity=$2,remaining_quantity=$3,realized_pnl=$4,fees_allocated=$8,fees_complete=entry_fees_complete AND $9,unrealized_pnl=CASE WHEN $5<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$6,closed_at=CASE WHEN $6='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$7",[positionBasis,nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id,targetEntryFeesAllocated,Boolean(feeAccounting.complete)]);
        if(nextParentState!==previousParentState||deltaFilled>0){
         await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason) VALUES($1,$2,$3,$4,$5,$6)",[row.parent_trade_id,previousParentState,nextParentState,'POSITION_CLOSE_RECONCILED','system',fullyClosed?'Closing order fully filled on exchange':'Closing order partially filled on exchange']);
         events++;
