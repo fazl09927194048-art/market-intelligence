@@ -93,7 +93,7 @@ const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n
 const MULTIPLE_TEST_Z = 3.72;
 
 function expectedCandleCloseTime(openTime:number,interval:string):number|null {
-  const match=interval.match(/^(\\d+)(m|h|d|w|M)$/);
+  const match=interval.match(/^(\d+)(m|h|d|w|M)$/);
   if(!match)return null;
   const amount=Number(match[1]),unit=match[2];
   if(!Number.isSafeInteger(amount)||amount<1||amount>1000)return null;
@@ -371,7 +371,7 @@ export function runStrategyVariantWalkForward(input: {
   const now = input.now ?? Date.now();
   if (!Number.isSafeInteger(now) || now <= 0) throw new Error('Evaluation clock must be a positive safe integer timestamp.');
   validateCandles(candles, now);
-  if(!config.interval||!/^\\d+(m|h|d|w|M)$/.test(config.interval))throw new Error('Unsupported or malformed evaluation timeframe.');
+  if(!config.interval||!/^\d+(m|h|d|w|M)$/.test(config.interval))throw new Error('Unsupported or malformed evaluation timeframe.');
   for(let i=0;i<candles.length;i++){
     const expectedClose=expectedCandleCloseTime(candles[i].openTime,config.interval);
     if(expectedClose===null||candles[i].closeTime!==expectedClose)throw new Error(`Candle timeframe boundary mismatch at index ${i}.`);
