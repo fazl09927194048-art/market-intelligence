@@ -87,3 +87,14 @@ Stage 3 code and CI coverage for synchronized Futures depth are complete. The re
 - Trigger prices are checked against exchange PRICE_FILTER tick and bounds, and are rechecked against the actual average fill. Hedge mode is currently rejected; the harness supports only verified ONE_WAY mode.
 - Unit tests use mocked exchange adapters. They do not submit real or Testnet orders. The endpoint remains disabled until an operator deliberately enables the server flag and deploys this branch.
 - This is a certification harness, not permission to enable autonomous LIVE trading. The existing live-entry block remains in place.
+
+
+### Stage 4 continuation — fees, partial closes and position reconciliation
+
+- Binance Futures position mode is now read from the dedicated signed position-side-mode endpoint; the harness no longer assumes the account summary contains that field.
+- Fill accounting validates trade IDs, quantity, price, quote quantity, commission and commission asset. Commissions remain grouped by asset; they are never incorrectly summed across BNB/USDT or other currencies.
+- A 1000-row fills page is marked incomplete because it may be truncated; fee accounting is not marked complete until pagination is addressed.
+- A separate POST /api/trading/testnet-close endpoint is guarded by the same disabled-by-default Testnet server flag. It only accepts TESTNET Futures ONE_WAY positions, validates the requested close quantity against the exchange-reported signed position, and submits a MARKET reduceOnly order with a deterministic idempotency key.
+- After submission it checks the exchange order status, retrieves execution fills, and compares the exchange-reported resulting position with the expected remaining quantity. If any verification fails, it persists RECONCILIATION_REQUIRED and never reports a successful close.
+- The close endpoint caps the requested close notional at 100 USDT. It does not create LIVE orders, and unit-level planners/accounting tests use synthetic data only.
+- These endpoints are not deployed or enabled in production. Testnet execution still requires deliberate operator enablement and credentials stored in Render's secret manager.
