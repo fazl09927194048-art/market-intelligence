@@ -67,7 +67,7 @@ export default function PhoneControlPage(){
      }})
    }catch{}},2000);
  }
- useEffect(()=>{if(o?.session?.session_id)startRtc();return()=>{const pc:any=pcRef.current;if(pc?.__cleanup)pc.__cleanup();pc?.close();pcRef.current=null}},[o?.session?.session_id]);
+ useEffect(()=>{if(o?.session?.session_id){reconnectRef.current=0;startRtc()}return()=>{const pc:any=pcRef.current;if(pc?.__cleanup)pc.__cleanup();pc?.close();pcRef.current=null}},[o?.session?.session_id]);
 
  async function pairing(){
   if(busy)return;
