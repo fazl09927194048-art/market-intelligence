@@ -136,7 +136,7 @@ export async function POST(request: NextRequest) {
            VALUES($1,$2,$3::jsonb,$4,$5)
            ON CONFLICT(user_id,idempotency_key) DO NOTHING
            RETURNING id`,
-          [userId, 'TESTNET_ORDER_HARNESS', JSON.stringify({ exchangeId, symbol, clientOrderIds: ids }), 'RESERVED', idempotencyKey],
+          [userId, 'TESTNET_ORDER_HARNESS', JSON.stringify({ exchangeId, symbol, clientOrderIds: ids, stopPrice, takeProfitPrice }), 'RESERVED', idempotencyKey],
         );
         return inserted.rows.length > 0;
       },
