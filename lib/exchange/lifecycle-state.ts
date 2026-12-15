@@ -20,7 +20,7 @@ export function lifecycleState(orderStatus:string,tradeState:string,executed:num
   if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(s))return s;
   return tradeState==='CLOSING'||tradeState==='PARTIALLY_FILLED'?'CLOSING':s==='ACKNOWLEDGED'?'CLOSING':tradeState||'UNKNOWN';
  }
- if(s==='FILLED'){if(tradeState==='CLOSING')return 'CLOSED';if(['PROTECTION_PENDING','PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;return 'FILLED';}
+ if(s==='FILLED'){if(['CLOSING','PROTECTION_PENDING','PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;return 'FILLED';}
  if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return 'PARTIALLY_FILLED';
  if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(s))return s;
  if(tradeState==='CLOSING')return 'CLOSING';
@@ -37,4 +37,11 @@ export function validTransition(previous:string,next:string){
  if(next==='PARTIALLY_FILLED'&&previous==='CLOSING')return true;
  if(next==='CLOSED'&&(previous==='CLOSING'||previous==='PARTIALLY_FILLED'))return true;
  return STATE_RANK[next]>=STATE_RANK[previous]||next==='CLOSING';
+}
+
+export function remainingPositionQuantity(isCloseOrder:boolean,requested:number,executed:number,previouslyClosed=0){
+ const safeRequested=Number.isFinite(requested)?Math.max(0,requested):0;
+ const safeExecuted=Number.isFinite(executed)?Math.max(0,executed):0;
+ const safeClosed=Number.isFinite(previouslyClosed)?Math.max(0,previouslyClosed):0;
+ return isCloseOrder?Math.max(0,safeRequested-safeExecuted):Math.max(0,safeExecuted-safeClosed);
 }
