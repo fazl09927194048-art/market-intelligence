@@ -11,7 +11,7 @@ function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
 function normalizeRemoteStatus(v:unknown, fallback:string){const s=String(v||fallback).toUpperCase();if(s==='CANCELLED')return 'CANCELLED';if(s==='CANCELED')return 'CANCELED';if(s==='PARTIALLY_FILLED')return 'PARTIALLY_FILLED';if(s==='NEW'||s==='PENDING_NEW'||s==='ACKNOWLEDGED')return 'ACKNOWLEDGED';if(s==='FILLED')return 'FILLED';if(s==='REJECTED')return 'REJECTED';if(s==='EXPIRED'||s==='EXPIRED_IN_MATCH')return s;return s||fallback}
 function lifecycleState(orderStatus:string,tradeState:string,executed:number,requested:number){
  const s=normalizeRemoteStatus(orderStatus,tradeState);
- if(s==='FILLED')return tradeState==='CLOSING'?'CLOSED':'FILLED';
+ if(s==='FILLED'){if(tradeState==='CLOSING')return 'CLOSED';if(['PROTECTION_PENDING','PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;return 'FILLED';}
  if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return 'PARTIALLY_FILLED';
  if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(s))return s;
  if(tradeState==='CLOSING')return 'CLOSING';
