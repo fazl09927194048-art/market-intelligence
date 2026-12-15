@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runTestnetOrderHarness, type TestnetHarnessAdapter, type TestnetHarnessInput } from '../lib/exchange/testnet-order-harness';
+import { validateFuturesTriggerPrice } from '../lib/exchange/order-filters';
 
 const market = { filters: [
   { filterType: 'PRICE_FILTER', minPrice: '0.1', maxPrice: '1000000', tickSize: '0.1' },
@@ -118,4 +119,31 @@ test('rejects invalid preflight, hedge mode and reversed protection prices', asy
   await assert.rejects(() => runTestnetOrderHarness(input({ positionMode: 'HEDGE' }), deps), /ONE_WAY/);
   await assert.rejects(() => runTestnetOrderHarness(input({ stopPrice: 61000, takeProfitPrice: 62000 }), deps), /correct sides/);
   assert.equal(mock.submitted.length, 0);
+});
+
+
+test('rejects protective trigger prices that do not align to exchange tick size', () => {
+  const result = validateFuturesTriggerPrice(market, 59000.05);
+  assert.equal(result.valid, false);
+  assert.ok(result.blockers.some(reason => reason.includes('tick size')));
+});
+
+test('does not claim protection when the actual fill average crosses a configured level', async () => {
+  const mock = harnessAdapter('FILLED', '0.01');
+  const adapter: TestnetHarnessAdapter = {
+    ...mock.adapter,
+    async createOrder(params) {
+      if (params.type === 'MARKET') {
+        mock.submitted.push(params);
+        return { orderId: 101, clientOrderId: params.clientOrderId, status: 'FILLED', executedQty: '0.01', avgPrice: '58000' };
+      }
+      mock.submitted.push(params);
+      return { orderId: 200 + mock.submitted.length, clientOrderId: params.clientOrderId, status: 'NEW' };
+    },
+  };
+  const result = await runTestnetOrderHarness(input(), {
+    adapter, reserveIdempotency: async () => true, persist: async () => {},
+  });
+  assert.equal(result.state, 'UNPROTECTED_POSITION');
+  assert.equal(mock.submitted.length, 1);
 });
