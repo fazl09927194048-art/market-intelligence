@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lifecycleState,validTransition} from '../lib/exchange/lifecycle-state';
+import {lifecycleState,validTransition,remainingPositionQuantity} from '../lib/exchange/lifecycle-state';
 
 test('close order moves from CLOSING to PARTIALLY_FILLED and then CLOSED',()=>{
  const partial=lifecycleState('PARTIALLY_FILLED','CLOSING',0.4,1,true);
@@ -27,7 +27,6 @@ test('a filled entry order does not mark an already-closing position closed',()=
 });
 
 test('remaining quantity tracks open position for entries and order remainder for exits',()=>{
- const {remainingPositionQuantity}=require('../lib/exchange/lifecycle-state');
  assert.equal(remainingPositionQuantity(false,1,1,0.4),0.6);
  assert.equal(remainingPositionQuantity(true,1,0.4,0),0.6);
 });
