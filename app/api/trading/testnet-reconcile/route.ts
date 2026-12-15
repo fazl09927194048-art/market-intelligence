@@ -4,6 +4,7 @@ import { getExchange, ensureExchangeSchema, db } from '@/lib/exchange/db';
 import { exchangeManager } from '@/lib/exchange/manager';
 import { consumeRateLimit } from '@/lib/request-guard';
 import { assessTestnetReconciliation } from '@/lib/exchange/testnet-reconciliation';
+import { aggregateBinanceFills } from '@/lib/exchange/fill-accounting';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -112,6 +113,38 @@ export async function GET(request: NextRequest) {
       } catch { /* report inconclusive below */ }
 
       const foundOrders = observations.filter(item => item.lookup === 'FOUND');
+      // Restart inspection also rebuilds execution accounting from exchange fills.
+      // This is read-only and intentionally does not mutate the durable command.
+      let executionAccounting: ReturnType<typeof aggregateBinanceFills> | null = null;
+      const executionObservation = observations.find(item =>
+        item.lookup === 'FOUND' &&
+        item.order &&
+        Number(item.order.executedQty) > 0 &&
+        (command.intent === 'TESTNET_PARTIAL_CLOSE'
+          ? item.requestedClientOrderId === closeClientId
+          : item.requestedClientOrderId === String(ids.entry ?? '')),
+      );
+      const executionOrderId = executionObservation?.order?.orderId;
+      if (executionOrderId) {
+        try {
+          executionAccounting = aggregateBinanceFills(
+            await exchangeManager.fills(exchange.record.name, exchange.credentials, symbol, executionOrderId),
+          );
+          const expectedQty = Number(executionObservation?.order?.executedQty);
+          const expectedAverage = Number(executionObservation?.order?.avgPrice);
+          if (executionAccounting.complete &&
+              (!Number.isFinite(expectedQty) || Math.abs(executionAccounting.executedQuantity - expectedQty) > Math.max(1e-10, expectedQty * 1e-8))) {
+            executionAccounting = { ...executionAccounting, complete: false, blockers: [...executionAccounting.blockers, 'Aggregated fill quantity differs from the exchange order status.'] };
+          }
+          if (executionAccounting.complete && Number.isFinite(expectedAverage) && expectedAverage > 0 &&
+              executionAccounting.averagePrice !== null &&
+              Math.abs(executionAccounting.averagePrice - expectedAverage) > Math.max(1e-8, expectedAverage * 1e-8)) {
+            executionAccounting = { ...executionAccounting, complete: false, blockers: [...executionAccounting.blockers, 'Weighted fill price differs from the exchange order average price.'] };
+          }
+        } catch {
+          executionAccounting = aggregateBinanceFills(null);
+        }
+      }
       const assessment = assessTestnetReconciliation({
         intent: command.intent,
         clientOrderIds: { entry: String(ids.entry ?? ''), stop: String(ids.stop ?? ''), takeProfit: String(ids.takeProfit ?? '') },
@@ -127,7 +160,7 @@ export async function GET(request: NextRequest) {
         openOrdersAvailable, openOrderCount: openOrdersAvailable ? openOrders.length : null,
         protections: assessment.protections,
         position: positionsAvailable ? assessment.position : null,
-        entryFill: assessment.entryFill,
+        entryFill: assessment.entryFill, executionAccounting,
         state: assessment.state, conclusive: assessment.conclusive, foundOrderLookups: foundOrders.length,
         note: 'Read-only inspection only. No order was submitted, canceled, or modified; local command state was not changed.',
       });
