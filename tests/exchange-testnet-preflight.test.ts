@@ -45,6 +45,7 @@ test('blocks missing markets and incomplete exchange quantity filters', () => {
   incomplete.filters = incomplete.filters.filter(f => f.filterType !== 'MARKET_LOT_SIZE');
   const result = evaluateTestnetPreflight({
     credentials: { environment: 'TESTNET', accountType: 'FUTURES' },
+    connected: true,
     permissions: { marketData: true, accountRead: true, trading: true, withdrawals: false },
     markets: { symbols: [incomplete] },
     symbols: ['BTCUSDT', 'DOGEUSDT'],
