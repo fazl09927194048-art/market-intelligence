@@ -1,10 +1,29 @@
 import { createHash } from 'node:crypto';
 
+type ChartCacheContext = {
+  source?: unknown;
+  symbol?: unknown;
+  interval?: unknown;
+  pagePrice?: unknown;
+  extraction?: unknown;
+  quality?: unknown;
+  ageMs?: unknown;
+};
+
 /**
- * Hashes normalized browser-chart context for DRO's short-lived cycle cache.
- * Different observed prices, extraction quality, or observation timestamps
- * must never share a cached cycle merely because symbol/timeframe match.
+ * Hashes only chart-context fields that can affect analysis warnings or the
+ * observed market context. Exact timestamps/age jitter are excluded; the
+ * stale-age threshold is retained so stale and fresh contexts never collide.
  */
-export function buildChartContextCacheKey(chartContext: unknown): string {
-  return createHash('sha256').update(JSON.stringify(chartContext) ?? 'undefined').digest('hex');
+export function buildChartContextCacheKey(chartContext: ChartCacheContext): string {
+  const identity = {
+    source: chartContext.source ?? null,
+    symbol: chartContext.symbol ?? null,
+    interval: chartContext.interval ?? null,
+    pagePrice: chartContext.pagePrice ?? null,
+    extraction: chartContext.extraction ?? null,
+    quality: chartContext.quality ?? null,
+    stale: typeof chartContext.ageMs === 'number' && chartContext.ageMs > 120_000,
+  };
+  return createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 }
