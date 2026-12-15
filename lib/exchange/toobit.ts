@@ -117,15 +117,15 @@ const adapter: ExchangeAdapter = {
     if (p.timeInForce && !['GTC', 'FOK', 'IOC', 'POST_ONLY'].includes(String(p.timeInForce))) throw new Error('Unsupported Toobit timeInForce.');
     return dataOf(await request(c, '/api/v1/futures/order', 'POST', { ...p, category: 'USDT' }, true));
   },
-  async cancelOrder(c, symbol, orderId, clientOrderId) {
+  async cancelOrder(c, symbol, orderId, clientOrderId, orderType = 'LIMIT') {
     assertFutures(c);
     if (!orderId && !clientOrderId) throw new Error('orderId or clientOrderId is required.');
-    return dataOf(await request(c, '/api/v1/futures/order', 'DELETE', { symbol: futuresSymbol(symbol), ...(orderId ? { orderId } : { origClientOrderId: clientOrderId }), category: 'USDT' }, true));
+    return dataOf(await request(c, '/api/v1/futures/order', 'DELETE', { symbol: futuresSymbol(symbol), ...(orderId ? { orderId } : { origClientOrderId: clientOrderId }), type: orderType, category: 'USDT' }, true));
   },
-  async getOrderStatus(c, symbol, orderId, clientOrderId) {
+  async getOrderStatus(c, symbol, orderId, clientOrderId, orderType = 'LIMIT') {
     assertFutures(c);
     if (!orderId && !clientOrderId) throw new Error('orderId or clientOrderId is required.');
-    return dataOf(await request(c, '/api/v1/futures/order', 'GET', { symbol: futuresSymbol(symbol), ...(orderId ? { orderId } : { origClientOrderId: clientOrderId }), category: 'USDT' }, true));
+    return dataOf(await request(c, '/api/v1/futures/order', 'GET', { symbol: futuresSymbol(symbol), ...(orderId ? { orderId } : { origClientOrderId: clientOrderId }), type: orderType, category: 'USDT' }, true));
   },
 };
 
