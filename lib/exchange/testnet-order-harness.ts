@@ -68,13 +68,19 @@ function clientIds(key: string) {
   const digest = createHash('sha256').update(key).digest('hex').slice(0, 20).toUpperCase();
   return { entry: `DROTN_E_${digest}`, stop: `DROTN_S_${digest}`, takeProfit: `DROTN_T_${digest}` };
 }
-function isOpenProtection(value: unknown, clientOrderId: string, type: string, expectedExitSide: string): boolean {
+function isOpenProtection(
+  value: unknown, clientOrderId: string, type: string, expectedExitSide: string, expectedTriggerPrice: number,
+): boolean {
   const row = record(value);
   const id = String(row.clientOrderId ?? row.origClientOrderId ?? row.newClientOrderId ?? '');
+  const triggerPrice = positive(row.stopPrice);
+  const priceTolerance = Math.max(1e-8, expectedTriggerPrice * 1e-8);
   return id === clientOrderId &&
     String(row.type || '').toUpperCase() === type &&
     String(row.side || '').toUpperCase() === expectedExitSide &&
     String(row.positionSide || '').toUpperCase() === 'BOTH' &&
+    String(row.workingType || '').toUpperCase() === 'MARK_PRICE' &&
+    triggerPrice !== null && Math.abs(triggerPrice - expectedTriggerPrice) <= priceTolerance &&
     ['NEW', 'PARTIALLY_FILLED'].includes(String(row.status || '').toUpperCase()) &&
     (row.closePosition === true || String(row.closePosition).toLowerCase() === 'true');
 }
@@ -214,8 +220,8 @@ export async function runTestnetOrderHarness(input: TestnetHarnessInput, deps: {
     await emit({ state: 'PROTECTION_SUBMITTED', symbol, clientOrderIds: ids, exchangeOrderIds: { entry: entryOrderId } });
     const openOrders = await deps.adapter.getOpenOrders(symbol);
     const rows = Array.isArray(openOrders) ? openOrders : [];
-    const stopVerified = rows.some(row => isOpenProtection(row, ids.stop, 'STOP_MARKET', exitSide));
-    const targetVerified = rows.some(row => isOpenProtection(row, ids.takeProfit, 'TAKE_PROFIT_MARKET', exitSide));
+    const stopVerified = rows.some(row => isOpenProtection(row, ids.stop, 'STOP_MARKET', exitSide, stop));
+    const targetVerified = rows.some(row => isOpenProtection(row, ids.takeProfit, 'TAKE_PROFIT_MARKET', exitSide, target));
     if (!stopVerified || !targetVerified) {
       return emit({ state: 'UNPROTECTED_POSITION', symbol, clientOrderIds: ids, exchangeOrderIds: { entry: entryOrderId }, executedQuantity, averagePrice, reason: 'Exchange-side stop-loss and take-profit were not both visible in open orders.' });
     }
@@ -247,7 +253,7 @@ export async function runTestnetOrderHarness(input: TestnetHarnessInput, deps: {
     }
     return emit({
       state: 'PROTECTED', symbol, clientOrderIds: ids,
-      exchangeOrderIds: { entry: entryOrderId, stop: String(record(rows.find(row => isOpenProtection(row, ids.stop, 'STOP_MARKET', exitSide))).orderId ?? ''), takeProfit: String(record(rows.find(row => isOpenProtection(row, ids.takeProfit, 'TAKE_PROFIT_MARKET', exitSide))).orderId ?? '') },
+      exchangeOrderIds: { entry: entryOrderId, stop: String(record(rows.find(row => isOpenProtection(row, ids.stop, 'STOP_MARKET', exitSide, stop))).orderId ?? ''), takeProfit: String(record(rows.find(row => isOpenProtection(row, ids.takeProfit, 'TAKE_PROFIT_MARKET', exitSide, target))).orderId ?? '') },
       executedQuantity, averagePrice, fillAccounting,
     });
   } catch {
