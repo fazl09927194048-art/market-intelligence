@@ -115,8 +115,10 @@ export async function getDeviceToken(token:string){
  const d=db(); if(!d||!token)return null; await schema(d);
  const q=await d.query(`SELECT s.id session_id,s.user_id,s.device_id,d.device_id device_public_id,d.revoked,d.trusted FROM device_sessions s JOIN devices d ON d.id=s.device_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND s.revoked_at IS NULL LIMIT 1`,[hash(token)]);
  const r=q.rows[0]; if(!r||r.revoked||!r.trusted)return null;
- await d.query(`UPDATE device_sessions SET last_seen_at=NOW() WHERE id=$1`,[r.session_id]);
- await d.query(`UPDATE devices SET last_seen_at=NOW() WHERE id=$1`,[r.device_id]);
+ // WebRTC polling can occur several times per second. Throttle presence writes so
+ // authentication checks do not turn every poll into two database mutations.
+ await d.query(`UPDATE device_sessions SET last_seen_at=NOW() WHERE id=$1 AND (last_seen_at IS NULL OR last_seen_at<NOW()-INTERVAL '30 seconds')`,[r.session_id]);
+ await d.query(`UPDATE devices SET last_seen_at=NOW() WHERE id=$1 AND (last_seen_at IS NULL OR last_seen_at<NOW()-INTERVAL '30 seconds')`,[r.device_id]);
  return r;
 }
 export async function getPhoneOverview(userId:string){
