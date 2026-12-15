@@ -18,14 +18,30 @@ export async function GET(req:NextRequest){
   if(String(x.record.account_type||'SPOT').toUpperCase()!=='FUTURES')return NextResponse.json({ok:false,error:'Reliable position monitoring currently requires a USD-M Futures account. Spot fill-history estimates are intentionally disabled.'},{status:501,headers:{'Cache-Control':'no-store'}});
   const result=await exchangeManager.positions(x.record.name,x.credentials);
   const rows=(Array.isArray(result?.positions)?result.positions:[]).filter((p:any)=>String(p?.symbol||'').toUpperCase()===symbol&&Math.abs(Number(p?.positionAmt)||0)>0);
-  if(!rows.length)return NextResponse.json({ok:true,hasPosition:false,symbol,positions:[],checkedAt:new Date().toISOString()},{headers:{'Cache-Control':'no-store'}});
+  if(!rows.length)return NextResponse.json({ok:true,hasPosition:false,symbol,positions:[],protection:{state:'NO_POSITION',orders:[],complete:true,blockers:[]},checkedAt:new Date().toISOString()},{headers:{'Cache-Control':'no-store'}});
+  const protectionSnapshot=String(x.record.name).toLowerCase()==='toobit'
+   ? await exchangeManager.protectionOrders(x.record.name,x.credentials,symbol)
+   : {orders:[],complete:false,blockers:['Native protection status is not exposed by this adapter.']};
   const positions=rows.map((p:any)=>{
    const amount=Number(p.positionAmt),entry=Number(p.entryPrice),mark=Number(p.markPrice),pnl=Number(p.unRealizedProfit);
    const side=String(p.positionSide||'BOTH').toUpperCase()==='LONG'?'LONG':String(p.positionSide||'BOTH').toUpperCase()==='SHORT'?'SHORT':amount>0?'LONG':'SHORT';
    const priceMovePct=Number.isFinite(entry)&&entry>0&&Number.isFinite(mark)&&mark>0?((mark-entry)/entry)*(side==='LONG'?1:-1)*100:null;
    const alert=Number.isFinite(pnl)&&pnl>0?'PROFIT':Number.isFinite(pnl)&&pnl<0?'LOSS':'NORMAL';
-   return {symbol,side,positionSide:p.positionSide||'BOTH',quantity:Math.abs(amount),quantityUnit:'BASE_ASSET',contractQuantity:Number.isFinite(Number(p.contractQuantity))?Number(p.contractQuantity):null,contractMultiplier:Number.isFinite(Number(p.contractMultiplier))?Number(p.contractMultiplier):null,entryPrice:Number.isFinite(entry)?entry:null,markPrice:Number.isFinite(mark)?mark:null,unrealizedPnl:Number.isFinite(pnl)?pnl:null,priceMovePct,alert};
+   const contractQuantity=Number.isFinite(Number(p.contractQuantity))?Number(p.contractQuantity):null;
+   const matching=(Array.isArray(protectionSnapshot.orders)?protectionSnapshot.orders:[]).filter((o:any)=>
+    String(o.symbol||'').toUpperCase()===symbol &&
+    String(o.positionSide||'').toUpperCase()===side &&
+    String(o.status||'').toUpperCase()==='ORDER_NEW');
+   const fixedStops=matching.filter((o:any)=>String(o.stopCategory||'')==='STOP_PROFIT_LOSS'&&String(o.stopOrderType||'').toUpperCase()==='STOP_LOSS'&&Number(o.stopPrice)>0);
+   const fixedTargets=matching.filter((o:any)=>String(o.stopCategory||'')==='STOP_PROFIT_LOSS'&&String(o.stopOrderType||'').toUpperCase()==='TAKE_PROFIT'&&Number(o.stopPrice)>0);
+   const covers=(o:any)=>Number(o.origQty)===0 || (contractQuantity!==null&&Number(o.origQty)>=contractQuantity);
+   const fullStop=fixedStops.find(covers);
+   const partialStop=fixedStops.length>0&&!fullStop;
+   const protectionState=!protectionSnapshot.complete?'UNKNOWN':fullStop?'PROTECTED':partialStop?'PARTIALLY_PROTECTED':'UNPROTECTED';
+   return {symbol,side,positionSide:p.positionSide||'BOTH',quantity:Math.abs(amount),quantityUnit:'BASE_ASSET',contractQuantity,contractMultiplier:Number.isFinite(Number(p.contractMultiplier))?Number(p.contractMultiplier):null,entryPrice:Number.isFinite(entry)?entry:null,markPrice:Number.isFinite(mark)?mark:null,unrealizedPnl:Number.isFinite(pnl)?pnl:null,priceMovePct,alert,
+    protection:{state:protectionState,stopLossOrders:fixedStops.map((o:any)=>({orderId:o.orderId,clientOrderId:o.clientOrderId,stopPrice:o.stopPrice,contractQuantity:o.origQty,fullPosition:Number(o.origQty)===0,status:o.status})),takeProfitOrders:fixedTargets.map((o:any)=>({orderId:o.orderId,stopPrice:o.stopPrice,contractQuantity:o.origQty,status:o.status})),conditionalPlanOrders:matching.filter((o:any)=>String(o.stopCategory||'')==='STOP').map((o:any)=>({orderId:o.orderId,type:o.type,stopPrice:o.stopPrice,contractQuantity:o.origQty,status:o.status})),blockers:protectionSnapshot.blockers||[]}};
   });
-  return NextResponse.json({ok:true,hasPosition:true,symbol,positions,checkedAt:new Date().toISOString(),source:String(x.record.name).toUpperCase()+'_USDM_POSITION_RISK'},{headers:{'Cache-Control':'no-store'}});
+  });
+  return NextResponse.json({ok:true,hasPosition:true,symbol,positions,protection:{complete:protectionSnapshot.complete,blockers:protectionSnapshot.blockers||[],source:protectionSnapshot.source},checkedAt:new Date().toISOString(),source:String(x.record.name).toUpperCase()+'_USDM_POSITION_RISK'},{headers:{'Cache-Control':'no-store'}});
  }catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Monitor failed'},{status:502,headers:{'Cache-Control':'no-store'}})}
 }
