@@ -178,21 +178,75 @@ function midpoint(candles: VariantCandle[], period: number, end: number): number
   return (highest(candles, end - period + 1, end) + lowest(candles, end - period + 1, end)) / 2;
 }
 
-function signal(blueprint: StrategyBlueprint, candles: VariantCandle[], closes: number[], index: number): 'LONG' | 'SHORT' | null {
+type IndicatorCache = {
+  ema: Map<number, Float64Array>;
+  rsi: Map<number, Float64Array>;
+  atr: Map<number, Float64Array>;
+  highest: Map<number, Float64Array>;
+  lowest: Map<number, Float64Array>;
+  volumePrefix: Float64Array;
+};
+
+function createIndicatorCache(candles: VariantCandle[]): IndicatorCache {
+  const volumePrefix = new Float64Array(candles.length + 1);
+  for (let i = 0; i < candles.length; i++) volumePrefix[i + 1] = volumePrefix[i] + candles[i].volume;
+  return { ema: new Map(), rsi: new Map(), atr: new Map(), highest: new Map(), lowest: new Map(), volumePrefix };
+}
+
+function cachedIndicator(
+  cache: Map<number, Float64Array>,
+  period: number,
+  index: number,
+  compute: () => number | null,
+): number | null {
+  let values = cache.get(period);
+  if (!values) {
+    values = new Float64Array(index + 1);
+    values.fill(Number.NaN);
+    cache.set(period, values);
+  } else if (values.length <= index) {
+    const expanded = new Float64Array(index + 1);
+    expanded.set(values);
+    expanded.fill(Number.NaN, values.length);
+    values = expanded;
+    cache.set(period, values);
+  }
+  if (Number.isNaN(values[index])) {
+    const value = compute();
+    values[index] = value === null ? Number.NaN : value;
+  }
+  return Number.isNaN(values[index]) ? null : values[index];
+}
+
+function cachedEma(cache: IndicatorCache, closes: number[], period: number, index: number): number | null {
+  return cachedIndicator(cache.ema, period, index, () => ema(closes, period, index));
+}
+function cachedRsi(cache: IndicatorCache, closes: number[], period: number, index: number): number | null {
+  return cachedIndicator(cache.rsi, period, index, () => rsi(closes, period, index));
+}
+function cachedAtr(cache: IndicatorCache, candles: VariantCandle[], period: number, index: number): number | null {
+  return cachedIndicator(cache.atr, period, index, () => atr(candles, period, index));
+}
+function cachedHighest(cache: IndicatorCache, candles: VariantCandle[], period: number, end: number): number {
+  return cachedIndicator(cache.highest, period, end, () => highest(candles, end - period + 1, end))!;
+}
+function cachedLowest(cache: IndicatorCache, candles: VariantCandle[], period: number, end: number): number {
+  return cachedIndicator(cache.lowest, period, end, () => lowest(candles, end - period + 1, end))!;
+}
+
+function signal(blueprint: StrategyBlueprint, candles: VariantCandle[], closes: number[], cache: IndicatorCache, index: number): 'LONG' | 'SHORT' | null {
   const p = blueprint.parameters;
-  const fast = ema(closes, p.fastPeriod, index);
-  const slow = ema(closes, p.slowPeriod, index);
-  const strength = rsi(closes, p.rsiPeriod, index);
-  const rangeAtr = atr(candles, 14, index);
+  const fast = cachedEma(cache, closes, p.fastPeriod, index);
+  const slow = cachedEma(cache, closes, p.slowPeriod, index);
+  const strength = cachedRsi(cache, closes, p.rsiPeriod, index);
+  const rangeAtr = cachedAtr(cache, candles, 14, index);
   if (fast === null || slow === null || strength === null || rangeAtr === null) return null;
   const current = candles[index];
   const previous = candles[index - 1];
-  const priorHigh = highest(candles, index - p.slowPeriod, index - 1);
-  const priorLow = lowest(candles, index - p.slowPeriod, index - 1);
+  const priorHigh = cachedHighest(cache, candles, p.slowPeriod, index - 1);
+  const priorLow = cachedLowest(cache, candles, p.slowPeriod, index - 1);
   const volumeStart = Math.max(0, index - p.slowPeriod);
-  let priorVolume = 0;
-  for (let volumeIndex = volumeStart; volumeIndex < index; volumeIndex++) priorVolume += candles[volumeIndex].volume;
-  const averageVolume = priorVolume / Math.max(1, index - volumeStart);
+  const averageVolume = (cache.volumePrefix[index] - cache.volumePrefix[volumeStart]) / Math.max(1, index - volumeStart);
   const volumeConfirmed = current.volume >= averageVolume * (1 + p.entryThreshold);
   const normalizedDistance = rangeAtr / current.close;
 
@@ -216,8 +270,8 @@ function signal(blueprint: StrategyBlueprint, candles: VariantCandle[], closes: 
         : nearHigh && strength > 55 && current.close < current.open ? 'SHORT' : null;
     }
     case 'ichimoku-trend': {
-      const conversion = midpoint(candles, p.fastPeriod, index);
-      const base = midpoint(candles, p.slowPeriod, index);
+      const conversion = (cachedHighest(cache, candles, p.fastPeriod, index) + cachedLowest(cache, candles, p.fastPeriod, index)) / 2;
+      const base = (cachedHighest(cache, candles, p.slowPeriod, index) + cachedLowest(cache, candles, p.slowPeriod, index)) / 2;
       return conversion > base && current.close > base && fast > slow ? 'LONG'
         : conversion < base && current.close < base && fast < slow ? 'SHORT' : null;
     }
@@ -273,10 +327,11 @@ function evaluateBlueprint(input: {
   stopAtrMultiple: number;
   minimumSamples: number;
   maximumDrawdownPct: number;
+  indicatorCache: IndicatorCache;
   fundingEvents?: HistoricalFundingEvent[];
   fundingCoverage?: FundingCoverage[];
 }): VariantWalkForwardRow {
-  const { blueprint, candles, closes, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct, fundingEvents, fundingCoverage } = input;
+  const { blueprint, candles, closes, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct, indicatorCache, fundingEvents, fundingCoverage } = input;
   const auxiliary = blueprint.requiredEvidence.filter(x => x !== 'closed_ohlcv');
   const unsupported = blueprint.executionStatus === 'RESEARCH_ONLY';
   const supportedOhlcvFamilies: StrategyLibraryFamily[] = [
@@ -302,14 +357,14 @@ function evaluateBlueprint(input: {
     const entryIndex = i + 1;
     const boundary = split === 'TRAIN' ? boundaries.trainEnd : split === 'VALIDATION' ? boundaries.validationEnd : boundaries.length;
     const entryLimit = entryIndex + horizon;
-    const side = signal(blueprint, candles, closes, i);
+    const side = signal(blueprint, candles, closes, indicatorCache, i);
     if (!side) continue;
     if (entryLimit >= boundary) {
       if (split === 'TRAIN') purgedTrainSignals++;
       if (split === 'VALIDATION') purgedValidationSignals++;
       continue;
     }
-    const volatility = atr(candles, 14, i);
+    const volatility = cachedAtr(indicatorCache, candles, 14, i);
     if (volatility === null) continue;
     const entry = candles[entryIndex].open;
     const stopDistance = volatility * stopAtrMultiple;
@@ -592,8 +647,11 @@ export function runStrategyVariantWalkForward(input: {
   // Share the immutable close-price projection across all 512 variants. Building
   // it inside evaluateBlueprint duplicated O(candles × variants) allocations.
   const closes = candles.map(candle => candle.close);
+  // Run-scoped cache: shared across variants, discarded after this evaluation,
+  // and never reused across symbols, windows, or revised candle datasets.
+  const indicatorCache = createIndicatorCache(candles);
   const results = DRO_STRATEGY_LIBRARY.map(blueprint => evaluateBlueprint({
-    blueprint, candles, closes, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct,
+    blueprint, candles, closes, indicatorCache, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct,
     fundingEvents: config.fundingEvents ?? [], fundingCoverage: config.fundingCoverage ?? [],
   }));
   const researchRanked = results.filter(row => row.researchScore !== null)
