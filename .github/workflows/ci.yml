@@ -21,6 +21,8 @@ jobs:
           node -e "const a=require('/tmp/npm-audit.json'); for (const [name,v] of Object.entries(a.vulnerabilities || {})) console.log(JSON.stringify({name,severity:v.severity,range:v.range,via:v.via,fixAvailable:v.fixAvailable}))"
       - run: npm test
       - run: npm run typecheck
+      - name: Benchmark strategy evaluator (600, 1200, 5000 candles)
+        run: npm run benchmark:strategies
       - run: npm run build
       - name: Smoke test DRO chat and image-scan routes
         run: |
