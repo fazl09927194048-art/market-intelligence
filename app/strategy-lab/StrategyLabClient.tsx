@@ -29,8 +29,9 @@ type VariantRow = {
   researchScore: number | null;
 };
 type MultiWindowReport = {
-  status: string;
-  policy: { windowSizeCandles: number; maximumWindows: number; minimumQualifiedWindows: number; validationOnlyAggregation: true; testSetReportingOnly: true };
+  version: 'dro-multi-window-walk-forward-v1';
+  generatedAt: number;
+  policy: { windowSizeCandles: number; windowCount: number; windowsAreDisjoint: true; aggregationUsesValidationOnly: true; minimumQualifiedWindows: number; testSetReportingOnly: true; selected: null };
   windows: { windowIndex: number; startTime: number; endTime: number; datasetFingerprint: string; splitId: string; qualifiedFamilyCount: number; researchLeaderId: string | null }[];
   robustFamilies: { family: string; qualifiedWindows: number; medianResearchScore: number; strategyIds: string[] }[];
   warnings: string[];
