@@ -74,7 +74,7 @@ export async function evaluateDuePredictions(fetchOutcome: (row: { symbol: strin
         entry: row.entry === null ? null : Number(row.entry),
         target: row.target === null ? null : Number(row.target),
         stopLoss: row.stop_loss === null ? null : Number(row.stop_loss),
-        horizonMinutes: row.horizon_minutes === null ? null : Number(row.horizon_minutes),
+        horizonMinutes: row.horizon_minutes === null ? 15 : Number(row.horizon_minutes),
       });
       if (!result) { skipped++; continue; }
       const normalized = String(result.actualDirection).toUpperCase();
