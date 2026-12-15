@@ -89,14 +89,20 @@ test('maps exchange contract metadata and preserves contract multiplier and nati
 });
 
 test('normalizes Toobit positions into the shared Futures position shape', async () => {
-  mockFetch(() => json({ code: 200, data: [{
-    symbol: 'BTC-SWAP-USDT', side: 'SHORT', position: '3', available: '2',
-    avgPrice: '100', markPrice: '110', unrealizedPnL: '-30',
-  }] }));
+  mockFetch((url) => {
+    if (url.pathname === '/api/v1/exchangeInfo') return json({ contracts: [{ symbol: 'BTC-SWAP-USDT', contractMultiplier: '0.001' }] });
+    return json({ code: 200, data: [{
+      symbol: 'BTC-SWAP-USDT', side: 'SHORT', position: '3', available: '2',
+      avgPrice: '100', markPrice: '110', unrealizedPnL: '-0.03',
+    }] });
+  });
   const result = await adapter.getPositions(credentials);
   assert.equal(result.exchange, 'toobit');
   assert.equal(result.positions[0].symbol, 'BTCUSDT');
-  assert.equal(result.positions[0].positionAmt, -3);
+  assert.equal(result.positions[0].positionAmt, -0.003);
+  assert.equal(result.positions[0].quantity, 0.003);
+  assert.equal(result.positions[0].contractQuantity, 3);
+  assert.equal(result.positions[0].contractMultiplier, 0.001);
   assert.equal(result.positions[0].positionSide, 'SHORT');
   assert.equal(result.positions[0].entryPrice, '100');
   assert.equal(result.positions[0].markPrice, '110');
@@ -115,18 +121,24 @@ test('retrieves paginated V2 user trades and filters fills by the requested orde
   });
   mockFetch((url) => {
     requests.push(url);
+    if (url.pathname === '/api/v1/exchangeInfo') {
+      return json({ contracts: [{ symbol: 'BTC-SWAP-USDT', contractMultiplier: '0.001' }] });
+    }
     const cursor = url.searchParams.get('fromId');
     return cursor === '1' ? json({ code: 200, data: [] }) : json({ code: 200, data: firstPage });
   });
   const result = await adapter.getOrderTrades(credentials, 'BTCUSDT', 'target-order');
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0].pathname, '/api/v2/futures/user-trades');
-  assert.equal(requests[0].searchParams.get('symbol'), 'BTC-SWAP-USDT');
-  assert.equal(requests[1].searchParams.get('fromId'), '1');
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0].pathname, '/api/v1/exchangeInfo');
+  assert.equal(requests[1].pathname, '/api/v2/futures/user-trades');
+  assert.equal(requests[1].searchParams.get('symbol'), 'BTC-SWAP-USDT');
+  assert.equal(requests[2].searchParams.get('fromId'), '1');
   assert.equal(result.complete, true);
   assert.equal(result.rows.length, 1);
   assert.equal(result.rows[0].id, '500');
   assert.equal(result.rows[0].orderId, 'target-order');
+  assert.equal(result.rows[0].contractQty, '2');
+  assert.equal(result.rows[0].qty, '0.002');
 });
 
 test('fails closed when the shared engine requests Binance-only position mode or live order creation', async () => {
