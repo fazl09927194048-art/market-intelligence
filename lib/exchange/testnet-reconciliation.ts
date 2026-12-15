@@ -6,7 +6,8 @@ export type ReconciliationOrderLookup = {
 
 export type ReconciliationAssessmentInput = {
   intent: string;
-  clientOrderIds: { entry?: string; stop?: string; takeProfit?: string };\n  expectedProtectionPrices?: { stop?: number; takeProfit?: number };
+  clientOrderIds: { entry?: string; stop?: string; takeProfit?: string };
+  expectedProtectionPrices?: { stop?: number; takeProfit?: number };
   observations: ReconciliationOrderLookup[];
   openOrders: Record<string, unknown>[];
   openOrdersAvailable: boolean;
