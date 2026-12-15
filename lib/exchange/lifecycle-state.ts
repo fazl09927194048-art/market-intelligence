@@ -36,10 +36,10 @@ export function validTransition(previous:string,next:string){
  if(previous===next)return true;
  if(STATE_RANK[previous]===undefined||STATE_RANK[next]===undefined)return false;
  if(next==='RECONCILIATION_REQUIRED'||next==='UNKNOWN')return true;
+ if(next==='PARTIALLY_FILLED'&&['CANCELED','CANCELLED','EXPIRED'].includes(previous))return true;
  if(STATE_RANK[previous]>=90)return false;
  if(next==='PARTIALLY_FILLED'&&previous==='FILLED')return false;
  if(next==='PARTIALLY_FILLED'&&previous==='CLOSING')return true;
- if(next==='PARTIALLY_FILLED'&&['CANCELED','CANCELLED','EXPIRED'].includes(previous))return true;
  if(next==='CLOSED'&&(previous==='CLOSING'||previous==='PARTIALLY_FILLED'))return true;
  return STATE_RANK[next]>=STATE_RANK[previous]||next==='CLOSING';
 }
