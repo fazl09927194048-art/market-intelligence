@@ -36,6 +36,7 @@ export async function POST(req:NextRequest){
  if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  try{
   const who=await identity(req);if('error'in who)return who.error;
+  if(who.party==='web'){const origin=req.headers.get('origin');if(!origin)return NextResponse.json({ok:false,error:'ORIGIN_REQUIRED'},{status:403,headers:{'Cache-Control':'no-store'}});try{if(new URL(origin).origin!==req.nextUrl.origin)return NextResponse.json({ok:false,error:'CROSS_ORIGIN_REQUEST_BLOCKED'},{status:403,headers:{'Cache-Control':'no-store'}})}catch{return NextResponse.json({ok:false,error:'INVALID_ORIGIN'},{status:403,headers:{'Cache-Control':'no-store'}})}}
   const parsed=await readBoundedJsonBody<Record<string,unknown>>(req,24_576);
   if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
   const b=parsed.value;
