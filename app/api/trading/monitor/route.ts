@@ -35,11 +35,14 @@ export async function GET(req:NextRequest){
    const fixedStops=matching.filter((o:any)=>String(o.stopCategory||'')==='STOP_PROFIT_LOSS'&&String(o.stopOrderType||'').toUpperCase()==='STOP_LOSS'&&Number(o.stopPrice)>0);
    const fixedTargets=matching.filter((o:any)=>String(o.stopCategory||'')==='STOP_PROFIT_LOSS'&&String(o.stopOrderType||'').toUpperCase()==='TAKE_PROFIT'&&Number(o.stopPrice)>0);
    const covers=(o:any)=>Number(o.origQty)===0 || (contractQuantity!==null&&Number(o.origQty)>=contractQuantity);
-   const fullStop=fixedStops.find(covers);
+   const availableContracts=Number.isFinite(Number(p.available))?Number(p.available):null;
+   const fullPositionStop=fixedStops.find((o:any)=>Number(o.origQty)===0);
+   const fullStop=fullPositionStop && contractQuantity!==null && availableContracts!==null && availableContracts>=contractQuantity
+    ? fullPositionStop : null;
    const partialStop=fixedStops.length>0&&!fullStop;
    const protectionState=!protectionSnapshot.complete?'UNKNOWN':fullStop?'PROTECTED':partialStop?'PARTIALLY_PROTECTED':'UNPROTECTED';
    return {symbol,side,positionSide:p.positionSide||'BOTH',quantity:Math.abs(amount),quantityUnit:'BASE_ASSET',contractQuantity,contractMultiplier:Number.isFinite(Number(p.contractMultiplier))?Number(p.contractMultiplier):null,entryPrice:Number.isFinite(entry)?entry:null,markPrice:Number.isFinite(mark)?mark:null,unrealizedPnl:Number.isFinite(pnl)?pnl:null,priceMovePct,alert,
-    protection:{state:protectionState,stopLossOrders:fixedStops.map((o:any)=>({orderId:o.orderId,clientOrderId:o.clientOrderId,stopPrice:o.stopPrice,contractQuantity:o.origQty,fullPosition:Number(o.origQty)===0,status:o.status})),takeProfitOrders:fixedTargets.map((o:any)=>({orderId:o.orderId,stopPrice:o.stopPrice,contractQuantity:o.origQty,status:o.status})),conditionalPlanOrders:matching.filter((o:any)=>String(o.stopCategory||'')==='STOP').map((o:any)=>({orderId:o.orderId,type:o.type,stopPrice:o.stopPrice,contractQuantity:o.origQty,status:o.status})),blockers:protectionSnapshot.blockers||[]}};
+    protection:{state:protectionState,availableContractQuantity:availableContracts,positionContractQuantity:contractQuantity,stopLossOrders:fixedStops.map((o:any)=>({orderId:o.orderId,clientOrderId:o.clientOrderId,stopPrice:o.stopPrice,contractQuantity:o.origQty,fullPosition:Number(o.origQty)===0,verifiedFullPosition:fullStop?.orderId===o.orderId,status:o.status})),takeProfitOrders:fixedTargets.map((o:any)=>({orderId:o.orderId,stopPrice:o.stopPrice,contractQuantity:o.origQty,status:o.status})),conditionalPlanOrders:matching.filter((o:any)=>String(o.stopCategory||'')==='STOP').map((o:any)=>({orderId:o.orderId,type:o.type,stopPrice:o.stopPrice,contractQuantity:o.origQty,status:o.status})),blockers:protectionSnapshot.blockers||[]}};
   });
   });
   return NextResponse.json({ok:true,hasPosition:true,symbol,positions,protection:{complete:protectionSnapshot.complete,blockers:protectionSnapshot.blockers||[],source:protectionSnapshot.source},checkedAt:new Date().toISOString(),source:String(x.record.name).toUpperCase()+'_USDM_POSITION_RISK'},{headers:{'Cache-Control':'no-store'}});
