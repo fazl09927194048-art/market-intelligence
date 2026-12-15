@@ -415,3 +415,24 @@ No merge, production deployment, Testnet order, LIVE order or release publicatio
 - Earlier web CI [49596657125](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49596657125) passed before the later API/auth/Phone Control hardening changes; do not treat it as validation of this latest head.
 
 No production deployment, merge, Testnet order, LIVE order or release publication was performed.
+
+
+### Final audit pass — auth concurrency, API guards and UI safety — 2026-12-15 21:28 UTC+03:30
+
+Additional corrections after the prior audit note:
+
+- Added dedicated `auth_verification_sends` cooldown storage and transaction-scoped advisory locks. Email and SMS send reservations now serialize per account/channel; SMS no longer relies only on per-IP limits.
+- OTP verification now uses row locking and commits failed-attempt increments before returning, preventing concurrent requests from bypassing the five-attempt ceiling. OTP hash comparisons are constant-time.
+- Added bounded JSON parsing to login, registration and verification endpoints; login now rejects passwords outside the supported 1–128 character range.
+- The auth health route now closes its short-lived PostgreSQL pool on both success and failure and rate-limits probes. Authenticated `/api/auth/me` responses are explicitly no-store.
+- Added request rate limits and body caps to trading order, close, protection and reconciliation routes; the trading emergency-stop endpoint additionally requires a same-origin JSON request and a strict boolean.
+- Phone session management, pairing, heartbeat, action polling/results and WebRTC signaling now have body caps and route limits. Market/chart/global/intelligence routes have per-route limits and stronger query validation.
+- Advanced market endpoint and DRO panel now require healthy Futures price + OHLCV before showing LIVE; Spot-only data is not accepted as a healthy Futures snapshot.
+- Settings now rolls back the emergency-stop toggle when the API fails and displays the limitation explicitly: emergency stop blocks new entries, but does not cancel already-open exchange orders or close existing positions.
+- Android cloud backup/device transfer excludes both `dro_control.xml` and `dro_secure.xml`; the latter contains encrypted device-token material whose Android Keystore key is not restored with backup.
+
+#### CI note
+
+The validation concurrency groups intentionally cancel superseded runs when new commits arrive. On source head `58b98eeb`, web tests, typecheck and strategy benchmark all passed before the run was superseded during production build; Android SDK/resource verification passed before its APK build was superseded. These are partial checks, not a successful final CI result. A new run for the latest source head is required before calling the branch green.
+
+No production deployment, merge, Testnet order, LIVE order or release publication was performed.
