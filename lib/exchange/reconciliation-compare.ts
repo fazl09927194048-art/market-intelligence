@@ -26,7 +26,8 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
   const rawSide=String(p.positionSide||'BOTH').toUpperCase();
   const side=rawSide==='LONG'?'LONG':rawSide==='SHORT'?'SHORT':amount>0?'LONG':'SHORT';
   const k=keyOf(symbol,side);const prior=remote.get(k)||{symbol,side,quantity:0,entryPrice:null,markPrice:null,unrealizedPnl:null,positionSide:rawSide};
-  prior.quantity+=Math.abs(amount);\n  if(rawSide==='LONG'||rawSide==='SHORT')prior.positionSide=rawSide;
+  prior.quantity+=Math.abs(amount);
+  if(rawSide==='LONG'||rawSide==='SHORT')prior.positionSide=rawSide;
   prior.entryPrice=n(p.entryPrice)>0?n(p.entryPrice):prior.entryPrice;
   prior.markPrice=n(p.markPrice)>0?n(p.markPrice):prior.markPrice;
   prior.unrealizedPnl=Number.isFinite(Number(p.unRealizedProfit))?n(p.unRealizedProfit):prior.unrealizedPnl;
@@ -49,7 +50,10 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
   if(!expectedExitSide||String(order.side||'').toUpperCase()!==expectedExitSide)return false;
   if(String(order.symbol||'').toUpperCase()!==String(trade.symbol||'').toUpperCase())return false;
   const positionSide=String(order.positionSide||'BOTH').toUpperCase();
-  if(!['BOTH',side].includes(positionSide))return false;
+  const exchangePositionSide=remote.get(keyOf(trade.symbol,side))?.positionSide||'BOTH';
+  // Hedge Mode protection must target the exact position leg; BOTH is only valid in One-way Mode.
+  if(exchangePositionSide==='LONG'||exchangePositionSide==='SHORT'){if(positionSide!==exchangePositionSide)return false;}
+  else if(positionSide!=='BOTH')return false;
   if(!truthy(order.reduceOnly)&&!truthy(order.closePosition))return false;
   const status=String(order.status||'NEW').toUpperCase();
   if(!['NEW','PARTIALLY_FILLED'].includes(status))return false;
@@ -66,6 +70,7 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
  });
  const expectedProtection:string[]=[],protectionIssues:any[]=[];
  for(const t of localTrades){
+  if(t.parent_trade_id)continue;
   const qty=Math.max(0,n(t.remaining_quantity)||Math.max(0,n(t.filled_quantity)-n(t.closed_quantity)));
   if(qty<=1e-12)continue;
   const protectionStatus=String(t.protection_status||'').toUpperCase();
