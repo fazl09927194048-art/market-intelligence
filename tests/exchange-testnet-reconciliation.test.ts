@@ -12,7 +12,8 @@ function base(overrides: Record<string, unknown> = {}) {
   ];
   return {
     intent: 'TESTNET_ORDER_HARNESS',
-    clientOrderIds: ids,\n    expectedProtectionPrices: { stop: 59000, takeProfit: 62000 },
+    clientOrderIds: ids,
+    expectedProtectionPrices: { stop: 59000, takeProfit: 62000 },
     observations: [{ requestedClientOrderId: ids.entry, order: entry, lookup: 'FOUND' as const }],
     openOrders,
     openOrdersAvailable: true,
