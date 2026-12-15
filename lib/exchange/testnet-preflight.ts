@@ -19,6 +19,7 @@ function positive(value: unknown): number | null {
 export function evaluateTestnetPreflight(input: {
   credentials: Pick<ExchangeCredentials, 'environment' | 'accountType'>;
   permissions?: ExchangePermissions | null;
+  connected?: boolean;
   markets: unknown;
   symbols: string[];
 }): TestnetPreflightResult {
@@ -26,6 +27,8 @@ export function evaluateTestnetPreflight(input: {
   const add = (id: string, ok: boolean, detail: string) => checks.push({ id, ok, detail });
   const environment = String(input.credentials.environment || '').toUpperCase();
   const accountType = String(input.credentials.accountType || '').toUpperCase();
+  add('exchange_connection', input.connected === true,
+    input.connected === true ? 'Exchange read-only account check succeeded.' : 'Exchange connection could not be verified.');
   add('testnet_environment', environment === 'TESTNET',
     environment === 'TESTNET' ? 'Connected account uses exchange Testnet.' : 'Execution certification requires TESTNET; LIVE is blocked.');
   add('futures_account', accountType === 'FUTURES',
