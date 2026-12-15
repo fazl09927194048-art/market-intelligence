@@ -1,6 +1,6 @@
 import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
-import {convertFillsToQuoteFees,splitTradingSymbol,calculateEntryFeeAllocation,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation} from '@/lib/trade-fees';
+import {convertFillsToQuoteFees,splitTradingSymbol,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation} from '@/lib/trade-fees';
 import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity} from '@/lib/exchange/lifecycle-state';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
