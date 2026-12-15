@@ -106,6 +106,11 @@ test('changing only sealed TEST candles cannot change the validation research le
   const b = runStrategyVariantWalkForward({ candles: changed, config: fundedConfig, now: 2_000_000_000_000 });
   assert.equal(a.researchLeader?.strategyId, b.researchLeader?.strategyId);
   assert.deepEqual(a.researchLeader?.validation, b.researchLeader?.validation);
+  assert.deepEqual(
+    a.familyLeaders.map(({ family, strategyId, researchScore }) => ({ family, strategyId, researchScore })),
+    b.familyLeaders.map(({ family, strategyId, researchScore }) => ({ family, strategyId, researchScore })),
+    'sealed TEST candles must not change validation-qualified family leaders',
+  );
   const changedRows = new Map(b.results.map(row => [row.strategyId, row]));
   for (const originalRow of a.results) {
     const changedRow = changedRows.get(originalRow.strategyId);
