@@ -40,7 +40,7 @@ function harnessAdapter(entryStatus = 'FILLED', executedQty = '0.01') {
     async getOpenOrders() {
       return submitted.slice(1).map((order, index) => ({
         orderId: 201 + index, clientOrderId: order.clientOrderId,
-        type: order.type, status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true,
+        type: order.type, status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true,\n        workingType: order.workingType, stopPrice: order.stopPrice,
       }));
     },
     async getFills(_symbol, orderId) {
@@ -83,6 +83,9 @@ test('submits a Testnet entry and verifies both exchange-active protections', as
   assert.equal(mock.submitted[1].type, 'STOP_MARKET');
   assert.equal(mock.submitted[2].type, 'TAKE_PROFIT_MARKET');
   assert.equal(mock.submitted[1].closePosition, true);
+  assert.equal(mock.submitted[1].workingType, 'MARK_PRICE');
+  assert.equal(mock.submitted[1].stopPrice, 59000);
+  assert.equal(mock.submitted[2].stopPrice, 62000);
   assert.equal(events.includes('PROTECTED'), true);
 });
 
@@ -209,4 +212,21 @@ test('requires a verified average fill price before placing protection', async (
   });
   assert.equal(result.state, 'RECONCILIATION_REQUIRED');
   assert.equal(mock.submitted.length, 1);
+});
+
+test('does not claim protection when exchange trigger price or working type differs', async () => {
+  const mock = harnessAdapter();
+  const adapter: TestnetHarnessAdapter = {
+    ...mock.adapter,
+    async getOpenOrders() {
+      return [
+        { clientOrderId: mock.submitted[1]?.clientOrderId, type: 'STOP_MARKET', status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true, workingType: 'MARK_PRICE', stopPrice: '58000' },
+        { clientOrderId: mock.submitted[2]?.clientOrderId, type: 'TAKE_PROFIT_MARKET', status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true, workingType: 'CONTRACT_PRICE', stopPrice: '62000' },
+      ];
+    },
+  };
+  const result = await runTestnetOrderHarness(input(), {
+    adapter, reserveIdempotency: async () => true, persist: async () => {},
+  });
+  assert.equal(result.state, 'UNPROTECTED_POSITION');
 });
