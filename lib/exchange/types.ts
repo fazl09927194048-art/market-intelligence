@@ -1,4 +1,4 @@
-export type ExchangeName='binance';
+export type ExchangeName='binance'|'toobit';
 export type AccountType='SPOT'|'FUTURES';
 export type ExecutionMode='PAPER'|'CONFIRM'|'AUTONOMOUS';
 export type OrderSide='BUY'|'SELL';
