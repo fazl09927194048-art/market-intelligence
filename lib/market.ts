@@ -60,7 +60,7 @@ function validNumber(value: unknown): value is number {
 
 export function assessSnapshotFreshness(fetchedAt: string, now = Date.now()): { freshnessMs: number; quality: 'live' | 'stale' } {
   const fetchedAtMs = Date.parse(fetchedAt);
-  // A future source timestamp is not "fresh"; treat clock-skewed data as unknown/stale.
+  // Allow up to 30 seconds of provider clock skew; larger future timestamps are treated as unknown/stale.
   const freshnessMs = Number.isFinite(fetchedAtMs) && fetchedAtMs > 0 && fetchedAtMs <= now + 30_000
     ? Math.max(0, now - fetchedAtMs)
     : Number.POSITIVE_INFINITY;
