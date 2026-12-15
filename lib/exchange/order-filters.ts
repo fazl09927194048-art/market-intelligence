@@ -1,0 +1,78 @@
+type Filter = Record<string, unknown>;
+type Market = { filters?: unknown };
+
+const number = (value: unknown): number | null => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+const aligned = (value: number, step: number) => {
+  if (!(step > 0) || !(value >= 0)) return false;
+  const quotient = value / step;
+  return Math.abs(quotient - Math.round(quotient)) <= 1e-9 * Math.max(1, Math.abs(quotient));
+};
+
+export type FuturesOrderFilterInput = {
+  market: Market | null | undefined;
+  orderType: 'MARKET' | 'LIMIT';
+  quantity: number;
+  price?: number | null;
+  referencePrice?: number | null;
+};
+
+export function validateFuturesOrderFilters(input: FuturesOrderFilterInput) {
+  const blockers: string[] = [];
+  const filters = Array.isArray(input.market?.filters)
+    ? input.market!.filters as Filter[] : [];
+  const get = (name: string) => filters.find(filter =>
+    String(filter.filterType || '').toUpperCase() === name);
+  const lot = get(input.orderType === 'MARKET' ? 'MARKET_LOT_SIZE' : 'LOT_SIZE');
+  const priceFilter = get('PRICE_FILTER');
+  const notionalFilter = get('NOTIONAL') || get('MIN_NOTIONAL');
+  const quantity = input.quantity;
+  if (!Number.isFinite(quantity) || quantity <= 0) blockers.push('Quantity must be a positive finite number.');
+  if (!lot) blockers.push('Required order-type quantity filter is missing.');
+  if (lot) {
+    const minQty = number(lot.minQty);
+    const maxQty = number(lot.maxQty);
+    const step = number(lot.stepSize);
+    if (minQty === null || maxQty === null || step === null || step <= 0) {
+      blockers.push('Quantity filter contains invalid bounds or step size.');
+    } else {
+      if (quantity < minQty || quantity > maxQty) blockers.push('Quantity is outside exchange min/max bounds.');
+      if (!aligned(quantity, step)) blockers.push('Quantity is not aligned to the exchange step size.');
+    }
+  }
+
+  let effectivePrice: number | null = null;
+  if (input.orderType === 'LIMIT') {
+    effectivePrice = input.price === undefined || input.price === null ? null : number(input.price);
+    if (effectivePrice === null || effectivePrice <= 0) blockers.push('Limit price must be positive and finite.');
+    if (!priceFilter) blockers.push('Price filter is missing.');
+    if (priceFilter && effectivePrice !== null) {
+      const minPrice = number(priceFilter.minPrice);
+      const maxPrice = number(priceFilter.maxPrice);
+      const tick = number(priceFilter.tickSize);
+      if (minPrice === null || maxPrice === null || tick === null || tick <= 0) blockers.push('Price filter contains invalid bounds or tick size.');
+      else {
+        if (effectivePrice < minPrice || effectivePrice > maxPrice) blockers.push('Price is outside exchange min/max bounds.');
+        if (!aligned(effectivePrice, tick)) blockers.push('Price is not aligned to the exchange tick size.');
+      }
+    }
+  } else {
+    effectivePrice = input.referencePrice === undefined || input.referencePrice === null
+      ? null : number(input.referencePrice);
+    if (effectivePrice === null || effectivePrice <= 0) blockers.push('A valid reference price is required to verify market-order notional.');
+  }
+
+  if (!notionalFilter) blockers.push('Minimum notional filter is missing.');
+  else if (effectivePrice !== null && effectivePrice > 0 && Number.isFinite(quantity) && quantity > 0) {
+    const minNotional = number(notionalFilter.notional ?? notionalFilter.minNotional);
+    const maxNotional = number(notionalFilter.maxNotional);
+    const notional = quantity * effectivePrice;
+    if (minNotional === null || minNotional < 0) blockers.push('Minimum notional filter is invalid.');
+    else if (notional < minNotional) blockers.push('Order notional is below the exchange minimum.');
+    if (maxNotional !== null && maxNotional > 0 && notional > maxNotional) blockers.push('Order notional exceeds the exchange maximum.');
+  }
+
+  return { valid: blockers.length === 0, blockers, notional: effectivePrice !== null && quantity > 0 ? quantity * effectivePrice : null };
+}
