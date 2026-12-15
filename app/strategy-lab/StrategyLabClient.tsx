@@ -28,6 +28,13 @@ type VariantRow = {
   selectionScore: number | null;
   researchScore: number | null;
 };
+type MultiWindowReport = {
+  status: string;
+  policy: { windowSizeCandles: number; maximumWindows: number; minimumQualifiedWindows: number; validationOnlyAggregation: true; testSetReportingOnly: true };
+  windows: { windowIndex: number; startTime: number; endTime: number; datasetFingerprint: string; splitId: string; qualifiedFamilyCount: number; researchLeaderId: string | null }[];
+  robustFamilies: { family: string; qualifiedWindows: number; medianResearchScore: number; strategyIds: string[] }[];
+  warnings: string[];
+};
 type VariantReport = {
   status: string;
   funding: { eventsLoaded: number; coveredTradeCount: number; uncoveredTradeCount: number; coverageComplete: boolean };
@@ -59,6 +66,7 @@ export default function StrategyLabClient() {
   const [openInterestIngestion,setOpenInterestIngestion]=useState<any>(null);
   const [report,setReport]=useState<Report|null>(null);
   const [variantReport,setVariantReport]=useState<VariantReport|null>(null);
+  const [multiWindowReport,setMultiWindowReport]=useState<MultiWindowReport|null>(null);
   const [lastAction,setLastAction]=useState<'ingest'|'funding'|'openInterest'|'tournament'|'variants'|null>(null);
   const activeInterval=intervals.find(item=>item.value===interval)!;
     const post=async(path:string,body:unknown)=>{
@@ -133,6 +141,18 @@ export default function StrategyLabClient() {
     finally{setBusy(false);}
   };
 
+
+  const runMultiWindow=async()=>{
+    setBusy(true);setError('');setMultiWindowReport(null);setLastAction('variants');
+    try{
+      const result=await post('/api/strategy-variant-walk-forward',{symbol,interval,limit:10_000,horizonBars:12,multiWindow:true,windowSizeCandles:600,maximumWindows:4});
+      if(!result.multiWindowReport)throw new Error('The server did not return a multi-window research report.');
+      setMultiWindowReport(result.multiWindowReport);
+      setMessage('Multi-window robustness research completed. Family aggregation uses validation only; TEST remains reporting-only.');
+    }catch(e){setError(e instanceof Error?e.message:'Multi-window research failed.');setMessage('Multi-window research did not complete.');}
+    finally{setBusy(false);}
+  };
+
   const clearToken=()=>setToken('');
   const cell=(value:unknown)=>String(value??'—');
   const styles:Record<string,React.CSSProperties>={
@@ -172,6 +192,7 @@ export default function StrategyLabClient() {
         <button style={styles.secondary} disabled={busy} onClick={ingestOpenInterest}>{busy&&lastAction==='openInterest'?'ARCHIVING OPEN INTEREST…':'ARCHIVE HISTORICAL OPEN INTEREST'}</button>
         <button style={styles.secondary} disabled={busy} onClick={runTournament}>{busy&&lastAction==='tournament'?'RUNNING…':'RUN 12-FAMILY TOURNAMENT'}</button>
         <button style={styles.button} disabled={busy} onClick={runVariants}>{busy&&lastAction==='variants'?'EVALUATING 512…':'EVALUATE 512 VARIANTS'}</button>
+        <button style={styles.secondary} disabled={busy} onClick={runMultiWindow}>MULTI-WINDOW ROBUSTNESS</button>
         <button style={styles.secondary} disabled={busy||!token} onClick={clearToken}>CLEAR TOKEN</button>
       </div>
       <p style={{...styles.muted,marginBottom:0}}>{message}</p>
@@ -237,6 +258,18 @@ export default function StrategyLabClient() {
       </tr>)}</tbody></table></div>
       <p style={styles.muted}>Showing the first 60 of {variantReport.results.length} variants. Full metrics remain in the API response. Research scores are provisional; final selectionScore remains null.</p>
       {variantReport.warnings.map((warning,index)=><p key={index} style={{...styles.muted,margin:'8px 0 0'}}>• {warning}</p>)}
+    </section>}
+
+    {multiWindowReport&&<section style={styles.panel}>
+      <h2 style={{fontSize:16,margin:'0 0 8px'}}>5. Multi-window family robustness</h2>
+      <p style={styles.muted}>Windows: {multiWindowReport.windows.length} · {multiWindowReport.policy.windowSizeCandles.toLocaleString()} candles each · minimum qualified windows: {multiWindowReport.policy.minimumQualifiedWindows}. Each window has its own dataset fingerprint and split identity.</p>
+      <div style={styles.tableWrap}><table style={{borderCollapse:'collapse',width:'100%',minWidth:760}}><thead><tr>{['Family','Qualified windows','Median validation research score','Qualified variants'].map(name=><th key={name} style={styles.th}>{name}</th>)}</tr></thead>
+      <tbody>{multiWindowReport.robustFamilies.map(row=><tr key={row.family}><td style={styles.td}><strong>{row.family}</strong></td><td style={styles.td}>{row.qualifiedWindows}/{multiWindowReport.windows.length}</td><td style={styles.td}>{number(row.medianResearchScore)}</td><td style={styles.td}>{row.strategyIds.length}</td></tr>)}</tbody></table></div>
+      <div style={{...styles.tableWrap,marginTop:16}}><table style={{borderCollapse:'collapse',width:'100%',minWidth:760}}><thead><tr>{['Window','Start','End','Qualified families','Research leader','Split identity'].map(name=><th key={name} style={styles.th}>{name}</th>)}</tr></thead>
+      <tbody>{multiWindowReport.windows.map(row=><tr key={row.windowIndex}><td style={styles.td}>{row.windowIndex+1}</td><td style={styles.td}>{new Date(row.startTime).toLocaleString()}</td><td style={styles.td}>{new Date(row.endTime).toLocaleString()}</td><td style={styles.td}>{row.qualifiedFamilyCount}</td><td style={styles.td}>{row.researchLeaderId??'—'}</td><td style={styles.td}><span title={row.datasetFingerprint+' / '+row.splitId}>{row.splitId.slice(0,12)}…</span></td></tr>)}</tbody></table></div>
+      {multiWindowReport.robustFamilies.length===0&&<p style={{...styles.muted,color:'#e6c27a'}}>No family met the minimum qualification count. This is a valid abstention, not a reason to lower the evidence threshold.</p>}
+      <p style={styles.muted}>Robustness is historical consistency, not a win-probability estimate or live-trading authorization. Disjoint windows are not statistically independent market outcomes.</p>
+      {multiWindowReport.warnings.map((warning,index)=><p key={index} style={{...styles.muted,margin:'8px 0 0'}}>• {warning}</p>)}
     </section>}
 
     <section style={{...styles.panel,borderColor:'#1c2a22'}}><h2 style={{fontSize:14,marginTop:0}}>Safety guarantees in this workspace</h2><ul style={{...styles.muted,paddingLeft:18,marginBottom:0}}><li>Futures data is stored separately from Spot and never silently substituted.</li><li>Open candles, malformed OHLCV and discontinuous history are rejected.</li><li>Selection uses Validation only; Test is reporting-only.</li><li>Missing derivatives, order-flow, liquidation, higher-timeframe and news evidence keeps dependent strategies blocked.</li><li>No API in this workspace creates, modifies or closes an exchange order.</li></ul></section>
