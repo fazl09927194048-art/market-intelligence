@@ -312,3 +312,15 @@ Together with the earlier overlap review, all 12 PR #3 / PR #5 shared paths have
 - Remaining Stage 1 work: final latest-head Android CI, review PR #3's Android-only build workflow/manifest assumptions, run real-device install and screen-capture/Phone Control acceptance checks, then complete the PR #5/PR #6 integration plan.
 
 No production deployment, PR #5 merge, PR #6 merge, Testnet order or LIVE order occurred.
+
+
+### Android Settings connectivity audit — 2026-12-15 20:12 UTC+03:30
+
+Reviewed the preserved native Settings and Website screens.
+
+- Found a real Settings test-connection bug: the button used the previously saved `server_url` preference rather than the URL currently entered in the form. This could test the wrong server before/after editing the field.
+- Fixed the action to validate HTTPS and test the current field value directly; it no longer depends on saving the setting first.
+- The Website screen already rejects non-HTTPS base URLs, disables file/content access in WebView, and destroys the WebView on exit.
+- The Settings screen documents that local chat/journal history remains on-device and does not store exchange API keys.
+
+Latest Android Settings commits: `7964a1c` and `2982439`. Fresh CI is required for these latest edits; no build-success claim is made for them yet.
