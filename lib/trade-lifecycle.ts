@@ -1,32 +1,12 @@
 import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {convertFillsToQuoteFees,splitTradingSymbol} from '@/lib/trade-fees';
+import {normalizeRemoteStatus,lifecycleState,validTransition} from '@/lib/exchange/lifecycle-state';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
-const STATE_RANK:Record<string,number>={CREATED:0,VALIDATING:1,APPROVED:2,SUBMITTING:3,ACKNOWLEDGED:4,PARTIALLY_FILLED:5,FILLED:6,PROTECTION_PENDING:7,PROTECTED:8,MONITORING:9,ADJUSTING:10,CLOSING:11,CLOSED:12,REJECTED:99,CANCELLED:99,CANCELED:99,EXPIRED:99,FAILED:99,UNKNOWN:98,RECONCILIATION_REQUIRED:97,EMERGENCY_CLOSED:99};
-
 export type LifecycleSync={checked:number;updated:number;events:number;open:number;terminal:number;errors:string[];checkedAt:string};
 
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
-function normalizeRemoteStatus(v:unknown, fallback:string){const s=String(v||fallback).toUpperCase();if(s==='CANCELLED')return 'CANCELLED';if(s==='CANCELED')return 'CANCELED';if(s==='PARTIALLY_FILLED')return 'PARTIALLY_FILLED';if(s==='NEW'||s==='PENDING_NEW'||s==='ACKNOWLEDGED')return 'ACKNOWLEDGED';if(s==='FILLED')return 'FILLED';if(s==='REJECTED')return 'REJECTED';if(s==='EXPIRED'||s==='EXPIRED_IN_MATCH')return s;return s||fallback}
-function lifecycleState(orderStatus:string,tradeState:string,executed:number,requested:number){
- const s=normalizeRemoteStatus(orderStatus,tradeState);
- if(s==='FILLED'){if(tradeState==='CLOSING')return 'CLOSED';if(['PROTECTION_PENDING','PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;return 'FILLED';}
- if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return 'PARTIALLY_FILLED';
- if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(s))return s;
- if(tradeState==='CLOSING')return 'CLOSING';
- if(['PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;
- return s==='ACKNOWLEDGED'?'ACKNOWLEDGED':tradeState||'UNKNOWN';
-}
-function validTransition(previous:string,next:string){
- if(previous===next)return true;
- if(STATE_RANK[previous]===undefined||STATE_RANK[next]===undefined)return false;
- if(next==='RECONCILIATION_REQUIRED'||next==='UNKNOWN')return true;
- if(STATE_RANK[previous]>=90)return false;
- if(next==='PARTIALLY_FILLED'&&previous==='FILLED')return false;
- if(next==='CLOSED'&&previous!=='CLOSING')return false;
- return STATE_RANK[next]>=STATE_RANK[previous]||next==='CLOSING';
-}
 
 async function cancelProtectionOrderSet(exchangeName:string,credentials:any,symbol:string,ids:any[]){
  const remaining:string[]=[];
@@ -108,7 +88,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    if(row.trade_id){
     await db().query("UPDATE trades SET fees=CASE WHEN $2 THEN $3 ELSE fees END,fees_complete=$2,entry_fees_complete=$2,updated_at=now() WHERE id=$1",[row.trade_id,Boolean(feeAccounting.complete),feeQuoteTotal]);
     const tradeState=String(row.trade_state||'UNKNOWN').toUpperCase();
-    let nextTrade=lifecycleState(nextOrder,tradeState,executed,requested);
+    let nextTrade=lifecycleState(nextOrder,tradeState,executed,requested,Boolean(row.parent_trade_id));
     if(!validTransition(tradeState,nextTrade)) nextTrade='RECONCILIATION_REQUIRED';
     const avg=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
     const last=num(remote?.lastFillPrice??remote?.price);
