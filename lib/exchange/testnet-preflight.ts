@@ -56,7 +56,7 @@ export function evaluateTestnetPreflight(input: {
     const filter = (type: string) => filters.find(f => String(f.filterType || '').toUpperCase() === type);
     const price = filter('PRICE_FILTER');
     const lot = filter('LOT_SIZE');
-    const marketLot = filter('MARKET_LOT_SIZE') || lot;
+    const marketLot = filter('MARKET_LOT_SIZE');
     const minNotional = filter('MIN_NOTIONAL') || filter('NOTIONAL');
     const statusOk = row.status === 'TRADING';
     const contractOk = row.contractType === 'PERPETUAL';
