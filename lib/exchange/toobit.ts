@@ -86,6 +86,43 @@ const adapter: ExchangeAdapter = {
     assertFutures(c);
     return dataOf(await request(c, '/quote/v1/depth', 'GET', { symbol: futuresSymbol(symbol), limit: Math.min(1000, Math.max(5, Math.floor(limit))) }));
   },
+  async getKlines(c, symbol, interval, limit = 500, startTime, endTime) {
+    assertFutures(c);
+    const allowedIntervals = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '6h', '8h', '12h', '1d', '1w', '1M'];
+    if (!allowedIntervals.includes(interval)) throw new Error('Unsupported Toobit kline interval.');
+    return dataOf(await request(c, '/quote/v1/klines', 'GET', {
+      symbol: futuresSymbol(symbol), interval,
+      limit: Math.min(1000, Math.max(1, Math.floor(limit))),
+      ...(startTime !== undefined ? { startTime } : {}),
+      ...(endTime !== undefined ? { endTime } : {}),
+    }));
+  },
+  async getRecentTrades(c, symbol, limit = 60) {
+    assertFutures(c);
+    return dataOf(await request(c, '/quote/v1/trades', 'GET', {
+      symbol: futuresSymbol(symbol), limit: Math.min(60, Math.max(1, Math.floor(limit))),
+    }));
+  },
+  async getMarkPrice(c, symbol) {
+    assertFutures(c);
+    return dataOf(await request(c, '/quote/v1/markPrice', 'GET', { symbol: futuresSymbol(symbol) }));
+  },
+  async getFundingRate(c, symbol) {
+    assertFutures(c);
+    return dataOf(await request(c, '/api/v1/futures/fundingRate', 'GET', { symbol: futuresSymbol(symbol) }));
+  },
+  async getOpenInterest(c, symbol) {
+    assertFutures(c);
+    return dataOf(await request(c, '/quote/v1/openInterest', 'GET', { symbol: futuresSymbol(symbol) }));
+  },
+  async getLongShortRatio(c, symbol, period, limit = 30) {
+    assertFutures(c);
+    const allowedPeriods = ['5m', '15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d'];
+    if (!allowedPeriods.includes(period)) throw new Error('Unsupported Toobit long/short ratio period.');
+    return dataOf(await request(c, '/quote/v1/globalLongShortAccountRatio', 'GET', {
+      symbol: futuresSymbol(symbol), period, limit: Math.min(500, Math.max(1, Math.floor(limit))),
+    }));
+  },
   async getOpenOrders(c, symbol) {
     assertFutures(c);
     return dataOf(await request(c, '/api/v1/futures/openOrders', 'GET', { ...(symbol ? { symbol: futuresSymbol(symbol) } : {}), category: 'USDT' }, true));
