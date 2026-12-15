@@ -68,7 +68,7 @@ async function schema(database:Pool){
  ready=true;
 }
 const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
-const code=()=>randomBytes(4).toString('hex').toUpperCase().slice(0,6);
+const code=()=>randomBytes(4).toString('hex').toUpperCase(); // 32 bits of pairing entropy; the code remains one-time and expires after 10 minutes.
 export async function createPairing(userId:string){
  const d=db(); if(!d) throw new Error('Database is not configured'); await schema(d);
  const plain=code(); await d.query(`DELETE FROM device_pairings WHERE user_id=$1 AND used_at IS NULL`,[userId]);
