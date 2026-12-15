@@ -29,10 +29,36 @@ async function request(c: ExchangeCredentials, path: string, method: Method, par
     signal: AbortSignal.timeout(12000),
   };
   if (method === 'POST') init.body = finalParams;
-  const response = await fetch(url, init);
+  let response: Response | undefined;
+  let lastNetworkError: unknown;
+  for (let attempt = 0; attempt < (method === 'GET' ? 3 : 1); attempt++) {
+    try {
+      response = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) });
+      if (response.status === 429) {
+        const resetAt = Number(response.headers.get('X-Api-Limit-Reset-Timestamp') || 0);
+        const waitMs = resetAt > Date.now() ? resetAt - Date.now() : 0;
+        if (method === 'GET' && attempt < 2 && waitMs > 0 && waitMs <= 5000) {
+          await new Promise(resolve => setTimeout(resolve, waitMs + 50));
+          continue;
+        }
+        throw new Error('TOOBIT_RATE_LIMITED: Request limit reached; retry only after the exchange reset timestamp.');
+      }
+      if (response.status >= 500 && method === 'GET' && attempt < 2) {
+        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+        continue;
+      }
+      break;
+    } catch (error) {
+      lastNetworkError = error;
+      if (error instanceof Error && error.message.startsWith('TOOBIT_RATE_LIMITED')) throw error;
+      if (attempt >= 2 || method !== 'GET') throw new Error('TOOBIT_NETWORK_ERROR: Safe read request failed after bounded retries.');
+      await new Promise(resolve => setTimeout(resolve, 200 * (attempt + 1)));
+    }
+  }
+  if (!response) throw new Error(lastNetworkError ? 'TOOBIT_NETWORK_ERROR: Safe read request failed.' : 'TOOBIT_NETWORK_ERROR: No response received.');
   const raw = await response.text();
   let data: any;
-  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { raw }; }
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { raw: '[unparseable response]' }; }
   if (!response.ok || (data?.code !== undefined && Number(data.code) !== 200)) {
     const message = typeof data?.msg === 'string' ? data.msg : typeof data?.message === 'string' ? data.message : 'HTTP ' + response.status;
     throw new Error('TOOBIT_' + String(data?.code || response.status) + ': ' + message);
@@ -151,14 +177,20 @@ const adapter: ExchangeAdapter = {
   async testConnection(c) {
     try {
       assertFutures(c);
-      await request(c, '/api/v1/time', 'GET');
-      await request(c, '/api/v1/futures/balance', 'GET', { category: 'USDT' }, true);
+      const [marketProbe, balanceProbe] = await Promise.all([
+        request(c, '/quote/v1/contract/ticker/24hr', 'GET', { symbol: 'BTC-SWAP-USDT' }),
+        request(c, '/api/v1/futures/balance', 'GET', { category: 'USDT' }, true),
+      ]);
+      const marketRows = arrayData(marketProbe);
+      if (marketRows.length === 0) throw new Error('Toobit public market-data probe returned no ticker rows.');
+      const balanceRows = dataOf(balanceProbe);
+      if (!Array.isArray(balanceRows) || balanceRows.length === 0) throw new Error('Toobit account-read probe returned no balance rows.');
       const permissions: ExchangePermissions = {
         marketData: true,
         accountRead: true,
         trading: false,
         withdrawals: false,
-        raw: { accountType: 'FUTURES', category: 'USDT', tradingPermissionVerified: false, executionEnabled: false, reason: 'Contract sizing, exchange-native protection and lifecycle certification are not complete.' },
+        raw: { accountType: 'FUTURES', category: 'USDT', marketDataVerified: true, accountReadVerified: true, tradingPermissionVerified: false, withdrawalsNotUsed: true, executionEnabled: false, verification: 'LIVE_READ_ONLY_PROBES', reason: 'Order submission remains disabled pending full lifecycle and native protection certification.' },
       };
       return { ok: true, message: 'Toobit USDT-M Futures read-only connection verified. Live order execution remains disabled.', permissions };
     } catch (error) {
