@@ -366,3 +366,27 @@ Audited the recursive tree at branch head during this review: 322 tracked files,
 - Previous exact-head Android run [49592531834](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49592531834) passed before the WebRTC acknowledgement, token-rotation, helper-lifecycle, accessibility-server and verification-rate-limit changes.
 
 No merge, production deployment, Testnet order, LIVE order or release publication was performed.
+
+
+### Futures-primary market integrity audit — 2026-12-15 21:05 UTC+03:30
+
+A further cross-layer review found that the analysis engine was Futures-first, but the visible chart/API path was not consistently Futures-first. This could display a Spot candle/book beside Futures trade-flow and mislead the user about the execution venue.
+
+#### Concrete issues fixed
+
+1. **Chart candles were Spot while DRO execution analysis was Futures.** `/api/klines` and the MarketChart REST fallback used Binance Spot kline endpoints; the chart WebSocket used the Spot stream. Both now use Binance USD-M Futures REST and `wss://fstream.binance.com`.
+2. **Chart order book was Spot while trade tape preferred Futures.** `/api/orderbook` now reads USD-M Futures depth; `/api/trades` no longer silently falls back to Spot aggTrades. If Futures trades are unavailable, the endpoint returns an unavailable response instead of mixing venues.
+3. **Live candle volume units differed from REST.** MarketChart's WebSocket update used quote volume (`k.q`) while REST returned base volume (`x[5]`). It now uses Futures base volume (`k.v`) consistently.
+4. **REST order-book imbalance used incompatible units.** The endpoint returned absolute notional difference while the UI rendered it as a percentage. It now returns normalized percentage imbalance and separately exposes `imbalanceNotional`.
+5. **Generic market snapshot freshness was based on local receipt time.** This could label cached/old provider data as live. CoinGecko now requests `last_updated_at`, Binance uses `closeTime`, and CryptoCompare uses `LASTUPDATE`. Missing/invalid or implausibly future timestamps are stale; small provider clock skew (up to 30 seconds) is tolerated. Added deterministic freshness boundary tests.
+6. **Stale generic market snapshots still counted as valid in the intelligence loop.** The market quality factor and top-level `dataValid` now require all returned reference snapshots to be fresh.
+7. **Signal/forecast/trade-plan helpers could substitute Spot price when Futures price was missing.** The signal and forecast engines now require Futures price and Futures candle history; intelligence memory, forecast snapshots and blocked-plan reference entries no longer substitute Spot price. Spot remains a separately labelled reference source.
+
+#### Validation status
+
+- Web CI run [49596657125](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49596657125) for source head `62753b3510dfc8168b207cacec02dfde02bc84ef`: npm install and test suite passed; typecheck was running at the time of this note.
+- Android validation run [49596681672](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49596681672) for the same source head: source/resource verification and Gradle setup passed; Debug/Release APK build was running.
+- Previous web CI run [49596373941](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49596373941) passed for earlier head `dc9f33a`, before the chart and Futures-only signal changes.
+- These changes are code-reviewed and CI-pending; do not treat them as production-verified or real-exchange-tested.
+
+No merge, production deployment, Testnet order, LIVE order or release publication was performed.
