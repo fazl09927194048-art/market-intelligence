@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseFuturesDepthHeartbeat } from '../lib/dro-futures-depth-store';
+import { parseFuturesDepthHeartbeat, validatePersistedFuturesDepthLevels } from '../lib/dro-futures-depth-store';
 
 const now = 1_800_000_000_000;
 const payload = (overrides: Record<string, unknown> = {}) => ({
@@ -64,4 +64,32 @@ test('rejects symbols outside the configured worker allowlist and duplicate symb
   const duplicate = payload() as any;
   duplicate.books.push({ ...duplicate.books[0] });
   assert.throws(() => parseFuturesDepthHeartbeat(duplicate, now), /duplicated/i);
+});
+
+
+test('persisted depth validation rejects corrupted or crossed database levels', () => {
+  const valid = validatePersistedFuturesDepthLevels(
+    [{ price: 99, quantity: 1 }, { price: 98, quantity: 2 }],
+    [{ price: 101, quantity: 1 }, { price: 102, quantity: 2 }],
+  );
+  assert.equal(valid.valid, true);
+  assert.equal(valid.bids.length, 2);
+
+  const crossed = validatePersistedFuturesDepthLevels(
+    [{ price: 102, quantity: 1 }], [{ price: 101, quantity: 1 }],
+  );
+  assert.equal(crossed.valid, false);
+  assert.equal(crossed.bids.length, 0);
+
+  const unordered = validatePersistedFuturesDepthLevels(
+    [{ price: 98, quantity: 1 }, { price: 99, quantity: 1 }],
+    [{ price: 101, quantity: 1 }],
+  );
+  assert.equal(unordered.valid, false);
+
+  const malformed = validatePersistedFuturesDepthLevels(
+    '[{"price":"NaN","quantity":1}]', 'not-json',
+  );
+  assert.equal(malformed.valid, false);
+  assert.deepEqual(malformed.asks, []);
 });
