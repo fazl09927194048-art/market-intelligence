@@ -1,6 +1,6 @@
 import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
-import {convertFillsToQuoteFees,splitTradingSymbol} from '@/lib/trade-fees';
+import {convertFillsToQuoteFees,splitTradingSymbol,calculateEntryFeeAllocation,calculateUnallocatedEntryFees} from '@/lib/trade-fees';
 import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity} from '@/lib/exchange/lifecycle-state';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
@@ -104,6 +104,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
     // Close orders are linked to their parent position. Apply only the newly filled
     // quantity so repeated reconciliation cannot double-count partial closes.
     if(row.parent_trade_id){
+     await db().query("UPDATE trades SET fees_complete=COALESCE(entry_fees_complete,false) AND $2,updated_at=now() WHERE id=$1 AND user_id=$3",[row.parent_trade_id,Boolean(feeAccounting.complete),userId]);
      const priorFilled=num(row.filled_quantity)??0;
      const deltaFilled=Math.max(0,executed-priorFilled);
      if(deltaFilled>0){
@@ -139,7 +140,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
         : 0;
        const entryFeeTotal=num(p.fees)??0;
        const priorEntryFeesAllocated=num(p.fees_allocated)??0;
-       const entryFeeAllocation=originalQty>0?Math.min(Math.max(0,entryFeeTotal-priorEntryFeesAllocated),entryFeeTotal*deltaFilled/originalQty):0;
+       const entryFeeAllocation=calculateEntryFeeAllocation(entryFeeTotal,priorEntryFeesAllocated,deltaFilled,positionBasis);
        const netRealizedDelta=grossRealizedDelta-entryFeeAllocation-feeDelta;
        const nextRealized=priorRealized+netRealizedDelta;
        await db().query("UPDATE trades SET filled_quantity=GREATEST(COALESCE(filled_quantity,0),$1),closed_quantity=$2,remaining_quantity=$3,realized_pnl=$4,fees_allocated=COALESCE(fees_allocated,0)+$8,fees_complete=entry_fees_complete AND $9,unrealized_pnl=CASE WHEN $5<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$6,closed_at=CASE WHEN $6='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$7",[positionBasis,nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id,entryFeeAllocation,Boolean(feeAccounting.complete)]);
@@ -228,12 +229,19 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    }
   }
  }catch(e){errors.push('protection-sync:'+ (e instanceof Error?e.message:'query failed'));}
+ const readyToFinalize=await db().query("SELECT t.id FROM trades t WHERE t.user_id=$1 AND t.exchange_id=$2 AND t.state='CLOSED' AND (UPPER(t.execution_mode)='PAPER' OR t.fees_complete=true) AND NOT EXISTS (SELECT 1 FROM trade_outcomes o WHERE o.trade_id=t.id) ORDER BY t.closed_at ASC LIMIT 100",[userId,exchangeId]);
+ for(const row of readyToFinalize.rows){try{await finalizeTradeOutcome(userId,String(row.id));}catch(e){errors.push('outcome-finalization:'+String(row.id)+':'+(e instanceof Error?e.message:'failed'));}}
  return{checked:rows.rows.length,updated,events,open,terminal,errors,checkedAt:new Date().toISOString()};
 }
 
 export async function finalizeTradeOutcome(userId:string,tradeId:string){
  await ensureExchangeSchema();
- const r=await db().query('SELECT * FROM trades WHERE id=$1 AND user_id=$2',[tradeId,userId]); const t=r.rows[0]; if(!t||String(t.state)!=='CLOSED'||(String(t.execution_mode||'').toUpperCase()!=='PAPER'&&!Boolean(t.fees_complete))) return false;
+ const r=await db().query('SELECT * FROM trades WHERE id=$1 AND user_id=$2',[tradeId,userId]); let t=r.rows[0]; if(!t||String(t.state)!=='CLOSED'||(String(t.execution_mode||'').toUpperCase()!=='PAPER'&&!Boolean(t.fees_complete))) return false;
+ const unallocatedEntryFees=calculateUnallocatedEntryFees(num(t.fees)??0,num(t.fees_allocated)??0,Boolean(t.entry_fees_complete));
+ if(unallocatedEntryFees>0){
+  await db().query("UPDATE trades SET realized_pnl=COALESCE(realized_pnl,0)-$2,fees_allocated=COALESCE(fees_allocated,0)+$2,updated_at=now() WHERE id=$1 AND user_id=$3 AND state='CLOSED' AND entry_fees_complete=true",[tradeId,unallocatedEntryFees,userId]);
+  const refreshed=await db().query('SELECT * FROM trades WHERE id=$1 AND user_id=$2',[tradeId,userId]);t=refreshed.rows[0];
+ }
  const pnl=num(t.realized_pnl)??num(t.unrealized_pnl)??0; const start=new Date(t.created_at).getTime(); const end=new Date(t.closed_at||new Date()).getTime();
  await db().query(`INSERT INTO trade_outcomes(trade_id,prediction,execution,pnl,mfe,mae,duration_seconds,exit_reason,thesis_validity,prediction_at,outcome_at,strategy_version)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),$11) ON CONFLICT(trade_id) DO UPDATE SET pnl=EXCLUDED.pnl,mfe=EXCLUDED.mfe,mae=EXCLUDED.mae,duration_seconds=EXCLUDED.duration_seconds,exit_reason=EXCLUDED.exit_reason,thesis_validity=EXCLUDED.thesis_validity,outcome_at=now()`,
