@@ -436,3 +436,18 @@ Additional corrections after the prior audit note:
 The validation concurrency groups intentionally cancel superseded runs when new commits arrive. On source head `58b98eeb`, web tests, typecheck and strategy benchmark all passed before the run was superseded during production build; Android SDK/resource verification passed before its APK build was superseded. These are partial checks, not a successful final CI result. A new run for the latest source head is required before calling the branch green.
 
 No production deployment, merge, Testnet order, LIVE order or release publication was performed.
+
+
+### Prediction learning correctness audit — 2026-12-15 21:42 UTC+03:30
+
+A further audit of persistent learning found a high-impact label-timing and venue-integrity defect:
+
+1. **Predictions were evaluated after a fixed 15 minutes regardless of their declared horizon.** The due query now waits until `created_at + horizon_minutes` (legacy rows without a horizon use a documented 15-minute default).
+2. **Learning labels used only the current price, not the price path during the forecast horizon.** The evaluator now fetches historical, closed Binance USD-M Futures candles from the prediction start through the completed horizon. Spot fallback has been removed.
+3. **Target/stop ordering is unknown when both levels fall within the same OHLC candle.** Added a pure outcome evaluator that returns NEUTRAL/AMBIGUOUS in this case rather than guessing which level was hit first.
+4. **Incomplete or gapped history is not used to label a prediction.** The evaluator requires a complete contiguous closed-candle path through the horizon; unavailable history is skipped rather than treated as a loss/win.
+5. Added unit tests for first target touch, first stop touch, same-candle ambiguity, horizon-close direction, flat movement and candle gaps.
+
+Also added rate limiting to the DRO evaluation/evolution/learning/status routes, bounded evolution/learning payloads, and changed prediction evaluation to a small batch to limit exchange/API load.
+
+This materially improves learning-label integrity but still needs CI validation and a controlled historical-data test before production use.
