@@ -1,7 +1,7 @@
 export type ReconciliationOrderLookup = {
   requestedClientOrderId: string;
   order: Record<string, unknown> | null;
-  lookup: 'FOUND' | 'UNAVAILABLE_OR_NOT_FOUND';
+  lookup: 'FOUND' | 'NOT_FOUND' | 'UNAVAILABLE';
 };
 
 export type ReconciliationAssessmentInput = {
