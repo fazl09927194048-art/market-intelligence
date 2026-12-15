@@ -75,11 +75,13 @@ export type VariantWalkForwardReport = {
   source: { sourceId: string; symbol: string; interval: string; candleCount: number };
   partitions: { trainCandles: number; validationCandles: number; testCandles: number; purgedTrainSignals: number; purgedValidationSignals: number };
   execution: { entry: 'NEXT_CANDLE_OPEN'; ambiguousIntrabar: 'STOP_FIRST'; horizonBars: number; feeBpsPerSide: number; slippageBpsPerSide: number; stopAtrMultiple: number };
-  policy: { totalVariants: number; validationOnlySelection: true; testSetReportingOnly: true; minimumValidationSamples: number; maximumDrawdownPct: number; confidenceZScore: number; multipleComparisonCorrection: 'BONFERRONI_512_VARIANTS' };
+  policy: { totalVariants: number; distinctFamilies: number; familyAdjustedRanking: true; validationOnlySelection: true; testSetReportingOnly: true; minimumValidationSamples: number; maximumDrawdownPct: number; confidenceZScore: number; multipleComparisonCorrection: 'BONFERRONI_512_VARIANTS' };
   status: 'FUNDING_COVERAGE_INCOMPLETE' | 'NO_VALIDATED_VARIANT';
   funding: { eventsLoaded: number; coveredTradeCount: number; uncoveredTradeCount: number; coverageComplete: boolean };
   selected: null;
   researchLeader: VariantWalkForwardRow | null;
+  /** Best validation-qualified parameter variant per family; diagnostic only, never a live selection. */
+  familyLeaders: VariantWalkForwardRow[];
   results: VariantWalkForwardRow[];
   warnings: string[];
 };
@@ -362,6 +364,26 @@ function evaluateBlueprint(input: {
     purgedTrainSignals, purgedValidationSignals };
 }
 
+/**
+ * Prevent the 32 parameter variants in one archetype from masquerading as
+ * independent strategy confirmations. Only one validation-qualified leader
+ * per family is exposed; TEST metrics are deliberately ignored.
+ */
+export function rankVariantFamilyLeaders(results: VariantWalkForwardRow[]): VariantWalkForwardRow[] {
+  const leaders = new Map<StrategyLibraryFamily, VariantWalkForwardRow>();
+  for (const row of results) {
+    if (row.researchScore === null || !Number.isFinite(row.researchScore) ||
+        !row.fundingCoverageComplete || row.status !== 'RESEARCH_ONLY') continue;
+    const previous = leaders.get(row.family);
+    if (!previous || (row.researchScore ?? -Infinity) > (previous.researchScore ?? -Infinity) ||
+        (row.researchScore === previous.researchScore && row.strategyId.localeCompare(previous.strategyId) < 0)) {
+      leaders.set(row.family, row);
+    }
+  }
+  return [...leaders.values()].sort((a, b) =>
+    (b.researchScore ?? -Infinity) - (a.researchScore ?? -Infinity) || a.family.localeCompare(b.family));
+}
+
 export function runStrategyVariantWalkForward(input: {
   candles: VariantCandle[];
   config: VariantWalkForwardConfig;
@@ -422,7 +444,7 @@ export function runStrategyVariantWalkForward(input: {
     },
     execution: { entry: 'NEXT_CANDLE_OPEN', ambiguousIntrabar: 'STOP_FIRST', horizonBars: horizon,
       feeBpsPerSide: fee, slippageBpsPerSide: slippage, stopAtrMultiple },
-    policy: { totalVariants: DRO_STRATEGY_LIBRARY.length, validationOnlySelection: true, testSetReportingOnly: true,
+    policy: { totalVariants: DRO_STRATEGY_LIBRARY.length, distinctFamilies: new Set(DRO_STRATEGY_LIBRARY.map(row => row.family)).size, familyAdjustedRanking: true, validationOnlySelection: true, testSetReportingOnly: true,
       minimumValidationSamples: minimumSamples, maximumDrawdownPct, confidenceZScore: MULTIPLE_TEST_Z,
       multipleComparisonCorrection: 'BONFERRONI_512_VARIANTS' },
     status: results.some(row => row.trades.length > 0 && !row.fundingCoverageComplete) ? 'FUNDING_COVERAGE_INCOMPLETE' : 'NO_VALIDATED_VARIANT',
@@ -434,6 +456,7 @@ export function runStrategyVariantWalkForward(input: {
     },
     selected: null,
     researchLeader,
+    familyLeaders: rankVariantFamilyLeaders(results),
     results: [...researchRanked, ...results.filter(x => x.researchScore === null).sort((a,b) => a.strategyId.localeCompare(b.strategyId))],
     warnings: [
       'TRAIN metrics are diagnostic only; VALIDATION alone determines selection.',
