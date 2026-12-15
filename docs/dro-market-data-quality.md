@@ -75,3 +75,15 @@ Stage 3 code and CI coverage for synchronized Futures depth are complete. The re
 - Preflight always returns `executionAllowed: false`; it cannot create, authorize or submit an order. It is a certification report, not a Testnet order execution.
 - Added a pure order-filter validator for Stage 4: MARKET uses `MARKET_LOT_SIZE`, LIMIT uses `LOT_SIZE`, and both validate min/max quantity, step alignment, minimum notional, and—where applicable—price tick/min/max. Market orders require a trustworthy reference price before notional can be certified. This validator is not yet wired to any live submission path.
 - Next Stage 4 work: add an isolated, idempotent Testnet-only order harness; verify entry acknowledgements and partial fills; submit exchange-active stop/target protection; verify protection from exchange open orders; test partial close, fees, cancellation and restart reconciliation. Keep autonomous LIVE execution blocked until the full sequence is proven.
+
+
+## Stage 4 — isolated Testnet order certification
+
+- A separate POST /api/trading/testnet-certify endpoint is guarded by DRO_TESTNET_ORDER_HARNESS_ENABLED=true; it is disabled by default and is not the normal trading route.
+- The endpoint accepts only an explicitly configured Binance USD-M Futures TESTNET connection, requires a successful read-only preflight and verified ONE_WAY position mode, and caps each certification entry at 100 USDT notional.
+- Idempotency reservations use the existing unique (user_id, idempotency_key) key in trade_commands; deterministic exchange client order IDs prevent blind duplicate submissions after ambiguous network failures.
+- The harness verifies exchange acknowledgement, cancels an unfilled entry remainder before protecting a partial fill, and requires both exchange-active STOP_MARKET and TAKE_PROFIT_MARKET close-position orders to appear in the exchange open-order list.
+- Missing acknowledgements, unconfirmed cancellation, missing protection, and ambiguous submissions return reconciliation or unprotected states. They are never represented as successful protection.
+- Trigger prices are checked against exchange PRICE_FILTER tick and bounds, and are rechecked against the actual average fill. Hedge mode is currently rejected; the harness supports only verified ONE_WAY mode.
+- Unit tests use mocked exchange adapters. They do not submit real or Testnet orders. The endpoint remains disabled until an operator deliberately enables the server flag and deploys this branch.
+- This is a certification harness, not permission to enable autonomous LIVE trading. The existing live-entry block remains in place.
