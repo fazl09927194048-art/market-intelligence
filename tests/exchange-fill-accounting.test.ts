@@ -29,6 +29,7 @@ test('does not combine different commission assets into a fake quote-currency fe
 test('marks malformed, duplicate and empty fills incomplete', () => {
   const malformed = aggregateBinanceFills([{ id: 1, qty: '-1', price: '2', commission: '0', commissionAsset: 'USDT' }]);
   assert.equal(malformed.complete, false);
+  assert.equal(malformed.fillCount, 0);
   const duplicate = aggregateBinanceFills([
     { id: 1, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
     { id: 1, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
