@@ -17,8 +17,8 @@ export function lifecycleState(orderStatus:string,tradeState:string,executed:num
  if(!isCloseOrder&&tradeState==='CLOSED')return 'CLOSED';
  if(isCloseOrder){
   if(s==='FILLED')return 'CLOSED';
-  if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return 'PARTIALLY_FILLED';
   if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(s))return s;
+  if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return 'PARTIALLY_FILLED';
   return tradeState==='CLOSING'||tradeState==='PARTIALLY_FILLED'?'CLOSING':s==='ACKNOWLEDGED'?'CLOSING':tradeState||'UNKNOWN';
  }
  if(s==='FILLED'){if(['CLOSING','PROTECTION_PENDING','PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;return 'FILLED';}
