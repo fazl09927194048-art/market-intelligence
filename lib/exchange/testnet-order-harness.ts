@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { validateFuturesOrderFilters } from './order-filters';
+import { validateFuturesOrderFilters, validateFuturesTriggerPrice } from './order-filters';
 
 type JsonRecord = Record<string, unknown>;
 type EntryStatus = 'NEW' | 'PARTIALLY_FILLED' | 'FILLED' | 'CANCELED' | 'REJECTED' | 'EXPIRED';
@@ -113,6 +113,11 @@ export async function runTestnetOrderHarness(input: TestnetHarnessInput, deps: {
   if (long ? !(stop < basis && target > basis) : !(stop > basis && target < basis)) {
     throw new Error('Stop and target must be on the correct sides of the entry reference price.');
   }
+  const stopFilter = validateFuturesTriggerPrice(input.market, stop);
+  const targetFilter = validateFuturesTriggerPrice(input.market, target);
+  if (!stopFilter.valid || !targetFilter.valid) {
+    throw new Error([...stopFilter.blockers, ...targetFilter.blockers].join(' '));
+  }
 
   const reserved = await deps.reserveIdempotency(input.idempotencyKey, ids);
   if (!reserved) {
@@ -189,6 +194,9 @@ export async function runTestnetOrderHarness(input: TestnetHarnessInput, deps: {
   }
 
   const averagePrice = positive(entry.avgPrice) ?? basis;
+  if (long ? !(stop < averagePrice && target > averagePrice) : !(stop > averagePrice && target < averagePrice)) {
+    return emit({ state: 'UNPROTECTED_POSITION', symbol, clientOrderIds: ids, exchangeOrderIds: { entry: entryOrderId }, executedQuantity, averagePrice, reason: 'Actual fill average crossed a configured protection level; manual reconciliation is required.' });
+  }
   const exitSide = long ? 'SELL' : 'BUY';
   const protectionBase: JsonRecord = {
     symbol, side: exitSide, closePosition: true, workingType: 'MARK_PRICE',
