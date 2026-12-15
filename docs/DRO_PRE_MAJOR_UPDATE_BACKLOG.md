@@ -9,6 +9,30 @@ Production commit: `f719ca27b9fc2d6b3a4fe3065c47f51491ba5606`
 
 This is a pre-release inventory, not a declaration that all items are implemented or production-ready. Preserve existing behavior; do not delete or replace features with mock behavior. Production deploy, PR merge, live-trading enablement and paid infrastructure remain separate explicit approvals.
 
+## Superseding verification addendum — 2026-12-15 19:18 UTC+03:30
+
+This addendum supersedes older status statements below where they conflict with the current branch state.
+
+- Current integration head: `01d55383f5f9d8936c193406022e098ee4395427`.
+- Latest CI for this exact head: successful; the PR-triggered run completed with its `build` job successful. Run: https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49565083165.
+- PR #5 remains open, Draft, and unmerged. No production deploy or exchange order was performed.
+- PR #5 currently changes 195 files. Relative to `main`, the branch is diverged: 780 commits ahead and 19 behind at audit time. A fresh merge-base/conflict review is mandatory before release integration.
+- PR #2 and PR #3 remain open and unmerged. PR #5 overlaps PR #2 in six files (Android Gradle, accessibility service, WebRTC service, phone-control WebRTC API, phone-control page, phone-control library) and overlaps PR #3 in twelve files (Android Gradle/accessibility plus trading order/close, watchlist, app shell/CSS, exchange adapter, market, shared watchlist, trade command and lifecycle). PR #2 and PR #3 also overlap each other in Android Gradle and the accessibility service. These must be reconciled deliberately; do not merge by assuming PR #5 contains their latest changes.
+- Stage 4 implementation is code- and CI-complete for the isolated Binance USD-M Futures Testnet path, including the latest flat-symbol gate, exact stop/target trigger verification, MARK_PRICE working type, paginated fill checks, partial-close accounting, restart inspection, and bounded request bodies. Operational Testnet sign-off is still outstanding; all exchange tests so far use mocks.
+- The current published release still contains only `dro-extension.zip` and `SHA256SUMS.txt`; it does not contain the APK referenced by Settings. The APK download link is therefore not release-verified and must be fixed only after a real APK is built, signed, installed and published.
+- Settings audit remains open. The analysis preferences are persisted and consumed, but tracked-symbol input, trading-profile selectors, several security/diagnostic toggles and diagnostic actions are currently presentation-only or inert. They must be wired to real backend behavior or explicitly labeled informational/disabled; no fake success state should remain.
+- Render production remains on `feature/dro-chat-workspace`; the integration branch has not been deployed. The Futures depth collector worker is code/CI-tested but not provisioned or running because Render previously rejected paid resource creation pending billing setup. No live heartbeat has been verified.
+
+### Updated pre-update execution order
+1. Reconcile integration with the 19-commit mainline divergence and review the full merge candidate; preserve PR #2/#3 changes in overlapping Android, phone-control, trading and watchlist files.
+2. Finish Settings consumer audit and remove/disable inert controls; verify the APK release asset before exposing its download link.
+3. Run browser/API end-to-end checks on the exact candidate (Persian/English, chat continuity, provider-free and vision modes, chart upload/Deep Scan, Settings persistence, mobile upload/camera, watchlist, phone-control pairing).
+4. Verify production DB schema/migration compatibility, environment-variable presence by key name only, backup and rollback plan.
+5. Complete supervised Binance Testnet certification and record exchange-side evidence; keep the harness disabled outside the supervised session and keep LIVE trading blocked.
+6. Provision the depth worker only after Render billing is resolved and explicit cost approval is reconfirmed; then verify heartbeat, sequence-gap recovery and ingestion in the database.
+7. Build/sign/install/publish the Android APK and validate the actual release link.
+8. Run final CI on the exact merge candidate. Merge and production deployment remain separate explicit approvals.
+
 ## Verified release facts
 
 - PR #5 (`integration/dro-site-completion` → `main`) is open and Draft; not merged.
