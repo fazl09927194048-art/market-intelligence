@@ -57,6 +57,65 @@ export type AdvancedMarketData = {
   fetchedAt: string;
 };
 
+
+export type SynchronizedFuturesDepth = {
+  symbol: string;
+  healthy: boolean;
+  status: string;
+  lastUpdateId: number | null;
+  lastReceivedAtMs: number | null;
+  bids: OrderBookLevel[];
+  asks: OrderBookLevel[];
+};
+
+export function applySynchronizedFuturesDepth(
+  data: AdvancedMarketData,
+  depth: SynchronizedFuturesDepth | null,
+  nowMs = Date.now(),
+): AdvancedMarketData {
+  if (!depth || !depth.healthy || depth.status !== 'synchronized' ||
+      depth.symbol.trim().toUpperCase() !== data.symbol.trim().toUpperCase() ||
+      !Number.isSafeInteger(depth.lastUpdateId) ||
+      !Number.isSafeInteger(depth.lastReceivedAtMs) ||
+      (depth.lastReceivedAtMs as number) <= 0 ||
+      nowMs < (depth.lastReceivedAtMs as number) ||
+      nowMs - (depth.lastReceivedAtMs as number) > 5_000 ||
+      !Array.isArray(depth.bids) || !Array.isArray(depth.asks) ||
+      !depth.bids.length || !depth.asks.length) return data;
+
+  const bids = depth.bids.map(level => ({ price: level.price, quantity: level.quantity }));
+  const asks = depth.asks.map(level => ({ price: level.price, quantity: level.quantity }));
+  const validSide = (levels: OrderBookLevel[], bid: boolean) => levels.every((level, index) =>
+    Number.isFinite(level.price) && level.price > 0 &&
+    Number.isFinite(level.quantity) && level.quantity > 0 &&
+    (index === 0 || (bid ? levels[index - 1].price >= level.price : levels[index - 1].price <= level.price))
+  );
+  if (!validSide(bids, true) || !validSide(asks, false) || bids[0].price >= asks[0].price) return data;
+
+  const bidNotional = bids.reduce((sum, level) => sum + level.price * level.quantity, 0);
+  const askNotional = asks.reduce((sum, level) => sum + level.price * level.quantity, 0);
+  const totalNotional = bidNotional + askNotional;
+  const spreadPct = ((asks[0].price - bids[0].price) / bids[0].price) * 100;
+  const orderBookImbalance = totalNotional > 0 ? (bidNotional - askNotional) / totalNotional : null;
+  if (!Number.isFinite(spreadPct) || spreadPct < 0 ||
+      (orderBookImbalance !== null && !Number.isFinite(orderBookImbalance))) return data;
+
+  return {
+    ...data,
+    futures: {
+      ...data.futures,
+      orderBook: { bids, asks, lastUpdateId: depth.lastUpdateId },
+    },
+    microstructure: {
+      ...data.microstructure,
+      spreadPct,
+      orderBookImbalance,
+    },
+    sourceHealth: { ...data.sourceHealth, 'Binance Futures Depth Stream': 'healthy' },
+    warnings: data.warnings.filter(warning => !warning.includes('Futures depth stream')),
+  };
+}
+
 /** Keep Futures microstructure isolated: Spot is exposed separately and is never silently substituted. */
 export function selectPrimaryMicrostructure(data: Pick<AdvancedMarketData, 'spot' | 'futures'>) {
   const orderBook = data.futures.orderBook;
