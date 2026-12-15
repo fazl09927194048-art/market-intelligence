@@ -229,7 +229,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    }
   }
  }catch(e){errors.push('protection-sync:'+ (e instanceof Error?e.message:'query failed'));}
- const readyToFinalize=await db().query("SELECT t.id FROM trades t WHERE t.user_id=$1 AND t.exchange_id=$2 AND t.state='CLOSED' AND (UPPER(t.execution_mode)='PAPER' OR t.fees_complete=true) AND NOT EXISTS (SELECT 1 FROM trade_outcomes o WHERE o.trade_id=t.id) ORDER BY t.closed_at ASC LIMIT 100",[userId,exchangeId]);
+ const readyToFinalize=await db().query("SELECT t.id FROM trades t WHERE t.user_id=$1 AND t.exchange_id=$2 AND t.parent_trade_id IS NULL AND t.state='CLOSED' AND (UPPER(t.execution_mode)='PAPER' OR t.fees_complete=true) AND NOT EXISTS (SELECT 1 FROM trade_outcomes o WHERE o.trade_id=t.id) ORDER BY t.closed_at ASC LIMIT 100",[userId,exchangeId]);
  for(const row of readyToFinalize.rows){try{await finalizeTradeOutcome(userId,String(row.id));}catch(e){errors.push('outcome-finalization:'+String(row.id)+':'+(e instanceof Error?e.message:'failed'));}}
  return{checked:rows.rows.length,updated,events,open,terminal,errors,checkedAt:new Date().toISOString()};
 }
