@@ -50,3 +50,14 @@ The derivatives service reads persisted OI, funding, liquidation, collector hear
 - A `recovery_required` status is persisted with empty levels and null sequence/receipt values. The API must never reinterpret this as a healthy or empty market.
 - The API endpoint is `POST /api/market/depth/ingest`; it requires the learning-write token, HMAC signature and `DATABASE_URL`. The authenticated read-only `GET /api/market/depth/ingest?symbol=BTCUSDT` reports persisted freshness and sequence health. Both endpoints are diagnostic persistence only and do not create orders or yet feed the live analysis router.
 - The worker is code-complete for CI validation but is not provisioned or running in Render. Production use requires an operator-created Background Worker, Node 22 runtime, private secrets and database connectivity. Do not add a Render worker or incur plan charges without explicit approval.
+
+
+### Futures depth consumption in analysis
+
+- The analysis cycle reads the latest persisted book only for symbols in `DRO_FUTURES_DEPTH_SYMBOLS`. It applies the local book only when the collector heartbeat, connection state, sequence synchronization and local receipt age all pass the store health checks.
+- The analysis adapter independently rechecks symbol identity, synchronization status, a maximum 5-second receipt age, sorted positive levels and a non-crossed spread before replacing the Futures order book.
+- When applied, the synchronized local book becomes the Futures order book used by technical analysis, the analyst brain and liquidity analysis. The spread and book-imbalance fields are recomputed from that local book; trade flow and liquidation fields remain sourced from their existing Futures feeds.
+- A separate `futures.orderbook` evidence record is emitted with the local receipt timestamp, sequence ID, top-of-book and aggregate displayed notional. Its evidence freshness budget is 5 seconds. The timestamp is local receipt time, not an exchange event timestamp.
+- Missing, stale, disconnected or recovering depth receives no valid depth evidence and applies a small analysis-quality penalty. It never becomes a neutral or healthy book.
+- Futures technical calculations now use Futures candles only. Spot candles and Spot order books are not substituted into Futures technical inputs. Spot remains an explicitly separate reference source.
+- This is analysis-only integration. It does not create, authorize or execute exchange orders. Since the Worker is not running on Render yet, persisted live depth may be absent and this path remains fail-closed.
