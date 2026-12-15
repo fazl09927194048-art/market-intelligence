@@ -1,0 +1,137 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { afterEach, test } from 'node:test';
+import adapter, { normalizeToobitSymbol, toobitContractSymbol } from '../lib/exchange/toobit';
+import type { ExchangeCredentials } from '../lib/exchange/types';
+
+const credentials: ExchangeCredentials = {
+  apiKey: 'toobit-test-key',
+  apiSecret: 'toobit-test-secret',
+  accountType: 'FUTURES',
+  environment: 'LIVE',
+};
+const originalFetch = globalThis.fetch;
+
+afterEach(() => { globalThis.fetch = originalFetch; });
+
+function mockFetch(handler: (url: URL, init?: RequestInit) => Response | Promise<Response>) {
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
+    handler(new URL(String(input)), init)) as typeof fetch;
+}
+function json(data: unknown) {
+  return new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } });
+}
+function expectedSignature(query: string) {
+  return crypto.createHmac('sha256', credentials.apiSecret).update(query).digest('hex');
+}
+
+test('normalizes UI symbols to Toobit USDT-M swap symbols without changing contract identity', () => {
+  assert.equal(toobitContractSymbol('BTCUSDT'), 'BTC-SWAP-USDT');
+  assert.equal(toobitContractSymbol('BTC-SWAP-USDT'), 'BTC-SWAP-USDT');
+  assert.equal(normalizeToobitSymbol('BTC-SWAP-USDT'), 'BTCUSDT');
+  assert.throws(() => toobitContractSymbol('BTCUSD'), /Invalid Toobit/);
+});
+
+test('rejects Spot and Testnet before any network request', async () => {
+  let called = false;
+  mockFetch(() => { called = true; return json({}); });
+  await assert.rejects(adapter.getBalance({ ...credentials, accountType: 'SPOT' }), /USDT-M Futures/);
+  await assert.rejects(adapter.getBalance({ ...credentials, environment: 'TESTNET' }), /LIVE read-only/);
+  assert.equal(called, false);
+});
+
+test('Toobit account connection is explicitly read-only and signs account requests', async () => {
+  const calls: URL[] = [];
+  let balanceHeaders: Headers | undefined;
+  mockFetch((url, init) => {
+    calls.push(url);
+    if (url.pathname === '/api/v1/time') return json({ serverTime: 123 });
+    balanceHeaders = new Headers(init?.headers);
+    return json({ code: 200, data: [{ coin: 'USDT', balance: '100', availableBalance: '90' }] });
+  });
+  const result = await adapter.testConnection(credentials);
+  assert.equal(result.ok, true);
+  assert.equal(result.permissions?.accountRead, true);
+  assert.equal(result.permissions?.marketData, true);
+  assert.equal(result.permissions?.trading, false);
+  assert.equal(result.permissions?.withdrawals, false);
+  assert.equal(calls.length, 2);
+  assert.equal(balanceHeaders?.get('X-BB-APIKEY'), credentials.apiKey);
+  const query = calls[1].search.slice(1);
+  const sentSignature = new URLSearchParams(query).get('signature');
+  const unsigned = query.replace(/&signature=[^&]+$/, '');
+  assert.equal(sentSignature, expectedSignature(unsigned));
+  assert.match(unsigned, /category=USDT/);
+});
+
+test('maps exchange contract metadata and preserves contract multiplier and native filters', async () => {
+  mockFetch(() => json({
+    timezone: 'UTC',
+    contracts: [{
+      symbol: 'BTC-SWAP-USDT',
+      status: 'TRADING',
+      quoteAsset: 'USDT',
+      inverse: false,
+      contractMultiplier: '0.001',
+      filters: [
+        { filterType: 'PRICE_FILTER', minPrice: '0.01', maxPrice: '1000000', tickSize: '0.1' },
+        { filterType: 'LOT_SIZE', minQty: '1', maxQty: '100000', stepSize: '1' },
+      ],
+    }],
+  }));
+  const markets = await adapter.getMarkets(credentials);
+  assert.equal(markets.symbols.length, 1);
+  assert.equal(markets.symbols[0].symbol, 'BTCUSDT');
+  assert.equal(markets.symbols[0].contractSymbol, 'BTC-SWAP-USDT');
+  assert.equal(markets.symbols[0].contractMultiplier, '0.001');
+  assert.equal(markets.symbols[0].filters[1].filterType, 'LOT_SIZE');
+  assert.equal(markets.symbols[0].filters.some((f: any) => f.filterType === 'MARKET_LOT_SIZE'), false);
+});
+
+test('normalizes Toobit positions into the shared Futures position shape', async () => {
+  mockFetch(() => json({ code: 200, data: [{
+    symbol: 'BTC-SWAP-USDT', side: 'SHORT', position: '3', available: '2',
+    avgPrice: '100', markPrice: '110', unrealizedPnL: '-30',
+  }] }));
+  const result = await adapter.getPositions(credentials);
+  assert.equal(result.exchange, 'toobit');
+  assert.equal(result.positions[0].symbol, 'BTCUSDT');
+  assert.equal(result.positions[0].positionAmt, -3);
+  assert.equal(result.positions[0].positionSide, 'SHORT');
+  assert.equal(result.positions[0].entryPrice, '100');
+  assert.equal(result.positions[0].markPrice, '110');
+  assert.equal(result.positions[0].unRealizedProfit, '-30');
+});
+
+test('retrieves paginated V2 user trades and filters fills by the requested order ID', async () => {
+  const requests: URL[] = [];
+  const firstPage = Array.from({ length: 1000 }, (_, index) => {
+    const id = String(1000 - index);
+    return {
+      id, orderId: id === '500' ? 'target-order' : 'other-order',
+      symbol: 'BTC-SWAP-USDT', qty: '2', price: '100',
+      commission: '0.01', commissionAsset: 'USDT', realizedPnl: '0',
+    };
+  });
+  mockFetch((url) => {
+    requests.push(url);
+    const cursor = url.searchParams.get('fromId');
+    return cursor === '1' ? json({ code: 200, data: [] }) : json({ code: 200, data: firstPage });
+  });
+  const result = await adapter.getOrderTrades(credentials, 'BTCUSDT', 'target-order');
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].pathname, '/api/v2/futures/user-trades');
+  assert.equal(requests[0].searchParams.get('symbol'), 'BTC-SWAP-USDT');
+  assert.equal(requests[1].searchParams.get('fromId'), '1');
+  assert.equal(result.complete, true);
+  assert.equal(result.rows.length, 1);
+  assert.equal(result.rows[0].id, '500');
+  assert.equal(result.rows[0].orderId, 'target-order');
+});
+
+test('fails closed when the shared engine requests Binance-only position mode or live order creation', async () => {
+  await assert.rejects(adapter.getPositionMode(credentials), /not represented by the shared Binance/);
+  await assert.rejects(adapter.createOrder(credentials, {
+    symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: 1, clientOrderId: 'dro-no-live-order',
+  }), /TOOBIT_LIVE_EXECUTION_DISABLED/);
+});
