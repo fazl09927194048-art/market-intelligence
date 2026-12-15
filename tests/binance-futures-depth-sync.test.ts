@@ -24,6 +24,7 @@ test('rejects malformed sequence IDs and invalid diff levels', () => {
   assert.throws(() => parseBinanceFuturesDepthEvent(event({ pu: -1 })));
   assert.throws(() => parseBinanceFuturesDepthEvent(event({ b: [['0', '1']] })));
   assert.throws(() => parseBinanceFuturesDepthEvent(event({ a: [['101', '-1']] })));
+  assert.throws(() => parseBinanceFuturesDepthEvent(event({ b: [['99', '']] })));
 });
 
 test('buffers stream events until snapshot and requires the bootstrap event to bridge it', () => {
