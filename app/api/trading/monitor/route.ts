@@ -24,7 +24,7 @@ export async function GET(req:NextRequest){
    const side=String(p.positionSide||'BOTH').toUpperCase()==='LONG'?'LONG':String(p.positionSide||'BOTH').toUpperCase()==='SHORT'?'SHORT':amount>0?'LONG':'SHORT';
    const priceMovePct=Number.isFinite(entry)&&entry>0&&Number.isFinite(mark)&&mark>0?((mark-entry)/entry)*(side==='LONG'?1:-1)*100:null;
    const alert=Number.isFinite(pnl)&&pnl>0?'PROFIT':Number.isFinite(pnl)&&pnl<0?'LOSS':'NORMAL';
-   return {symbol,side,positionSide:p.positionSide||'BOTH',quantity:Math.abs(amount),entryPrice:Number.isFinite(entry)?entry:null,markPrice:Number.isFinite(mark)?mark:null,unrealizedPnl:Number.isFinite(pnl)?pnl:null,priceMovePct,alert};
+   return {symbol,side,positionSide:p.positionSide||'BOTH',quantity:Math.abs(amount),quantityUnit:String(x.record.name).toLowerCase()==='toobit'?'CONTRACTS':'BASE_ASSET',entryPrice:Number.isFinite(entry)?entry:null,markPrice:Number.isFinite(mark)?mark:null,unrealizedPnl:Number.isFinite(pnl)?pnl:null,priceMovePct,alert};
   });
   return NextResponse.json({ok:true,hasPosition:true,symbol,positions,checkedAt:new Date().toISOString(),source:String(x.record.name).toUpperCase()+'_USDM_POSITION_RISK'},{headers:{'Cache-Control':'no-store'}});
  }catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Monitor failed'},{status:502,headers:{'Cache-Control':'no-store'}})}
