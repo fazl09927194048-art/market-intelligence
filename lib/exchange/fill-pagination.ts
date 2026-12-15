@@ -26,6 +26,7 @@ export async function fetchAllBinanceOrderFills(
   const seen = new Set<string>();
   let fromId: number | undefined;
   let pagesFetched = 0;
+  let lastSeenId: number | undefined;
 
   while (pagesFetched < maxPages) {
     let raw: unknown;
@@ -59,6 +60,10 @@ export async function fetchAllBinanceOrderFills(
         continue;
       }
       const key = String(id);
+      if (lastSeenId !== undefined && id <= lastSeenId) {
+        blockers.push(`Trade id ${key} is not strictly increasing across fill pages.`);
+        continue;
+      }
       if (seen.has(key)) {
         blockers.push(`Trade id ${key} was repeated across fill pages.`);
         continue;
@@ -66,6 +71,7 @@ export async function fetchAllBinanceOrderFills(
       seen.add(key);
       rows.push(item);
       lastId = id;
+      lastSeenId = id;
     }
 
     if (raw.length < pageLimit) {
