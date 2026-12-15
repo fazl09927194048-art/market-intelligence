@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {convertFillsToQuoteFees,splitTradingSymbol,calculateEntryFeeAllocation,calculateUnallocatedEntryFees} from '../lib/trade-fees';
+import {convertFillsToQuoteFees,splitTradingSymbol,calculateEntryFeeAllocation,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation} from '../lib/trade-fees';
 
 test('splits common Binance quote assets without guessing unsupported pairs',()=>{
  assert.deepEqual(splitTradingSymbol('BTCUSDT'),{baseAsset:'BTC',quoteAsset:'USDT'});
@@ -50,4 +50,11 @@ test('allocates entry fees against actual filled quantity, not original unfilled
 test('releases remaining entry fees only after fee accounting is complete',()=>{
  assert.equal(calculateUnallocatedEntryFees(1,0.4,false),0);
  assert.equal(calculateUnallocatedEntryFees(1,0.4,true),0.6);
+});
+
+
+test('recomputes cumulative entry-fee allocation as partial closes accumulate',()=>{
+ assert.equal(calculateTargetEntryFeeAllocation(1,0.4,1),0.4);
+ assert.equal(calculateTargetEntryFeeAllocation(1,0.7,1),0.7);
+ assert.equal(calculateTargetEntryFeeAllocation(1,2,1),1);
 });
