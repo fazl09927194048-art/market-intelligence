@@ -57,6 +57,7 @@ export async function POST(request: NextRequest) {
       startTime,
       endTime,
       now,
+      timeoutMs: 2_500,
     });
     const candles = history.candles.filter(candle =>
       candle.openTime >= createdAt && candle.closeTime <= horizonEnd,
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest) {
       target: row.target === null ? null : Number(row.target),
       stopLoss: row.stopLoss === null ? null : Number(row.stopLoss),
     });
-  }, 10);
+  }, 8);
 
   return NextResponse.json(
     { ok: true, service: 'DRO Evaluation Engine', result, evaluationBasis: 'CLOSED_USDM_FUTURES_CANDLES_AFTER_FULL_HORIZON' },
