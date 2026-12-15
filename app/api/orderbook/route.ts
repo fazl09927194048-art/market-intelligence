@@ -8,8 +8,10 @@ export async function GET(request: NextRequest) {
   const rate=consumeRateLimit(request,'market-orderbook',120);
   if(!rate.allowed)return NextResponse.json({error:'Too many requests. Please retry shortly.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
 
-  const symbol = (request.nextUrl.searchParams.get('symbol') || 'BTCUSDT').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const limit = Math.min(100, Math.max(20, Number(request.nextUrl.searchParams.get('limit') || 50)));
+  const rawSymbol = (request.nextUrl.searchParams.get('symbol') || 'BTCUSDT').toUpperCase();
+  const symbol = /^[A-Z0-9]{2,20}$/.test(rawSymbol) ? rawSymbol : 'BTCUSDT';
+  const parsedLimit = Number(request.nextUrl.searchParams.get('limit') || 50);
+  const limit = Math.min(100, Math.max(20, Number.isFinite(parsedLimit) ? Math.floor(parsedLimit) : 50));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
