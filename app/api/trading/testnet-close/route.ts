@@ -4,7 +4,7 @@ import { getSessionUserId } from '@/lib/exchange/session';
 import { getExchange, ensureExchangeSchema, db } from '@/lib/exchange/db';
 import { exchangeManager } from '@/lib/exchange/manager';
 import { buildFuturesReduceOnlyClosePlan } from '@/lib/exchange/reduce-only-close';
-import { aggregateBinanceFills } from '@/lib/exchange/fill-accounting';
+import { aggregateBinanceFills, matchesBinanceOrderExecution } from '@/lib/exchange/fill-accounting';
 import { consumeRateLimit, tooLarge } from '@/lib/request-guard';
 
 export const dynamic = 'force-dynamic';
@@ -156,14 +156,9 @@ export async function POST(request: NextRequest) {
     const tolerance = Math.max(1e-8, Math.abs(positionAmount) * 1e-6);
     const sameDirection = afterAmount !== null && (afterAmount === 0 || Math.sign(afterAmount) === Math.sign(positionAmount));
     const positionReconciled = actualMagnitude !== null && sameDirection && Math.abs(actualMagnitude - expectedMagnitude) <= tolerance;
-    const fillQuantityTolerance = Math.max(1e-10, expectedExecutedQuantity * 1e-8);
-    const fillPriceTolerance = expectedAveragePrice !== null && expectedAveragePrice > 0
-      ? Math.max(1e-8, expectedAveragePrice * 1e-8) : 0;
-    const accountingReconciled = accounting.complete &&
-      Math.abs(accounting.executedQuantity - expectedExecutedQuantity) <= fillQuantityTolerance &&
-      expectedAveragePrice !== null && expectedAveragePrice > 0 &&
-      accounting.averagePrice !== null &&
-      Math.abs(accounting.averagePrice - expectedAveragePrice) <= fillPriceTolerance;
+    const accountingReconciled = matchesBinanceOrderExecution(
+      accounting, expectedExecutedQuantity, expectedAveragePrice,
+    );
     const finalStatus = String(updatedOrder?.status || '').toUpperCase();
     const confirmed = ['FILLED', 'PARTIALLY_FILLED'].includes(finalStatus) &&
       positionReconciled && accountingReconciled;
