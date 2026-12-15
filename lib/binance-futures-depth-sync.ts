@@ -40,6 +40,7 @@ function parseChanges(value: unknown): OrderBookLevel[] | null {
   const levels: OrderBookLevel[] = [];
   for (const row of value) {
     if (!Array.isArray(row) || row.length < 2) return null;
+    if ((typeof row[0] === 'string' && !row[0].trim()) || (typeof row[1] === 'string' && !row[1].trim())) return null;
     const price = Number(row[0]);
     const quantity = Number(row[1]);
     if (!Number.isFinite(price) || price <= 0 || !Number.isFinite(quantity) || quantity < 0) return null;
@@ -151,7 +152,6 @@ export class BinanceFuturesDepthSynchronizer {
     this.asks.clear();
     this.buffer = [];
     this.reason = null;
-    this.lastReceivedAtMs = null;
     return this.view();
   }
 
