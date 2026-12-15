@@ -19,8 +19,9 @@ export async function POST(req:NextRequest){
    return NextResponse.json({ok:false,error:'Valid exchangeId, symbol and orderId or clientOrderId are required.'},{status:400});
   const x=await getExchange(userId,exchangeId);
   let current:any=null;
-  try{current=await exchangeManager.status(x.record.name,x.credentials,symbol,orderId,clientOrderId)}catch{}
+  try{current=await exchangeManager.status(x.record.name,x.credentials,symbol,orderId,clientOrderId)}catch{return NextResponse.json({ok:false,error:'Order details could not be verified; cancellation was blocked to preserve any active protection.'},{status:503,headers:{'Cache-Control':'no-store'}})}
   const type=String(current?.type||current?.origType||'').toUpperCase();
+  if(!current||!type)return NextResponse.json({ok:false,error:'Exchange order type could not be verified; cancellation was blocked.'},{status:503,headers:{'Cache-Control':'no-store'}});
   if(PROTECTION_TYPES.has(type)||current?.reduceOnly===true||String(current?.reduceOnly).toLowerCase()==='true'||current?.closePosition===true||String(current?.closePosition).toLowerCase()==='true')
    return NextResponse.json({ok:false,error:'Direct cancellation of a protective Futures order is blocked. Use the protection-management workflow so replacement protection is verified first.',protectionOrder:true},{status:409,headers:{'Cache-Control':'no-store'}});
   const result=await exchangeManager.cancel(x.record.name,x.credentials,symbol,orderId,clientOrderId);
