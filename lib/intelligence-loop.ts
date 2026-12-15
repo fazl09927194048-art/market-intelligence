@@ -212,7 +212,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
     openInterestChangeAvailable:strategyOpenInterestChangePct!==null,openInterestChangePct:strategyOpenInterestChangePct,
     liquidationFeedAvailable:advanced.sourceHealth['Binance Futures Liquidations']==='healthy',
     newsAvailable:newsImpact.sourceCount>0,breakingNews:newsImpact.level==='BREAKING',
-    multiTimeframeConflict:multiTimeFrame.conflict,scenarioDirection:strategyScenarioDirection,riskScore:Number(risk.score)||0,
+    multiTimeframeConflict:multiTimeFrame.conflict,scenarioDirection:strategyScenarioDirection,riskScore:typeof risk.score==='number'&&Number.isFinite(risk.score)?risk.score:Number.NaN,
   }});
   if(strategySelection.status!=='SELECTED')warnings.push('Adaptive strategy router abstained: '+strategySelection.abstentionReasons.join(' | '));
   else warnings.push('Adaptive strategy selected '+strategySelection.selected!.name+' ('+strategySelection.selected!.direction+'), fit '+strategySelection.selected!.fitScore+'/100. This is a context-fit score, not a win probability.');
