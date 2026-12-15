@@ -78,3 +78,13 @@ test('rejects protection orders with the wrong exit side or symbol',()=>{
  ]);
  assert.deepEqual(report.protection.issues[0].missing,['STOP','TAKE_PROFIT']);
 });
+
+test('does not count child close-order trades as independent positions',()=>{
+ const report=compareFuturesPositions([
+  {id:'parent',symbol:'BTCUSDT',side:'BUY',state:'MONITORING',remaining_quantity:0.6,filled_quantity:1,closed_quantity:0.4,original_quantity:1},
+  {id:'close-child',parent_trade_id:'parent',symbol:'BTCUSDT',side:'SELL',state:'FILLED',remaining_quantity:0,filled_quantity:0.4,closed_quantity:0,original_quantity:0.4}
+ ],[{symbol:'BTCUSDT',positionAmt:'0.6',positionSide:'BOTH'}]);
+ assert.equal(report.positions.length,1);
+ assert.equal(report.positions[0].status,'MATCHED');
+ assert.equal(report.positions[0].localQuantity,0.6);
+});
