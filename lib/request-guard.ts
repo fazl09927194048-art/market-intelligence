@@ -32,3 +32,54 @@ export function tooLarge(request:Request,maxBytes:number){
   const length=Number(request.headers.get('content-length'));
   return Number.isFinite(length)&&length>maxBytes;
 }
+
+export type BoundedJsonBody<T> =
+  | { ok: true; value: T }
+  | { ok: false; status: 400 | 413; error: string };
+
+/** Reads request JSON with an actual streaming byte cap, even without Content-Length. */
+export async function readBoundedJsonBody<T = unknown>(request: Request, maxBytes: number): Promise<BoundedJsonBody<T>> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw new Error('A positive safe request body limit is required.');
+  }
+  const declaredLength = request.headers.get('content-length');
+  if (declaredLength !== null) {
+    const parsedLength = Number(declaredLength);
+    if (!Number.isSafeInteger(parsedLength) || parsedLength < 0) {
+      return { ok: false, status: 400, error: 'Invalid Content-Length header.' };
+    }
+    if (parsedLength > maxBytes) {
+      return { ok: false, status: 413, error: 'Request body is too large.' };
+    }
+  }
+  if (!request.body) return { ok: false, status: 400, error: 'Request body is required.' };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, status: 413, error: 'Request body is too large.' };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, status: 400, error: 'Request body could not be read.' };
+  }
+  try {
+    const bytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const value = JSON.parse(new TextDecoder().decode(bytes)) as T;
+    return { ok: true, value };
+  } catch {
+    return { ok: false, status: 400, error: 'Request body must contain valid JSON.' };
+  }
+}
