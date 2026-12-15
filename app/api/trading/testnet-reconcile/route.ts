@@ -3,6 +3,7 @@ import { getSessionUserId } from '@/lib/exchange/session';
 import { getExchange, ensureExchangeSchema, db } from '@/lib/exchange/db';
 import { exchangeManager } from '@/lib/exchange/manager';
 import { consumeRateLimit } from '@/lib/request-guard';
+import { assessTestnetReconciliation } from '@/lib/exchange/testnet-reconciliation';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -111,46 +112,23 @@ export async function GET(request: NextRequest) {
       } catch { /* report inconclusive below */ }
 
       const foundOrders = observations.filter(item => item.lookup === 'FOUND');
-      const entrySide = String(observations[0]?.order?.side ?? '').toUpperCase();
-      const expectedExitSide = entrySide === 'BUY' ? 'SELL' : entrySide === 'SELL' ? 'BUY' : '';
-      const isProtection = (row: Record<string, unknown>, id: string, type: string) =>
-        clientId(row) === id &&
-        String(row.type ?? '').toUpperCase() === type &&
-        String(row.status ?? '').toUpperCase() === 'NEW' &&
-        String(row.side ?? '').toUpperCase() === expectedExitSide &&
-        String(row.positionSide ?? 'BOTH').toUpperCase() === 'BOTH' &&
-        (row.closePosition === true || String(row.closePosition).toLowerCase() === 'true');
-      const protections = command.intent === 'TESTNET_ORDER_HARNESS'
-        ? {
-            stopVisible: openOrdersAvailable && openOrders.some(row => isProtection(row, String(ids.stop ?? ''), 'STOP_MARKET')),
-            takeProfitVisible: openOrdersAvailable && openOrders.some(row => isProtection(row, String(ids.takeProfit ?? ''), 'TAKE_PROFIT_MARKET')),
-            expectedExitSide: expectedExitSide || null,
-          }
-        : null;
-      const positionAmount = position?.positionAmt === undefined ? 0 : Number(position.positionAmt);
-      const positionDirectionMatches = !Number.isFinite(positionAmount) || positionAmount === 0 || !entrySide
-        ? null
-        : entrySide === 'BUY' ? positionAmount > 0 : positionAmount < 0;
-      const conclusive = observations.every(item => item.lookup === 'FOUND') && openOrdersAvailable &&
-        positionsAvailable && Number.isFinite(positionAmount);
-      const livePosition = Number.isFinite(positionAmount) && positionAmount !== 0;
-      const protectionMissing = command.intent === 'TESTNET_ORDER_HARNESS' && livePosition &&
-        protections !== null && (!protections.stopVisible || !protections.takeProfitVisible);
-      const state = !conclusive ? 'RECONCILIATION_REQUIRED'
-        : positionDirectionMatches === false ? 'POSITION_SIDE_MISMATCH'
-        : protectionMissing ? 'UNPROTECTED_POSITION'
-        : 'OBSERVATIONS_COMPLETE_REVIEW_REQUIRED';
+      const assessment = assessTestnetReconciliation({
+        intent: command.intent,
+        clientOrderIds: { entry: String(ids.entry ?? ''), stop: String(ids.stop ?? ''), takeProfit: String(ids.takeProfit ?? '') },
+        observations,
+        openOrders,
+        openOrdersAvailable,
+        position,
+        positionsAvailable,
+      });
       reports.push({
         commandId: command.id, intent: command.intent, localState: command.status, symbol,
         exchangeEnvironment: 'TESTNET', orders: observations,
         openOrdersAvailable, openOrderCount: openOrdersAvailable ? openOrders.length : null,
-        protections, position: positionsAvailable ? {
-          amount: position?.positionAmt === undefined ? '0' : String(position.positionAmt),
-          entryPrice: position?.entryPrice === undefined ? null : String(position.entryPrice),
-          leverage: position?.leverage === undefined ? null : String(position.leverage),
-          directionMatchesEntry: positionDirectionMatches,
-        } : null,
-        state, conclusive, foundOrderLookups: foundOrders.length,
+        protections: assessment.protections,
+        position: positionsAvailable ? assessment.position : null,
+        entryFill: assessment.entryFill,
+        state: assessment.state, conclusive: assessment.conclusive, foundOrderLookups: foundOrders.length,
         note: 'Read-only inspection only. No order was submitted, canceled, or modified; local command state was not changed.',
       });
     }
