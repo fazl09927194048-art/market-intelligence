@@ -198,17 +198,12 @@ function cachedIndicator(
   period: number,
   index: number,
   compute: () => number | null,
+  capacity: number,
 ): number | null {
   let values = cache.get(period);
   if (!values) {
-    values = new Float64Array(index + 1);
+    values = new Float64Array(capacity);
     values.fill(Number.NaN);
-    cache.set(period, values);
-  } else if (values.length <= index) {
-    const expanded = new Float64Array(index + 1);
-    expanded.set(values);
-    expanded.fill(Number.NaN, values.length);
-    values = expanded;
     cache.set(period, values);
   }
   if (Number.isNaN(values[index])) {
@@ -219,19 +214,19 @@ function cachedIndicator(
 }
 
 function cachedEma(cache: IndicatorCache, closes: number[], period: number, index: number): number | null {
-  return cachedIndicator(cache.ema, period, index, () => ema(closes, period, index));
+  return cachedIndicator(cache.ema, period, index, () => ema(closes, period, index), cache.volumePrefix.length - 1);
 }
 function cachedRsi(cache: IndicatorCache, closes: number[], period: number, index: number): number | null {
-  return cachedIndicator(cache.rsi, period, index, () => rsi(closes, period, index));
+  return cachedIndicator(cache.rsi, period, index, () => rsi(closes, period, index), cache.volumePrefix.length - 1);
 }
 function cachedAtr(cache: IndicatorCache, candles: VariantCandle[], period: number, index: number): number | null {
-  return cachedIndicator(cache.atr, period, index, () => atr(candles, period, index));
+  return cachedIndicator(cache.atr, period, index, () => atr(candles, period, index), cache.volumePrefix.length - 1);
 }
 function cachedHighest(cache: IndicatorCache, candles: VariantCandle[], period: number, end: number): number {
-  return cachedIndicator(cache.highest, period, end, () => highest(candles, end - period + 1, end))!;
+  return cachedIndicator(cache.highest, period, end, () => highest(candles, end - period + 1, end), cache.volumePrefix.length - 1)!;
 }
 function cachedLowest(cache: IndicatorCache, candles: VariantCandle[], period: number, end: number): number {
-  return cachedIndicator(cache.lowest, period, end, () => lowest(candles, end - period + 1, end))!;
+  return cachedIndicator(cache.lowest, period, end, () => lowest(candles, end - period + 1, end), cache.volumePrefix.length - 1)!;
 }
 
 function signal(blueprint: StrategyBlueprint, candles: VariantCandle[], closes: number[], cache: IndicatorCache, index: number): 'LONG' | 'SHORT' | null {
