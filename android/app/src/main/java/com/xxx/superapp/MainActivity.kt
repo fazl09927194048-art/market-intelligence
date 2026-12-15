@@ -27,6 +27,7 @@ private const val SECURE_PREFS = "dro_secure"
 private const val TOKEN_KEY = "device_token"
 private const val TOKEN_AES_ALIAS = "dro_device_token_aes"
 private const val SIGNING_ALIAS = "dro_device_signing"
+private const val DEFAULT_DRO_SERVER = "https://market-intelligence-840b.onrender.com"
 
 fun secureDeviceToken(context: Context): String? {
     val packed = context.getSharedPreferences(SECURE_PREFS, Context.MODE_PRIVATE)
@@ -84,7 +85,8 @@ fun deviceSigningPublicKey(): String {
 class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private val prefs by lazy { getSharedPreferences("dro_control", Context.MODE_PRIVATE) }
-    private val serverUrl = "https://market-intelligence-840b.onrender.com"
+    private val serverUrl: String
+        get() = prefs.getString("server_url", DEFAULT_DRO_SERVER).orEmpty().trim().trimEnd('/')
     private val executor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -146,6 +148,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun pairDevice(code: String) {
         val clean = code.trim().uppercase()
+        if (!serverUrl.startsWith("https://")) {
+            Toast.makeText(this, "برای Pair امن، آدرس سرور باید HTTPS باشد.", Toast.LENGTH_LONG).show()
+            return
+        }
         if (clean.length < 6) { Toast.makeText(this, "Pairing code را وارد کن", Toast.LENGTH_SHORT).show(); return }
         status.text = "Pairing…"
         executor.execute {
@@ -194,6 +200,10 @@ class MainActivity : AppCompatActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 801 && resultCode == RESULT_OK && data != null) {
+            if (!serverUrl.startsWith("https://")) {
+                Toast.makeText(this, "برای اشتراک صفحه، آدرس سرور باید HTTPS باشد.", Toast.LENGTH_LONG).show()
+                return
+            }
             val intent = Intent(this, ScreenCaptureService::class.java).apply {
                 putExtra(ScreenCaptureService.EXTRA_RESULT_CODE, resultCode)
                 putExtra(ScreenCaptureService.EXTRA_DATA, data)
