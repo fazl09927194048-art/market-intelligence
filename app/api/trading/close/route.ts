@@ -8,7 +8,7 @@ import {ensureExchangeSchema,db} from '@/lib/exchange/db';
 import {createTradeForOrder,reconcileOrderLifecycle} from '@/lib/trade-lifecycle';
 
 export const dynamic='force-dynamic';
-function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return true;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
+function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return false;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
 
 function n(v:unknown){const x=Number(v);return Number.isFinite(x)?x:0}
 
