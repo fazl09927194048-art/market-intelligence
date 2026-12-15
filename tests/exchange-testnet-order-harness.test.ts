@@ -147,3 +147,22 @@ test('does not claim protection when the actual fill average crosses a configure
   assert.equal(result.state, 'UNPROTECTED_POSITION');
   assert.equal(mock.submitted.length, 1);
 });
+
+
+test('records a no-fill entry without attempting protection', async () => {
+  const mock = harnessAdapter('CANCELED', '0');
+  const result = await runTestnetOrderHarness(input(), {
+    adapter: mock.adapter, reserveIdempotency: async () => true, persist: async () => {},
+  });
+  assert.equal(result.state, 'ENTRY_NO_FILL');
+  assert.equal(mock.submitted.length, 1);
+});
+
+test('fails closed when exchange open orders do not confirm both protections', async () => {
+  const mock = harnessAdapter();
+  const adapter: TestnetHarnessAdapter = { ...mock.adapter, async getOpenOrders() { return []; } };
+  const result = await runTestnetOrderHarness(input(), {
+    adapter, reserveIdempotency: async () => true, persist: async () => {},
+  });
+  assert.equal(result.state, 'UNPROTECTED_POSITION');
+});
