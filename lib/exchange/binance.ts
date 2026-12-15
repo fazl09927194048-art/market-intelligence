@@ -61,7 +61,7 @@ const adapter: ExchangeAdapter = {
   async getOrderBook(c, s, l = 100) { return request(c, endpoint(c, '/api/v3/depth', '/fapi/v1/depth'), 'GET', { symbol: s.toUpperCase(), limit: l }); },
   async getOpenOrders(c, s) { return request(c, endpoint(c, '/api/v3/openOrders', '/fapi/v1/openOrders'), 'GET', { symbol: s?.toUpperCase() }, true); },
   async getOrderHistory(c, s, l = 50) { return request(c, endpoint(c, '/api/v3/allOrders', '/fapi/v1/allOrders'), 'GET', { symbol: s.toUpperCase(), limit: l }, true); },
-  async getPositions(c) {
+  async getPositionMode(c) {\n    if (c.accountType !== 'FUTURES') throw new Error('Position mode is available only for Futures accounts.');\n    return request(c, '/fapi/v1/positionSide/dual', 'GET', {}, true);\n  },\n  async getPositions(c) {
     if (c.accountType === 'FUTURES') return { accountType: c.accountType, positions: await request(c, '/fapi/v2/positionRisk', 'GET', {}, true) };
     return { accountType: c.accountType, positions: [], note: 'Spot positions are represented by asset balances.' };
   },
