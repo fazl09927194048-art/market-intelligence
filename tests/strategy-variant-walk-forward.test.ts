@@ -116,6 +116,38 @@ test('timeframe mismatch is rejected even when OHLCV candles are otherwise conti
   }),/timeframe boundary mismatch/);
 });
 
+test('five-minute candles pass only on exact UTC five-minute boundaries',()=>{
+  const candles:VariantCandle[]=[];
+  let price=100;
+  for(let i=0;i<180;i++){
+    const openTime=i*300_000;
+    const closeTime=openTime+300_000-1;
+    const open=price,close=open+0.2;
+    candles.push({openTime,closeTime,open,high:close+0.15,low:open-0.15,close,volume:100+(i%7)*3});
+    price=close;
+  }
+  const report=runStrategyVariantWalkForward({candles,config:{...config,interval:'5m'},now:2_000_000_000_000});
+  assert.equal(report.source.interval,'5m');
+  assert.equal(report.source.candleCount,180);
+});
+
+test('weekly candles align to UTC Monday boundaries rather than arbitrary seven-day offsets',()=>{
+  const candles:VariantCandle[]=[];
+  let price=100;
+  const monday=Date.UTC(2000,0,3);
+  for(let i=0;i<180;i++){
+    const openTime=monday+i*7*86_400_000;
+    const closeTime=openTime+7*86_400_000-1;
+    const open=price,close=open+0.2;
+    candles.push({openTime,closeTime,open,high:close+0.15,low:open-0.15,close,volume:100+(i%7)*3});
+    price=close;
+  }
+  const report=runStrategyVariantWalkForward({candles,config:{...config,interval:'1w'},now:2_000_000_000_000});
+  assert.equal(report.source.interval,'1w');
+  const shifted=candles.map((c)=>({...c,openTime:c.openTime+86_400_000,closeTime:c.closeTime+86_400_000}));
+  assert.throws(()=>runStrategyVariantWalkForward({candles:shifted,config:{...config,interval:'1w'},now:2_000_000_000_000}),/timeframe boundary mismatch/);
+});
+
 test('calendar-month candles require exact UTC month boundaries',()=>{
   const candles:VariantCandle[]=[];
   let price=100;
