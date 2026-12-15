@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUserId } from '@/lib/exchange/session';
 import { getExchange, ensureExchangeSchema, db } from '@/lib/exchange/db';
 import { exchangeManager } from '@/lib/exchange/manager';
-import { evaluateTestnetPreflight } from '@/lib/exchange/testnet-preflight';
+import { evaluateTestnetPreflight, evaluateTestnetSymbolFlatness } from '@/lib/exchange/testnet-preflight';
 import { runTestnetOrderHarness } from '@/lib/exchange/testnet-order-harness';
 import { consumeRateLimit, tooLarge } from '@/lib/request-guard';
 
@@ -79,6 +79,27 @@ export async function POST(request: NextRequest) {
     const positionMode = modeResponse?.dualSidePosition === false ? 'ONE_WAY' : 'HEDGE';
     if (positionMode !== 'ONE_WAY') {
       return NextResponse.json({ ok: false, error: 'Testnet harness requires verified ONE_WAY position mode; no order was submitted.', liveOrdersCreated: false }, { status: 409 });
+    }
+
+    // Never add a certification position to an existing position or inherit resting orders.
+    // These are fresh exchange snapshots; malformed or unavailable data fails closed.
+    const [positionsSnapshot, openOrdersSnapshot] = await Promise.all([
+      exchangeManager.positions(exchange.record.name, exchange.credentials),
+      exchangeManager.openOrders(exchange.record.name, exchange.credentials, symbol),
+    ]);
+    const flatness = evaluateTestnetSymbolFlatness({
+      symbol,
+      positions: positionsSnapshot?.positions,
+      openOrders: openOrdersSnapshot,
+    });
+    if (!flatness.ready) {
+      return NextResponse.json({
+        ok: false,
+        error: 'Testnet certification requires a flat symbol with no existing open orders; no entry order was submitted.',
+        flatness,
+        liveOrdersCreated: false,
+        testnetOrdersMayHaveBeenCreated: false,
+      }, { status: 409 });
     }
 
     const referencePrice = entryType === 'LIMIT' ? entryPrice : number((await exchangeManager.ticker(exchange.record.name, exchange.credentials, symbol))?.lastPrice);
