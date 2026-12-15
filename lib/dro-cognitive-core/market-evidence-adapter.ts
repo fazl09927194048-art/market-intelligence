@@ -53,6 +53,7 @@ export function buildMarketEvidencePacket(input:{
  timeframe:string;
  nowMs?:number;
  derivativesPressure?:DerivativesPressureSnapshot|null;
+ futuresDepth?:{healthy:boolean;status:string;lastUpdateId:number|null;lastReceivedAtMs:number|null;bids:Array<{price:number;quantity:number}>;asks:Array<{price:number;quantity:number}>}|null;
 }):EvidencePacket {
  const {data,symbol,timeframe}=input, now=input.nowMs??Date.now();
  // fetchedAt is the local completion/receipt time of the market-data batch; do not
@@ -107,6 +108,31 @@ export function buildMarketEvidencePacket(input:{
    });
   }
  }
+ const depth = input.futuresDepth;
+ if (depth && depth.healthy && depth.status === 'synchronized' &&
+     depth.lastUpdateId !== null && depth.lastReceivedAtMs !== null &&
+     depth.bids.length > 0 && depth.asks.length > 0) {
+  rows.push({
+   key:'futures.orderbook',
+   source:'binance-usdm-diff-depth-local-book',
+   providerId:'binance',
+   symbol,
+   observedAt:depth.lastReceivedAtMs,
+   receivedAt:depth.lastReceivedAtMs,
+   value:{
+    lastUpdateId:depth.lastUpdateId,
+    bestBid:depth.bids[0].price,
+    bestAsk:depth.asks[0].price,
+    bidLevels:depth.bids.length,
+    askLevels:depth.asks.length,
+    bidNotional:depth.bids.reduce((sum,level)=>sum+level.price*level.quantity,0),
+    askNotional:depth.asks.reduce((sum,level)=>sum+level.price*level.quantity,0),
+   },
+   unit:'USDT_orderbook_local_depth',
+   sourceStatus:'healthy',
+   provenance:['Binance USD-M diff-depth local book','Sequence synchronized against REST snapshot','Local receive timestamp; exchange event timestamp is not persisted'],
+  });
+ }
  const derivatives = input.derivativesPressure;
  if (derivatives && derivatives.report.symbol === symbol.trim().toUpperCase()) {
   const observations = derivatives.evidenceObservations;
@@ -139,7 +165,7 @@ export function buildMarketEvidencePacket(input:{
  }
  const packet=buildEvidencePacket(rows,symbol,timeframe,{
   nowMs:now,
-  maxAgeMsByKey:{'futures.ohlcv':candleFreshnessMs,'futures.volume':candleFreshnessMs,'futures.trades':30_000,'news.verified':7_200_000,'cross_venue.ohlcv':candleFreshnessMs,'futures.open_interest_history':600_000,'futures.funding':32_400_000,'futures.liquidations':1_800_000},
+  maxAgeMsByKey:{'futures.ohlcv':candleFreshnessMs,'futures.volume':candleFreshnessMs,'futures.trades':30_000,'news.verified':7_200_000,'cross_venue.ohlcv':candleFreshnessMs,'futures.open_interest_history':600_000,'futures.funding':32_400_000,'futures.liquidations':1_800_000,'futures.orderbook':5_000},
  });
  return packet;
 }
