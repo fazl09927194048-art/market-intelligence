@@ -144,7 +144,8 @@ async function fetchOpenAlgoOrders(c: ExchangeCredentials, symbol: string | unde
   if (!complete && blockers.length === 0) blockers.push('Toobit open algo pagination reached the 10-page safety cap.');
   return { rows, complete, blockers, pagesScanned, source: 'TOOBIT_V2_OPEN_ALGO_ORDERS', stopCategory };
 }
-\nconst adapter: ExchangeAdapter = {
+
+const adapter: ExchangeAdapter = {
   name: 'toobit',
   async connect(c) { const result = await this.testConnection(c); if (!result.ok) throw new Error(result.message); },
   async testConnection(c) {
