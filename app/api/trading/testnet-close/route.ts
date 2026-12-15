@@ -5,7 +5,7 @@ import { getExchange, ensureExchangeSchema, db } from '@/lib/exchange/db';
 import { exchangeManager } from '@/lib/exchange/manager';
 import { buildFuturesReduceOnlyClosePlan } from '@/lib/exchange/reduce-only-close';
 import { aggregateBinanceFills, matchesBinanceOrderExecution } from '@/lib/exchange/fill-accounting';
-import { consumeRateLimit, tooLarge } from '@/lib/request-guard';
+import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -29,10 +29,11 @@ export async function POST(request: NextRequest) {
     }
     const rate = consumeRateLimit(request, 'testnet-partial-close', 3);
     if (!rate.allowed) return NextResponse.json({ ok: false, error: 'Testnet close rate limit reached.' }, { status: 429 });
-    if (tooLarge(request, 16000)) return NextResponse.json({ ok: false, error: 'Request body is too large.' }, { status: 413 });
+    const parsedBody = await readBoundedJsonBody<Record<string, unknown>>(request, 16_000);
+    if (!parsedBody.ok) return NextResponse.json({ ok: false, error: parsedBody.error }, { status: parsedBody.status });
 
     const userId = await getSessionUserId();
-    const body = await request.json();
+    const body = parsedBody.value;
     const exchangeId = String(body.exchangeId || '');
     const symbol = String(body.symbol || '').trim().toUpperCase();
     const quantity = num(body.quantity);
