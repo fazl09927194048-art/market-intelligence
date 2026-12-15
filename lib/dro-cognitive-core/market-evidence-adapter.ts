@@ -109,9 +109,18 @@ export function buildMarketEvidencePacket(input:{
   }
  }
  const depth = input.futuresDepth;
+ const validDepthLevels = (levels: Array<{price:number;quantity:number}>, bid: boolean) =>
+  Array.isArray(levels) && levels.length > 0 && levels.every((level,index) =>
+   Number.isFinite(level.price) && level.price > 0 &&
+   Number.isFinite(level.quantity) && level.quantity > 0 &&
+   (index === 0 || (bid ? levels[index-1].price >= level.price : levels[index-1].price <= level.price))
+  );
  if (depth && depth.healthy && depth.status === 'synchronized' &&
-     depth.lastUpdateId !== null && depth.lastReceivedAtMs !== null &&
-     depth.bids.length > 0 && depth.asks.length > 0) {
+     depth.lastUpdateId !== null && Number.isSafeInteger(depth.lastUpdateId) && depth.lastUpdateId >= 0 &&
+     depth.lastReceivedAtMs !== null && Number.isSafeInteger(depth.lastReceivedAtMs) &&
+     depth.lastReceivedAtMs > 0 && nowMs >= depth.lastReceivedAtMs && nowMs - depth.lastReceivedAtMs <= 5_000 &&
+     validDepthLevels(depth.bids,true) && validDepthLevels(depth.asks,false) &&
+     depth.bids[0].price < depth.asks[0].price) {
   rows.push({
    key:'futures.orderbook',
    source:'binance-usdm-diff-depth-local-book',
