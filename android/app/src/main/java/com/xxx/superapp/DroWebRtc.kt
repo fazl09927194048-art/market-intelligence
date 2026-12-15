@@ -30,7 +30,19 @@ class DroWebRtc(
     private var turnServers: List<PeerConnection.IceServer> = emptyList()
     private var restartCount = 0
     private var pollingStarted = false
-    private val seenSignals = mutableSetOf<String>()
+    private val seenSignals = LinkedHashSet<String>()
+
+    private fun markSignalSeen(signalId: String): Boolean {
+        if (signalId.isBlank()) return true
+        synchronized(seenSignals) {
+            if (!seenSignals.add(signalId)) return false
+            while (seenSignals.size > 500) {
+                val oldest = seenSignals.firstOrNull() ?: break
+                seenSignals.remove(oldest)
+            }
+            return true
+        }
+    }
     private var captureWidth = 720
     private var captureHeight = 1280
     private val pendingRemoteCandidates = java.util.Collections.synchronizedList(mutableListOf<IceCandidate>())
@@ -253,9 +265,7 @@ class DroWebRtc(
                 for (i in 0 until signals.length()) {
                     val signal = signals.getJSONObject(i)
                     val signalId = signal.optString("id")
-                    val isNewSignal = synchronized(seenSignals) { signalId.isBlank() || seenSignals.add(signalId) }
-                    if (!isNewSignal) continue
-                    synchronized(seenSignals) { if (seenSignals.size > 500) seenSignals.clear() }
+                    if (!markSignalSeen(signalId)) continue
                     val payload = signal.optJSONObject("payload") ?: continue
                     val sdp = payload.optJSONObject("sdp")
                     if (sdp != null && sdp.optString("type") == "answer") {
