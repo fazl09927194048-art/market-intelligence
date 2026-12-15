@@ -88,6 +88,7 @@ export async function POST(req:NextRequest){
    return NextResponse.json({ok:true,mode:'PAPER',order:simulated,clientOrderId});
   }
   if(mode==='CONFIRM') return NextResponse.json({ok:true,mode:'CONFIRM',requiresConfirmation:true,intent:{exchangeId,symbol,side,type,quantity:quantity??null,quoteOrderQty:quoteQuantity??null,price:price??null,clientOrderId},message:'Order intent created. Explicit confirmation is required before live submission.'},{status:202});
+  if(x.record.name==='toobit') return NextResponse.json({ok:false,error:'Toobit live execution is intentionally blocked until contract-multiplier sizing, precision validation, and exchange-native protection are fully integrated.'},{status:501});
   if(!risk.autonomous_enabled) return NextResponse.json({ok:false,error:'AUTONOMOUS mode is disabled in risk settings.'},{status:403});
   if(process.env.FLI_LIVE_TRADING_ENABLED!=='true') return NextResponse.json({ok:false,error:'Live execution is locked by the server.'},{status:403});
   if(!x.record.permissions?.trading) return NextResponse.json({ok:false,error:'Trading permission is disabled on this API key.'},{status:403});
