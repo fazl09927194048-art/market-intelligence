@@ -7,12 +7,12 @@ const ids = { entry: 'ENTRY-1', stop: 'STOP-1', takeProfit: 'TP-1' };
 function base(overrides: Record<string, unknown> = {}) {
   const entry = { side: 'BUY', status: 'FILLED', executedQty: '0.01', avgPrice: '60000' };
   const openOrders = [
-    { clientOrderId: ids.stop, type: 'STOP_MARKET', status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true },
-    { clientOrderId: ids.takeProfit, type: 'TAKE_PROFIT_MARKET', status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true },
+    { clientOrderId: ids.stop, type: 'STOP_MARKET', status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true, workingType: 'MARK_PRICE', stopPrice: '59000' },
+    { clientOrderId: ids.takeProfit, type: 'TAKE_PROFIT_MARKET', status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true, workingType: 'MARK_PRICE', stopPrice: '62000' },
   ];
   return {
     intent: 'TESTNET_ORDER_HARNESS',
-    clientOrderIds: ids,
+    clientOrderIds: ids,\n    expectedProtectionPrices: { stop: 59000, takeProfit: 62000 },
     observations: [{ requestedClientOrderId: ids.entry, order: entry, lookup: 'FOUND' as const }],
     openOrders,
     openOrdersAvailable: true,
@@ -136,4 +136,16 @@ test('classifies Binance order-not-found separately from ambiguous transport fai
   assert.equal(classifyBinanceOrderLookupError(new Error('BINANCE_429: Too many requests')), 'UNAVAILABLE');
   assert.equal(classifyBinanceOrderLookupError(new Error('The operation was aborted')), 'UNAVAILABLE');
   assert.equal(classifyBinanceOrderLookupError('unexpected response'), 'UNAVAILABLE');
+});
+
+test('does not confirm protection when trigger price or working type differs from persisted plan', () => {
+  const result = assessTestnetReconciliation(base({
+    openOrders: [
+      { clientOrderId: ids.stop, type: 'STOP_MARKET', status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true, workingType: 'MARK_PRICE', stopPrice: '58000' },
+      { clientOrderId: ids.takeProfit, type: 'TAKE_PROFIT_MARKET', status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true, workingType: 'CONTRACT_PRICE', stopPrice: '62000' },
+    ],
+  }));
+  assert.equal(result.protections?.stopVisible, false);
+  assert.equal(result.protections?.takeProfitVisible, false);
+  assert.equal(result.state, 'UNPROTECTED_POSITION');
 });
