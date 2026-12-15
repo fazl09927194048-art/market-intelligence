@@ -60,6 +60,12 @@ async function ensureAuthSchema(database: Pool) {
       consumed_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS auth_verification_sends (
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      channel TEXT NOT NULL CHECK (channel IN ('email','phone')),
+      last_sent_at TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY(user_id,channel)
+    );
   `);
   schemaReady = true;
 }
@@ -224,37 +230,47 @@ function verificationCodeHash(code: string) {
   return createHmac('sha256', secret).update(code).digest('hex');
 }
 function newVerificationCode() { return String(randomInt(100000, 1000000)); }
-export async function createVerificationCode(userId: string, channel: 'email'|'phone') {
+export async function reserveVerificationSend(userId:string,channel:'email'|'phone') {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   const client=await database.connect();
-  const code=newVerificationCode(), expires=new Date(Date.now()+10*60*1000);
   try {
     await client.query('BEGIN');
-    // Serialize sends per user/channel so concurrent requests cannot bypass the 60-second cooldown.
+    // Serialize send reservations per user/channel across all application workers.
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[userId,channel]);
     const latest=await client.query(
-      `SELECT created_at FROM auth_verification_codes WHERE user_id=$1 AND channel=$2 ORDER BY created_at DESC LIMIT 1`,
+      `SELECT last_sent_at FROM auth_verification_sends WHERE user_id=$1 AND channel=$2 FOR UPDATE`,
       [userId,channel]
     );
-    if(latest.rows[0] && Date.now()-new Date(latest.rows[0].created_at).getTime()<60000) {
+    if(latest.rows[0] && Date.now()-new Date(latest.rows[0].last_sent_at).getTime()<60000) {
       throw new Error('لطفاً برای ارسال کد جدید ۶۰ ثانیه صبر کنید');
     }
     await client.query(
-      `UPDATE auth_verification_codes SET consumed_at=NOW() WHERE user_id=$1 AND channel=$2 AND consumed_at IS NULL`,
+      `INSERT INTO auth_verification_sends(user_id,channel,last_sent_at) VALUES($1,$2,NOW())
+       ON CONFLICT(user_id,channel) DO UPDATE SET last_sent_at=EXCLUDED.last_sent_at`,
       [userId,channel]
     );
-    await client.query(
-      `INSERT INTO auth_verification_codes(user_id,channel,code_hash,expires_at) VALUES($1,$2,$3,$4)`,
-      [userId,channel,verificationCodeHash(code),expires]
-    );
     await client.query('COMMIT');
-    return {code,expires};
   } catch(error) {
     await client.query('ROLLBACK').catch(()=>undefined);
     throw error;
   } finally {
     client.release();
   }
+}
+
+export async function createVerificationCode(userId: string, channel: 'email'|'phone') {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  await reserveVerificationSend(userId,channel);
+  const code=newVerificationCode(), expires=new Date(Date.now()+10*60*1000);
+  await database.query(
+    `UPDATE auth_verification_codes SET consumed_at=NOW() WHERE user_id=$1 AND channel=$2 AND consumed_at IS NULL`,
+    [userId,channel]
+  );
+  await database.query(
+    `INSERT INTO auth_verification_codes(user_id,channel,code_hash,expires_at) VALUES($1,$2,$3,$4)`,
+    [userId,channel,verificationCodeHash(code),expires]
+  );
+  return {code,expires};
 }
 export async function verifyVerificationCode(userId:string, channel:'email'|'phone', code:string) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
