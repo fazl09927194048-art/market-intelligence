@@ -385,6 +385,147 @@ export function rankVariantFamilyLeaders(results: VariantWalkForwardRow[]): Vari
     (b.researchScore ?? -Infinity) - (a.researchScore ?? -Infinity) || a.family.localeCompare(b.family));
 }
 
+export type MultiWindowFamilyRobustness = {
+  family: StrategyLibraryFamily;
+  qualifiedWindows: number;
+  medianResearchScore: number;
+  strategyIds: string[];
+};
+
+export type MultiWindowWalkForwardReport = {
+  version: 'dro-multi-window-walk-forward-v1';
+  generatedAt: number;
+  policy: {
+    windowSizeCandles: number;
+    windowCount: number;
+    windowsAreDisjoint: true;
+    aggregationUsesValidationOnly: true;
+    minimumQualifiedWindows: number;
+    testSetReportingOnly: true;
+    selected: null;
+  };
+  windows: {
+    windowIndex: number;
+    startTime: number;
+    endTime: number;
+    datasetFingerprint: string;
+    splitId: string;
+    researchLeaderId: string | null;
+    qualifiedFamilyCount: number;
+    report: VariantWalkForwardReport;
+  }[];
+  robustFamilies: MultiWindowFamilyRobustness[];
+  warnings: string[];
+};
+
+/**
+ * Evaluate fixed, non-overlapping chronological data windows independently.
+ * A family is called robust only when it has a validation-qualified leader
+ * in at least two distinct windows. TEST metrics are never aggregated.
+ *
+ * This is a research diagnostic; it does not select or enable a live strategy.
+ */
+export function runStrategyVariantMultiWindowResearch(input: {
+  candles: VariantCandle[];
+  config: VariantWalkForwardConfig;
+  now?: number;
+  windowSizeCandles?: number;
+  maximumWindows?: number;
+  minimumQualifiedWindows?: number;
+}): MultiWindowWalkForwardReport {
+  const { candles, config } = input;
+  const now = input.now ?? Date.now();
+  const windowSize = input.windowSizeCandles ?? 600;
+  const maximumWindows = input.maximumWindows ?? 4;
+  const minimumQualifiedWindows = input.minimumQualifiedWindows ?? 2;
+  if (!Number.isSafeInteger(windowSize) || windowSize < 180 || windowSize > 20_000 ||
+      !Number.isSafeInteger(maximumWindows) || maximumWindows < 2 || maximumWindows > 10 ||
+      !Number.isSafeInteger(minimumQualifiedWindows) || minimumQualifiedWindows < 2 ||
+      minimumQualifiedWindows > maximumWindows) {
+    throw new Error('Multi-window size or qualification policy is invalid.');
+  }
+  if (candles.length < windowSize * 2) {
+    throw new Error('At least two complete, disjoint research windows are required.');
+  }
+  const availableWindows = Math.floor(candles.length / windowSize);
+  const windowCount = Math.min(availableWindows, maximumWindows);
+  const firstIndex = candles.length - windowCount * windowSize;
+  const windows: MultiWindowWalkForwardReport['windows'] = [];
+  const familyScores = new Map<StrategyLibraryFamily, { scores: number[]; strategyIds: string[] }>();
+
+  for (let windowIndex = 0; windowIndex < windowCount; windowIndex++) {
+    const start = firstIndex + windowIndex * windowSize;
+    const windowCandles = candles.slice(start, start + windowSize);
+    const windowSourceId = `${config.sourceId.trim()}:mw:${windowIndex}:${windowCandles[0].openTime}`;
+    const report = runStrategyVariantWalkForward({
+      candles: windowCandles,
+      config: { ...config, sourceId: windowSourceId },
+      now,
+    });
+    const leaders = report.familyLeaders;
+    windows.push({
+      windowIndex,
+      startTime: windowCandles[0].openTime,
+      endTime: windowCandles[windowCandles.length - 1].closeTime,
+      datasetFingerprint: report.source.datasetFingerprint,
+      splitId: report.source.splitId,
+      researchLeaderId: report.researchLeader?.strategyId ?? null,
+      qualifiedFamilyCount: leaders.length,
+      report,
+    });
+    for (const leader of leaders) {
+      if (leader.researchScore === null || !Number.isFinite(leader.researchScore)) continue;
+      const entry = familyScores.get(leader.family) ?? { scores: [], strategyIds: [] };
+      entry.scores.push(leader.researchScore);
+      entry.strategyIds.push(leader.strategyId);
+      familyScores.set(leader.family, entry);
+    }
+  }
+
+  const robustFamilies = [...familyScores.entries()]
+    .filter(([, value]) => value.scores.length >= minimumQualifiedWindows)
+    .map(([family, value]) => {
+      const sorted = [...value.scores].sort((a, b) => a - b);
+      const middle = Math.floor(sorted.length / 2);
+      const median = sorted.length % 2
+        ? sorted[middle]
+        : (sorted[middle - 1] + sorted[middle]) / 2;
+      return {
+        family,
+        qualifiedWindows: value.scores.length,
+        medianResearchScore: Number(median.toFixed(5)),
+        strategyIds: [...value.strategyIds],
+      };
+    })
+    .sort((a, b) => b.qualifiedWindows - a.qualifiedWindows ||
+      b.medianResearchScore - a.medianResearchScore || a.family.localeCompare(b.family));
+
+  return {
+    version: 'dro-multi-window-walk-forward-v1',
+    generatedAt: now,
+    policy: {
+      windowSizeCandles: windowSize,
+      windowCount,
+      windowsAreDisjoint: true,
+      aggregationUsesValidationOnly: true,
+      minimumQualifiedWindows,
+      testSetReportingOnly: true,
+      selected: null,
+    },
+    windows,
+    robustFamilies,
+    warnings: [
+      'Each window uses a separate immutable dataset fingerprint and split identity.',
+      'Windows use disjoint candle ranges; no candle is counted in two window reports.',
+      'Only validation-qualified family leaders contribute to robustness aggregation.',
+      'A family must qualify in multiple windows; parameter variants within a family are not counted as separate confirmations.',
+      'TEST partitions remain reporting-only and are excluded from all cross-window aggregation.',
+      'Non-overlapping windows represent distinct historical periods, not statistically independent market outcomes.',
+      'All window reports are research diagnostics; selected remains null and no exchange orders are submitted.',
+    ],
+  };
+}
+
 export function runStrategyVariantWalkForward(input: {
   candles: VariantCandle[];
   config: VariantWalkForwardConfig;
