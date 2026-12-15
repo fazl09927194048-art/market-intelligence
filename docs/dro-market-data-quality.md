@@ -61,3 +61,16 @@ The derivatives service reads persisted OI, funding, liquidation, collector hear
 - Missing, stale, disconnected or recovering depth receives no valid depth evidence and applies a small analysis-quality penalty. It never becomes a neutral or healthy book.
 - Futures technical calculations now use Futures candles only. Spot candles and Spot order books are not substituted into Futures technical inputs. Spot remains an explicitly separate reference source.
 - This is analysis-only integration. It does not create, authorize or execute exchange orders. Since the Worker is not running on Render yet, persisted live depth may be absent and this path remains fail-closed. Database-loaded levels are revalidated for finite positive quantities, ordering and non-crossed spread; stale or malformed persisted rows are excluded. Heartbeats older than the currently persisted heartbeat are rejected rather than falsely reported as saved.
+
+
+## Stage 3 exit gate and Stage 4 entry
+
+Stage 3 code and CI coverage for synchronized Futures depth are complete. The remaining operational exit gate is external: create and configure a Render Background Worker with Node.js 22, provide the required secrets through Render's secret manager, and verify persisted live heartbeats and recovery behavior. No worker is deployed by this repository change.
+
+### Stage 4 — Testnet execution certification (initial slice)
+
+- Exchange connection creation now requires an explicit `TESTNET` or `LIVE` environment. Missing or unknown values are rejected and never silently default to LIVE.
+- Authenticated read-only preflight: `GET /api/exchanges/:id?op=preflight&symbols=BTCUSDT,ETHUSDT`.
+- Preflight checks exchange connectivity, explicit Testnet environment, Futures account type, trading permission, symbol availability, perpetual contract status, USDT quote asset, price tick, quantity step/minimum and notional filters.
+- Preflight always returns `executionAllowed: false`; it cannot create, authorize or submit an order. It is a certification report, not a Testnet order execution.
+- Next Stage 4 work: add an isolated, idempotent Testnet-only order harness; verify entry acknowledgements and partial fills; submit exchange-active stop/target protection; verify protection from exchange open orders; test partial close, fees, cancellation and restart reconciliation. Keep autonomous LIVE execution blocked until the full sequence is proven.
