@@ -123,6 +123,26 @@ async function ensureSchema(db: Pool) {
   await schemaPromise;
 }
 
+export function validatePersistedFuturesDepthLevels(
+  bidsRaw: unknown,
+  asksRaw: unknown,
+): { valid: boolean; bids: Array<{price:number;quantity:number}>; asks: Array<{price:number;quantity:number}> } {
+  const decode = (value: unknown) => {
+    const parsed = typeof value === 'string' ? JSON.parse(value) : value;
+    return parseLevels(parsed);
+  };
+  try {
+    const bids = decode(bidsRaw);
+    const asks = decode(asksRaw);
+    const orderedBids = bids.every((level,index)=>index===0 || bids[index-1].price>=level.price);
+    const orderedAsks = asks.every((level,index)=>index===0 || asks[index-1].price<=level.price);
+    const valid = bids.length>0 && asks.length>0 && orderedBids && orderedAsks && bids[0].price<asks[0].price;
+    return { valid, bids: valid ? bids : [], asks: valid ? asks : [] };
+  } catch {
+    return { valid:false, bids:[], asks:[] };
+  }
+}
+
 export async function persistFuturesDepthHeartbeat(raw: unknown, now = Date.now()) {
   const heartbeat = parseFuturesDepthHeartbeat(raw, now);
   const db = database();
@@ -131,8 +151,9 @@ export async function persistFuturesDepthHeartbeat(raw: unknown, now = Date.now(
   const client = await db.connect();
   try {
     await client.query('BEGIN');
+    let booksPersisted = 0;
     for (const book of heartbeat.books) {
-      await client.query(
+      const saved = await client.query(
         'INSERT INTO dro_futures_depth_books ' +
         '(symbol,collector_id,heartbeat_at,connected,status,last_update_id,last_received_at_ms,bids,asks) ' +
         'VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb) ' +
@@ -143,9 +164,11 @@ export async function persistFuturesDepthHeartbeat(raw: unknown, now = Date.now(
         [book.symbol, heartbeat.collectorId, heartbeat.at, heartbeat.connected, book.status,
           book.lastUpdateId, book.lastReceivedAtMs, JSON.stringify(book.bids), JSON.stringify(book.asks)],
       );
+      booksPersisted += saved.rowCount ?? 0;
     }
+    if (booksPersisted !== heartbeat.books.length) throw new Error('Futures depth heartbeat is older than persisted data; stale write rejected.');
     await client.query('COMMIT');
-    return { configured: true as const, booksPersisted: heartbeat.books.length };
+    return { configured: true as const, booksPersisted };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
@@ -181,14 +204,18 @@ export async function loadStoredFuturesDepthBook(input: { symbol: string; now?: 
   const eventAgeMs = lastReceivedAtMs === null ? null : now - lastReceivedAtMs;
   const connected = row.connected === true;
   const status = row.status === 'synchronized' ? 'synchronized' as const : 'recovery_required' as const;
-  const bids = Array.isArray(row.bids) ? row.bids : typeof row.bids === 'string' ? JSON.parse(row.bids) : [];
-  const asks = Array.isArray(row.asks) ? row.asks : typeof row.asks === 'string' ? JSON.parse(row.asks) : [];
+  const parsedLevels = validatePersistedFuturesDepthLevels(row.bids, row.asks);
+  const bids = parsedLevels.bids;
+  const asks = parsedLevels.asks;
   const warnings: string[] = [];
+  if (!parsedLevels.valid) warnings.push('Persisted order book levels are malformed, unordered, crossed or empty.');
+  if (row.last_update_id === null || !Number.isSafeInteger(Number(row.last_update_id)) || Number(row.last_update_id) < 0) warnings.push('Persisted sequence ID is invalid.');
+  if (lastReceivedAtMs === null || !Number.isSafeInteger(lastReceivedAtMs) || lastReceivedAtMs <= 0) warnings.push('Persisted local receipt timestamp is invalid.');
   if (!connected) warnings.push('Depth collector is disconnected.');
   if (!Number.isSafeInteger(heartbeatAt) || heartbeatAgeMs < 0 || heartbeatAgeMs > 15_000) warnings.push('Depth collector heartbeat is stale.');
   if (status !== 'synchronized') warnings.push('Depth sequence is not synchronized.');
   if (lastReceivedAtMs === null || eventAgeMs === null || eventAgeMs < 0 || eventAgeMs > 5_000) warnings.push('Depth stream evidence is stale or unavailable.');
-  if (!Array.isArray(bids) || !Array.isArray(asks) || !bids.length || !asks.length) warnings.push('Order book levels are unavailable.');
+
   return {
     configured: true, symbol, collectorId: String(row.collector_id), healthy: warnings.length === 0,
     connected, status, heartbeatAt, heartbeatAgeMs,
