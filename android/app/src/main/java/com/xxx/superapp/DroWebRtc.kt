@@ -32,15 +32,19 @@ class DroWebRtc(
     private var pollingStarted = false
     private val seenSignals = LinkedHashSet<String>()
 
-    private fun markSignalSeen(signalId: String): Boolean {
-        if (signalId.isBlank()) return true
+    private fun hasSignalSeen(signalId: String): Boolean {
+        if (signalId.isBlank()) return false
+        synchronized(seenSignals) { return seenSignals.contains(signalId) }
+    }
+
+    private fun markSignalSeen(signalId: String) {
+        if (signalId.isBlank()) return
         synchronized(seenSignals) {
-            if (!seenSignals.add(signalId)) return false
+            seenSignals.add(signalId)
             while (seenSignals.size > 500) {
                 val oldest = seenSignals.firstOrNull() ?: break
                 seenSignals.remove(oldest)
             }
-            return true
         }
     }
     private var captureWidth = 720
@@ -267,7 +271,7 @@ class DroWebRtc(
                     val signal = signals.getJSONObject(i)
                     val signalId = signal.optString("id")
                     if (signalId.isBlank()) continue
-                    if (!markSignalSeen(signalId)) {
+                    if (hasSignalSeen(signalId)) {
                         ackIds.put(signalId)
                         continue
                     }
@@ -308,6 +312,7 @@ class DroWebRtc(
                     val candidate = payload.optJSONObject("candidate")
                     if (candidate != null) addOrQueueRemoteCandidate(IceCandidate(
                         candidate.optString("sdpMid"), candidate.optInt("sdpMLineIndex"), candidate.optString("candidate")))
+                    markSignalSeen(signalId)
                     ackIds.put(signalId)
                 }
                 if (ackIds.length() > 0) {
