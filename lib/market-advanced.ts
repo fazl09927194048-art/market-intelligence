@@ -75,7 +75,7 @@ export function applySynchronizedFuturesDepth(
 ): AdvancedMarketData {
   if (!depth || !depth.healthy || depth.status !== 'synchronized' ||
       depth.symbol.trim().toUpperCase() !== data.symbol.trim().toUpperCase() ||
-      !Number.isSafeInteger(depth.lastUpdateId) ||
+      !Number.isSafeInteger(depth.lastUpdateId) || (depth.lastUpdateId as number) < 0 ||
       !Number.isSafeInteger(depth.lastReceivedAtMs) ||
       (depth.lastReceivedAtMs as number) <= 0 ||
       nowMs < (depth.lastReceivedAtMs as number) ||
