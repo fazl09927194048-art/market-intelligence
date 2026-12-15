@@ -204,7 +204,7 @@ class DroWebRtc(
         videoSource = peerFactory!!.createVideoSource(false)
         capturer = ScreenCapturerAndroid(projectionData, projectionCallback)
         surfaceTextureHelper = SurfaceTextureHelper.create("DRO-Screen", egl!!.eglBaseContext)
-        capturer!!.initialize(surfaceTextureHelper, context, videoSource!!.capturerObserver)
+        capturer!!.initialize(surfaceTextureHelper!!, context, videoSource!!.capturerObserver)
         capturer!!.startCapture(captureWidth, captureHeight, 15)
         val track = peerFactory!!.createVideoTrack("dro-screen", videoSource)
         peer!!.addTrack(track, listOf("dro-screen-stream"))
