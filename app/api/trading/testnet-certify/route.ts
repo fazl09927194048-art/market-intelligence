@@ -131,7 +131,7 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({
       ok: success, harness: result, preflight,
       liveOrdersCreated: false,
-      testnetOrdersMayHaveBeenCreated: !['ENTRY_NO_FILL', 'DUPLICATE_REQUEST', 'RECONCILIATION_REQUIRED'].includes(result.state),
+      testnetOrdersMayHaveBeenCreated: result.state !== 'DUPLICATE_REQUEST',
     }, { status: success ? 200 : 409, headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return NextResponse.json({
