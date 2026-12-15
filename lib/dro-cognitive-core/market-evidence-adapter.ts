@@ -55,6 +55,10 @@ export function buildMarketEvidencePacket(input:{
  derivativesPressure?:DerivativesPressureSnapshot|null;
 }):EvidencePacket {
  const {data,symbol,timeframe}=input, now=input.nowMs??Date.now();
+ // fetchedAt is the local completion/receipt time of the market-data batch; do not
+ // replace it with analysis time, otherwise receive-to-analysis latency is hidden.
+ const parsedMarketReceivedAt=Date.parse(data.fetchedAt);
+ const marketReceivedAt=Number.isFinite(parsedMarketReceivedAt)&&parsedMarketReceivedAt>0?parsedMarketReceivedAt:Number.NaN;
  const rows:EvidenceInput[]=[];
  const futuresHealth=data.sourceHealth['Binance Futures OHLCV'];
  const candleFreshnessMs=timeframeFreshnessMs(timeframe);
@@ -68,13 +72,13 @@ export function buildMarketEvidencePacket(input:{
  );
  const lastClosed=closedCandles[closedCandles.length-1];
  if(lastClosed&&health(futuresHealth)!=='down'){
-  rows.push({key:'futures.ohlcv',source:'binance-usdm-klines',providerId:'binance',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:now,value:{open:lastClosed.open,high:lastClosed.high,low:lastClosed.low,close:lastClosed.close,volume:lastClosed.volume,openTime:lastClosed.openTime,closeTime:lastClosed.closeTime},sourceStatus:health(futuresHealth),provenance:['Binance USD-M Futures Kline','Closed candle only']});
+  rows.push({key:'futures.ohlcv',source:'binance-usdm-klines',providerId:'binance',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:marketReceivedAt,value:{open:lastClosed.open,high:lastClosed.high,low:lastClosed.low,close:lastClosed.close,volume:lastClosed.volume,openTime:lastClosed.openTime,closeTime:lastClosed.closeTime},sourceStatus:health(futuresHealth),provenance:['Binance USD-M Futures Kline','Closed candle only']});
   rows.push({key:'futures.volume',source:'binance-usdm-klines',providerId:'binance',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:now,value:lastClosed.volume,unit:'base_asset',sourceStatus:health(futuresHealth),provenance:['Volume field from the same closed Futures candle']});
  }
  const tradeHealth=health(data.sourceHealth['Binance Futures Trades']);
  const latestTrade=data.futures.trades.filter(t=>validTime(t.time)!==null).sort((a,b)=>b.time-a.time)[0];
  if(latestTrade&&tradeHealth!=='down'){
-  rows.push({key:'futures.trades',source:'binance-usdm-trades',providerId:'binance',symbol,observedAt:latestTrade.time,receivedAt:now,value:{count:data.futures.trades.length,latestTradeTime:latestTrade.time,latestPrice:latestTrade.price,latestQuantity:latestTrade.quantity},sourceStatus:tradeHealth,provenance:['Binance USD-M recent trades','Timestamp from exchange trade event']});
+  rows.push({key:'futures.trades',source:'binance-usdm-trades',providerId:'binance',symbol,observedAt:latestTrade.time,receivedAt:marketReceivedAt,value:{count:data.futures.trades.length,latestTradeTime:latestTrade.time,latestPrice:latestTrade.price,latestQuantity:latestTrade.quantity},sourceStatus:tradeHealth,provenance:['Binance USD-M recent trades','Timestamp from exchange trade event']});
  }
  const independentVenues=data.independentVenues;
  if(independentVenues){
