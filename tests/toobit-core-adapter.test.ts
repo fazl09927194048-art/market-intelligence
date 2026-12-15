@@ -164,3 +164,36 @@ test('normalizes Toobit order status contract quantities before shared lifecycle
   assert.equal(order.executedQty, '0.004');
   assert.equal(order.quantityUnit, 'BASE_ASSET');
 });
+
+
+test('discovers Toobit native plan and fixed TP/SL orders separately without treating either as verified fills', async () => {
+  const calls: URL[] = [];
+  mockFetch((url) => {
+    calls.push(url);
+    if (url.pathname === '/api/v1/exchangeInfo') return json({ contracts: [{ symbol: 'BTC-SWAP-USDT', contractMultiplier: '0.001' }] });
+    const category = url.searchParams.get('stopCategory');
+    if (category === 'STOP') return json({ code: 200, data: [{
+      orderId: 'plan-1', clientOrderId: 'dro-plan-1', symbol: 'BTC-SWAP-USDT',
+      side: 'SELL', positionSide: 'LONG', type: 'STOP_MARKET', stopPrice: '90000',
+      origQty: '3', status: 'ORDER_NEW',
+    }] });
+    if (category === 'STOP_PROFIT_LOSS') return json({ code: 200, data: [
+      { orderId: 'sl-1', clientOrderId: 'dro-sl-1', symbol: 'BTC-SWAP-USDT', side: 'SELL',
+        positionSide: 'LONG', type: 'STOP_PROFIT_LOSS_MARKET', stopOrderType: 'STOP_LOSS',
+        stopType: 'FIXED_STOP', stopPrice: '91000', origQty: '0', status: 'ORDER_NEW' },
+      { orderId: 'tp-1', clientOrderId: 'dro-tp-1', symbol: 'BTC-SWAP-USDT', side: 'SELL',
+        positionSide: 'LONG', type: 'STOP_PROFIT_LOSS_MARKET', stopOrderType: 'TAKE_PROFIT',
+        stopType: 'FIXED_STOP', stopPrice: '110000', origQty: '3', status: 'ORDER_NEW' },
+    ] });
+    throw new Error('Unexpected endpoint ' + url.pathname);
+  });
+  const result = await adapter.getProtectionOrders!(credentials, 'BTCUSDT');
+  assert.equal(result.complete, true);
+  assert.deepEqual(result.blockers, []);
+  assert.equal(result.orders.length, 3);
+  assert.equal(result.orders.find((row: any) => row.orderId === 'sl-1').baseQuantity, null);
+  assert.equal(result.orders.find((row: any) => row.orderId === 'tp-1').baseQuantity, 0.003);
+  assert.equal(result.orders.find((row: any) => row.orderId === 'plan-1').protectionFamily, 'STOP');
+  assert.equal(calls.filter(url => url.pathname === '/api/v2/futures/open-algo-orders').length, 2);
+  assert.deepEqual(calls.filter(url => url.pathname === '/api/v2/futures/open-algo-orders').map(url => url.searchParams.get('stopCategory')).sort(), ['STOP', 'STOP_PROFIT_LOSS']);
+});
