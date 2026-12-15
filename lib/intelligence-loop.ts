@@ -173,7 +173,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const analystReadiness=applyAnalystEvidenceContracts(rawAnalysts,evidencePacket);
   const analysts=analystReadiness.opinions;
   const eligibleAnalysts=analystReadiness.eligible;
-  const currentPrice = advanced.futures.price ?? advanced.spot.price;
+  const currentPrice = advanced.futures.price;
   const regime = marketRegime.regime;
   const latestFuturesCandle = advanced.futures.candles.at(-1);
   // Anchor each paper forecast to the next Futures candle boundary, never to a
@@ -267,7 +267,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
     ...signal,
     signal: 'NO TRADE' as const,
     confidence: Math.min(signal.confidence, gatedConfidence),
-    entry: advanced.futures.price ?? advanced.spot.price,
+    entry: advanced.futures.price,
     stopLoss: null,
     takeProfits: [],
     riskReward: null,
@@ -291,7 +291,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   };
   const decisionTrace = buildDecisionTrace({ signal: finalSignal, consensus, analysts, confidenceGate, invalidation });
   if (chartVision?.direction && chartVision.direction !== 'UNKNOWN') warnings.push(`Chart vision integrated: ${chartVision.direction} (${Math.round(Number(chartVision.confidence)||0)}% confidence).`);
-  const startPrice = advanced.futures.price ?? advanced.spot.price;
+  const startPrice = advanced.futures.price;
   const forecastAt = new Date().toISOString();
   if(startPrice!==null&&Number.isFinite(startPrice)&&startPrice>0&&forecast.bias!=='UNAVAILABLE'){
     const forecastBucket=Math.floor(Date.now()/60000);
