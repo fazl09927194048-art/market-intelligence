@@ -23,6 +23,12 @@ function rowsOf(value: unknown): Record<string, unknown>[] {
 function clientId(row: Record<string, unknown>): string {
   return String(row.clientOrderId ?? row.origClientOrderId ?? row.newClientOrderId ?? '');
 }
+function classifyOrderLookupError(error: unknown): 'NOT_FOUND' | 'UNAVAILABLE' {
+  // Binance -2013 means the queried order does not exist. Every other error
+  // (timeouts, auth, rate limits, 5xx, malformed responses) stays ambiguous.
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /BINANCE_-2013\\b/i.test(message) ? 'NOT_FOUND' : 'UNAVAILABLE';
+}
 function orderStatus(value: unknown): string | null {
   const status = String(object(value).status ?? '').toUpperCase();
   return status || null;
@@ -94,7 +100,7 @@ export async function GET(request: NextRequest) {
           const value = await exchangeManager.status(exchange.record.name, exchange.credentials, symbol, undefined, id);
           return { requestedClientOrderId: id, order: safeOrderView(value), lookup: 'FOUND' as const };
         } catch {
-          return { requestedClientOrderId: id, order: null, lookup: 'UNAVAILABLE_OR_NOT_FOUND' as const };
+          return { requestedClientOrderId: id, order: null, lookup: classifyOrderLookupError(error) };
         }
       }));
       let openOrders: Record<string, unknown>[] = [];
