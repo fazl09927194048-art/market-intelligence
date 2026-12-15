@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdvancedMarketData } from '@/lib/market-advanced';
 import { evaluateDuePredictions } from '@/lib/dro-learning-db';
+import { consumeRateLimit } from '@/lib/request-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,6 +12,8 @@ function allowed(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const rate=consumeRateLimit(request,'dro-evaluate',6);
+  if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   if (!allowed(request)) {
     return NextResponse.json(
       { ok: false, error: 'Evaluation endpoint is not configured for external execution.' },
@@ -20,7 +23,7 @@ export async function POST(request: NextRequest) {
 
   const result = await evaluateDuePredictions(async ({ symbol, interval, direction, entry, target, stopLoss }) => {
     const live = await getAdvancedMarketData(symbol, interval, 40);
-    const price = Number(live?.futures?.price ?? live?.spot?.price);
+    const price = Number(live?.futures?.price);
     if (!Number.isFinite(price)) return null;
     const side = String(direction).toUpperCase();
     if (side === 'NO TRADE' || entry == null) return { outcome: 'NEUTRAL', actualDirection: 'NO TRADE' };
