@@ -1,3 +1,4 @@
+import { consumeRateLimit } from '@/lib/request-guard';
 import { NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,9 @@ async function load(url: string, signal: AbortSignal) {
 }
 
 export async function GET(request: Request) {
+  const rate=consumeRateLimit(request,'market-trades',120);
+  if(!rate.allowed)return NextResponse.json({error:'Too many requests. Please retry shortly.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
+
   const url = new URL(request.url);
   const raw = (url.searchParams.get('symbol') || 'BTCUSDT').toUpperCase();
   const symbol = /^[A-Z0-9]{2,20}$/.test(raw) ? raw : 'BTCUSDT';
