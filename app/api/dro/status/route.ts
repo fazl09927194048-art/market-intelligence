@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getMarketService } from '@/lib/market-provider';
 import { getConversationStorageStatus, getPersistentMetrics } from '@/lib/dro-learning-db';
+import { consumeRateLimit } from '@/lib/request-guard';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -9,7 +10,9 @@ export const runtime = 'nodejs';
  * Safe operational status for the DRO workspace.
  * Never returns secret values, connection strings, or provider credentials.
  */
-export async function GET() {
+export async function GET(request: Request) {
+  const rate=consumeRateLimit(request,'dro-status',30);
+  if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   const timestamp = new Date().toISOString();
   const chatConfigured = Boolean(process.env.DRO_CHAT_API_KEY || process.env.OPENAI_API_KEY);
   const visionConfigured = Boolean(process.env.DRO_VISION_API_KEY || process.env.OPENAI_API_KEY);
