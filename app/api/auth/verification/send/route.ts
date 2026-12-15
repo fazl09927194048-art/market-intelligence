@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createVerificationCode, findUserForVerification } from '@/lib/auth';
+import { createVerificationCode, findUserForVerification, reserveVerificationSend } from '@/lib/auth';
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 
 async function sendEmail(to:string, code:string, name:string) {
@@ -36,7 +36,7 @@ export async function POST(request:Request){
     } else {
       if(!user.phone) return NextResponse.json({ok:false,error:'برای این حساب شماره تلفن ثبت نشده است'},{status:400});
       // Reserve the per-account cooldown before contacting Twilio, including concurrent sends.
-      await createVerificationCode(user.id,'phone');
+      await reserveVerificationSend(user.id,'phone');
       await sendPhone(user.phone);
     }
     return NextResponse.json({ok:true,channel});
