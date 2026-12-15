@@ -151,3 +151,48 @@ export async function persistFuturesDepthHeartbeat(raw: unknown, now = Date.now(
     throw error;
   } finally { client.release(); }
 }
+
+
+export async function loadStoredFuturesDepthBook(input: { symbol: string; now?: number }) {
+  const symbol = input.symbol.trim().toUpperCase();
+  const now = input.now ?? Date.now();
+  if (!/^[A-Z0-9]{2,20}$/.test(symbol) || !Number.isSafeInteger(now) || now < 0 ||
+      !allowedSymbols().has(symbol)) throw new Error('Invalid or disallowed Futures depth lookup.');
+  const db = database();
+  if (!db) return {
+    configured: false, symbol, healthy: false, connected: false, status: 'unavailable' as const,
+    heartbeatAt: null, heartbeatAgeMs: null, lastUpdateId: null, lastReceivedAtMs: null,
+    eventAgeMs: null, bids: [], asks: [], warnings: ['DATABASE_URL is not configured.'],
+  };
+  await ensureSchema(db);
+  const result = await db.query(
+    'SELECT collector_id,heartbeat_at,connected,status,last_update_id,last_received_at_ms,bids,asks ' +
+    'FROM dro_futures_depth_books WHERE symbol=$1 LIMIT 1', [symbol],
+  );
+  if (!result.rows.length) return {
+    configured: true, symbol, healthy: false, connected: false, status: 'missing' as const,
+    heartbeatAt: null, heartbeatAgeMs: null, lastUpdateId: null, lastReceivedAtMs: null,
+    eventAgeMs: null, bids: [], asks: [], warnings: ['No persisted Futures depth heartbeat exists.'],
+  };
+  const row = result.rows[0];
+  const heartbeatAt = Number(row.heartbeat_at);
+  const lastReceivedAtMs = row.last_received_at_ms === null ? null : Number(row.last_received_at_ms);
+  const heartbeatAgeMs = now - heartbeatAt;
+  const eventAgeMs = lastReceivedAtMs === null ? null : now - lastReceivedAtMs;
+  const connected = row.connected === true;
+  const status = row.status === 'synchronized' ? 'synchronized' as const : 'recovery_required' as const;
+  const bids = Array.isArray(row.bids) ? row.bids : typeof row.bids === 'string' ? JSON.parse(row.bids) : [];
+  const asks = Array.isArray(row.asks) ? row.asks : typeof row.asks === 'string' ? JSON.parse(row.asks) : [];
+  const warnings: string[] = [];
+  if (!connected) warnings.push('Depth collector is disconnected.');
+  if (!Number.isSafeInteger(heartbeatAt) || heartbeatAgeMs < 0 || heartbeatAgeMs > 15_000) warnings.push('Depth collector heartbeat is stale.');
+  if (status !== 'synchronized') warnings.push('Depth sequence is not synchronized.');
+  if (lastReceivedAtMs === null || eventAgeMs === null || eventAgeMs < 0 || eventAgeMs > 5_000) warnings.push('Depth stream evidence is stale or unavailable.');
+  if (!Array.isArray(bids) || !Array.isArray(asks) || !bids.length || !asks.length) warnings.push('Order book levels are unavailable.');
+  return {
+    configured: true, symbol, collectorId: String(row.collector_id), healthy: warnings.length === 0,
+    connected, status, heartbeatAt, heartbeatAgeMs,
+    lastUpdateId: row.last_update_id === null ? null : Number(row.last_update_id),
+    lastReceivedAtMs, eventAgeMs, bids, asks, warnings,
+  };
+}
