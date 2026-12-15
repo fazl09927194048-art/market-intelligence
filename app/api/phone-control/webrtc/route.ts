@@ -2,6 +2,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import {getCurrentUser} from '@/lib/auth';
 import {acknowledgeSignals,postSignal,pullSignals} from '@/lib/phone-webrtc';
 import {getDeviceToken} from '@/lib/dro-phone-control';
+import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 
 export const dynamic='force-dynamic';
 
@@ -18,6 +19,8 @@ async function identity(req:NextRequest){
 }
 
 export async function GET(req:NextRequest){
+ const rate=consumeRateLimit(req,'phone-webrtc-poll',240);
+ if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  try{
   const who=await identity(req);if('error'in who)return who.error;
   const sid=req.nextUrl.searchParams.get('sessionId')||'';
@@ -29,9 +32,13 @@ export async function GET(req:NextRequest){
 }
 
 export async function POST(req:NextRequest){
+ const rate=consumeRateLimit(req,'phone-webrtc-post',120);
+ if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  try{
   const who=await identity(req);if('error'in who)return who.error;
-  const b=await req.json();
+  const parsed=await readBoundedJsonBody<Record<string,unknown>>(req,24_576);
+  if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
+  const b=parsed.value;
   const sid=String(b?.sessionId||'');
   if(Array.isArray(b?.ackIds)){
    const result=await acknowledgeSignals(sid,who.party,b.ackIds,who.userId,who.deviceId);
