@@ -1,0 +1,123 @@
+import crypto from 'node:crypto';
+import type { ExchangeAdapter, ExchangeCredentials, ExchangePermissions } from './types';
+
+const BASE_URL = 'https://api.toobit.com';
+const RECV_WINDOW = 5000;
+
+type Method = 'GET' | 'POST' | 'DELETE';
+
+function assertFutures(c: ExchangeCredentials) {
+  if (c.accountType !== 'FUTURES') throw new Error('Toobit adapter currently supports USDT-M Futures accounts only.');
+  if (c.environment !== 'LIVE') throw new Error('Toobit API connection is currently configured for LIVE endpoints only.');
+  if (!c.apiKey || !c.apiSecret) throw new Error('Toobit API credentials are missing.');
+}
+
+function encodeParams(params: Record<string, unknown>) {
+  return Object.entries(params).filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => encodeURIComponent(key) + '=' + encodeURIComponent(String(value))).join('&');
+}
+
+async function request(c: ExchangeCredentials, path: string, method: Method, params: Record<string, unknown> = {}, signed = false) {
+  if (signed) assertFutures(c);
+  const payload: Record<string, unknown> = { ...params };
+  if (signed) { payload.timestamp = Date.now(); payload.recvWindow = RECV_WINDOW; }
+  const unsignedQuery = encodeParams(payload);
+  const signature = signed ? crypto.createHmac('sha256', c.apiSecret).update(unsignedQuery).digest('hex') : '';
+  const finalParams = signed ? unsignedQuery + '&signature=' + signature : unsignedQuery;
+  const url = BASE_URL + path + (method === 'GET' || method === 'DELETE' ? (finalParams ? '?' + finalParams : '') : '');
+  const init: RequestInit = {
+    method,
+    headers: { 'X-BB-APIKEY': c.apiKey, ...(method === 'POST' ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
+    cache: 'no-store',
+    signal: AbortSignal.timeout(12000),
+  };
+  if (method === 'POST') init.body = finalParams;
+  const response = await fetch(url, init);
+  const raw = await response.text();
+  let data: any;
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { raw }; }
+  if (!response.ok || (typeof data?.code === 'number' && data.code !== 200)) {
+    const message = typeof data?.msg === 'string' ? data.msg : typeof data?.message === 'string' ? data.message : 'HTTP ' + response.status;
+    throw new Error('TOOBIT_' + String(data?.code || response.status) + ': ' + message);
+  }
+  return data;
+}
+
+function futuresSymbol(input: string) {
+  const symbol = String(input || '').trim().toUpperCase();
+  if (/^[A-Z0-9]+-SWAP-USDT$/.test(symbol)) return symbol;
+  if (/^[A-Z0-9]+USDT$/.test(symbol)) return symbol.slice(0, -4) + '-SWAP-USDT';
+  throw new Error('Invalid Toobit USDT-M Futures symbol. Use a contract such as BTC-SWAP-USDT.');
+}
+
+function dataOf(value: any): any { return value && typeof value === 'object' && 'data' in value ? value.data : value; }
+
+const adapter: ExchangeAdapter = {
+  name: 'toobit',
+  async connect(c) { const result = await this.testConnection(c); if (!result.ok) throw new Error(result.message); },
+  async testConnection(c) {
+    try {
+      assertFutures(c);
+      await request(c, '/api/v1/futures/balance', 'GET', { category: 'USDT' }, true);
+      const permissions: ExchangePermissions = {
+        marketData: true, accountRead: true, trading: false, withdrawals: false,
+        raw: { accountType: 'FUTURES', category: 'USDT', tradingPermissionVerified: false, withdrawalsSupportedByAdapter: false },
+      };
+      return { ok: true, message: 'Toobit USDT-M Futures account read verified. Trading scope has not been verified.', permissions };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : 'Toobit connection failed.' };
+    }
+  },
+  async getAccount(c) {
+    assertFutures(c);
+    const [balance, positions] = await Promise.all([this.getBalance(c), this.getPositions(c)]);
+    return { exchange: 'toobit', accountType: 'FUTURES', category: 'USDT', balance, positions };
+  },
+  async getBalance(c) { assertFutures(c); return dataOf(await request(c, '/api/v1/futures/balance', 'GET', { category: 'USDT' }, true)); },
+  async getMarkets(c) { assertFutures(c); return dataOf(await request(c, '/api/v1/exchangeInfo', 'GET')); },
+  async getTicker(c, symbol) {
+    assertFutures(c);
+    const contract = futuresSymbol(symbol);
+    const result = dataOf(await request(c, '/quote/v1/contract/ticker/24hr', 'GET', { symbol: contract }));
+    return Array.isArray(result) ? result.find((item: any) => item?.s === contract) ?? null : result;
+  },
+  async getOrderBook(c, symbol, limit = 100) {
+    assertFutures(c);
+    return dataOf(await request(c, '/quote/v1/depth', 'GET', { symbol: futuresSymbol(symbol), limit: Math.min(1000, Math.max(5, Math.floor(limit))) }));
+  },
+  async getOpenOrders(c, symbol) {
+    assertFutures(c);
+    return dataOf(await request(c, '/api/v1/futures/openOrders', 'GET', { ...(symbol ? { symbol: futuresSymbol(symbol) } : {}), category: 'USDT' }, true));
+  },
+  async getOrderHistory(c, symbol, limit = 50) {
+    assertFutures(c);
+    return dataOf(await request(c, '/api/v1/futures/historyOrders', 'GET', { ...(symbol ? { symbol: futuresSymbol(symbol) } : {}), category: 'USDT', limit: Math.min(1000, Math.max(1, Math.floor(limit))) }, true));
+  },
+  async getPositions(c) { assertFutures(c); return dataOf(await request(c, '/api/v1/futures/positions', 'GET', { category: 'USDT' }, true)); },
+  async createOrder(c, input) {
+    assertFutures(c);
+    if (process.env.TOOBIT_LIVE_TRADING_ENABLED !== 'true') throw new Error('Toobit order execution is disabled. Complete execution and protection validation before enabling it.');
+    const p = { ...input } as Record<string, unknown>;
+    const side = String(p.side || '').toUpperCase();
+    if (!['BUY_OPEN', 'SELL_OPEN', 'BUY_CLOSE', 'SELL_CLOSE'].includes(side)) throw new Error('Toobit Futures side must be BUY_OPEN, SELL_OPEN, BUY_CLOSE or SELL_CLOSE.');
+    const type = String(p.type || 'LIMIT').toUpperCase();
+    if (!['LIMIT', 'STOP'].includes(type)) throw new Error('Unsupported Toobit Futures order type.');
+    if (!p.newClientOrderId) throw new Error('A unique newClientOrderId is required for safe order reconciliation.');
+    p.symbol = futuresSymbol(String(p.symbol || ''));
+    p.side = side; p.type = type;
+    if (type === 'LIMIT' && !p.priceType) p.priceType = 'INPUT';
+    return dataOf(await request(c, '/api/v1/futures/order', 'POST', { ...p, category: 'USDT' }, true));
+  },
+  async cancelOrder(c, symbol, orderId, clientOrderId) {
+    assertFutures(c);
+    if (!orderId && !clientOrderId) throw new Error('orderId or clientOrderId is required.');
+    return dataOf(await request(c, '/api/v1/futures/order', 'DELETE', { symbol: futuresSymbol(symbol), ...(orderId ? { orderId } : { origClientOrderId: clientOrderId }), category: 'USDT' }, true));
+  },
+  async getOrderStatus(c, symbol, orderId, clientOrderId) {
+    assertFutures(c);
+    if (!orderId && !clientOrderId) throw new Error('orderId or clientOrderId is required.');
+    return dataOf(await request(c, '/api/v1/futures/order', 'GET', { symbol: futuresSymbol(symbol), ...(orderId ? { orderId } : { origClientOrderId: clientOrderId }), category: 'USDT' }, true));
+  },
+};
+
+export default adapter;
