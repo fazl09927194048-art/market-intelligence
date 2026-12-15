@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DRO_STRATEGY_LIBRARY_SIZE } from '../lib/dro-cognitive-core/strategy-library';
-import { rankVariantFamilyLeaders, runStrategyVariantMultiWindowResearch, runStrategyVariantWalkForward, type VariantCandle, type VariantWalkForwardRow } from '../lib/dro-cognitive-core/strategy-variant-walk-forward';
+import { buildRollingExtrema, rankVariantFamilyLeaders, runStrategyVariantMultiWindowResearch, runStrategyVariantWalkForward, type VariantCandle, type VariantWalkForwardRow } from '../lib/dro-cognitive-core/strategy-variant-walk-forward';
 
 function risingCandles(count = 900): VariantCandle[] {
   const rows: VariantCandle[] = [];
@@ -280,4 +280,27 @@ test('costs, horizon, validation floor and partition ratios are strictly validat
     candles, config: { ...config, trainRatio: 0.8, validationRatio: 0.3, testRatio: -0.1 },
     now: 2_000_000_000_000,
   }), /ratios/);
+});
+
+test('linear-time rolling extrema exactly match the naive window calculation', () => {
+  const candles = risingCandles(257).map((candle, index) => ({
+    ...candle,
+    high: candle.high + Math.sin(index * 1.7) * 3,
+    low: candle.low - Math.cos(index * 0.9) * 2,
+  }));
+  for (const period of [1, 2, 8, 21, 34, 55]) {
+    for (const field of ['high', 'low'] as const) {
+      const actual = buildRollingExtrema(candles, period, field);
+      for (let end = 0; end < candles.length; end++) {
+        if (end < period - 1) {
+          assert.ok(Number.isNaN(actual[end]));
+          continue;
+        }
+        const start = end - period + 1;
+        const window = candles.slice(start, end + 1).map(candle => candle[field]);
+        const expected = field === 'high' ? Math.max(...window) : Math.min(...window);
+        assert.equal(actual[end], expected, `${field} mismatch at index ${end}, period ${period}`);
+      }
+    }
+  }
 });
