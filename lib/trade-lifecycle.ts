@@ -86,7 +86,6 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
      }
     }catch(error){feeAccounting={complete:false,quoteFees:0,unresolvedAssets:['FILL_LOOKUP_FAILED']};}
    }
-   if(fills.length>=1000) feeAccounting={...feeAccounting,complete:false,unresolvedAssets:[...new Set([...(feeAccounting.unresolvedAssets||[]),'FILL_PAGE_LIMIT_REACHED'])]};
    const priorRaw=row.order_raw&&typeof row.order_raw==='object'?row.order_raw:{};
    const priorFeeTotal=num((priorRaw as any).feeQuoteTotal)??0;
    const reportedFeeQuoteTotal=Number(feeAccounting.quoteFees||0);
