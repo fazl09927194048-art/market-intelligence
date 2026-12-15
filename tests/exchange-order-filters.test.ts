@@ -31,6 +31,22 @@ test('market orders use MARKET_LOT_SIZE and require a reference price', () => {
   assert.ok(missingPrice.blockers.some(x => x.includes('reference price')));
 });
 
+test('rejects malformed or non-positive exchange filter bounds', () => {
+  const malformed = {
+    filters: [
+      { filterType: 'PRICE_FILTER', minPrice: '-1', maxPrice: '100', tickSize: '0.1' },
+      { filterType: 'LOT_SIZE', minQty: '0', maxQty: '100', stepSize: '0.001' },
+      { filterType: 'MARKET_LOT_SIZE', minQty: '0', maxQty: '100', stepSize: '0.001' },
+      { filterType: 'MIN_NOTIONAL', notional: '0' },
+    ],
+  };
+  const result = validateFuturesOrderFilters({ market: malformed, orderType: 'LIMIT', quantity: 0.01, price: 10 });
+  assert.equal(result.valid, false);
+  assert.ok(result.blockers.some(x => x.includes('Quantity filter')));
+  assert.ok(result.blockers.some(x => x.includes('Price filter')));
+  assert.ok(result.blockers.some(x => x.includes('Minimum notional filter')));
+});
+
 test('fails closed when the required market quantity filter is missing', () => {
   const incomplete = { filters: market.filters.filter(x => x.filterType !== 'MARKET_LOT_SIZE') };
   const result = validateFuturesOrderFilters({ market: incomplete, orderType: 'MARKET', quantity: 0.01, referencePrice: 60000 });
