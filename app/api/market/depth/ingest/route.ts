@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { checkLearningWriteAccess } from '@/lib/learning-auth';
-import { consumeRateLimit, tooLarge } from '@/lib/request-guard';
+import { consumeRateLimit, readBoundedTextBody } from '@/lib/request-guard';
 import { loadStoredFuturesDepthBook, persistFuturesDepthHeartbeat } from '@/lib/dro-futures-depth-store';
 import { verifyLiquidationBatchSignature } from '@/lib/historical-futures-liquidations';
 
@@ -18,19 +18,16 @@ export async function POST(request: Request) {
     { ok: false, error: 'Futures depth heartbeat rate limit reached.' },
     { status: 429, headers: { 'Cache-Control': 'no-store', 'Retry-After': String(guard.retryAfter) } },
   );
-  if (tooLarge(request, 512_000)) return NextResponse.json(
-    { ok: false, error: 'Request body is too large.' },
-    { status: 413, headers: { 'Cache-Control': 'no-store' } },
-  );
   if (!process.env.DATABASE_URL) return NextResponse.json(
     { ok: false, error: 'Futures depth storage is unavailable.' },
     { status: 503, headers: { 'Cache-Control': 'no-store' } },
   );
-  const raw = await request.text();
-  if (new TextEncoder().encode(raw).byteLength > 512_000) return NextResponse.json(
-    { ok: false, error: 'Request body is too large.' },
-    { status: 413, headers: { 'Cache-Control': 'no-store' } },
+  const parsedBody = await readBoundedTextBody(request, 512_000);
+  if (!parsedBody.ok) return NextResponse.json(
+    { ok: false, error: parsedBody.error },
+    { status: parsedBody.status, headers: { 'Cache-Control': 'no-store' } },
   );
+  const raw = parsedBody.value;
   if (!verifyLiquidationBatchSignature(raw, request.headers.get('x-dro-signature'), process.env.DRO_LIQUIDATION_INGEST_SECRET)) {
     return NextResponse.json(
       { ok: false, error: 'Futures depth signature is invalid or not configured.' },
