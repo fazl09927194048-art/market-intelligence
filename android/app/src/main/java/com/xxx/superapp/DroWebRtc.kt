@@ -54,8 +54,13 @@ class DroWebRtc(
 
     private fun addOrQueueRemoteCandidate(candidate: IceCandidate) {
         val current = peer
-        if (current?.remoteDescription != null) current.addIceCandidate(candidate)
-        else pendingRemoteCandidates.add(candidate)
+        if (current?.remoteDescription != null) {
+            // WebRTC can reject a candidate transiently while SDP/ICE state settles.
+            // Keep it queued instead of acknowledging and silently losing it.
+            if (!current.addIceCandidate(candidate)) pendingRemoteCandidates.add(candidate)
+        } else {
+            pendingRemoteCandidates.add(candidate)
+        }
     }
 
     private fun flushPendingRemoteCandidates() {
@@ -66,7 +71,10 @@ class DroWebRtc(
             pendingRemoteCandidates.clear()
             copy
         }
-        queued.forEach { current.addIceCandidate(it) }
+        val rejected = queued.filterNot { current.addIceCandidate(it) }
+        if (rejected.isNotEmpty()) synchronized(pendingRemoteCandidates) {
+            pendingRemoteCandidates.addAll(0, rejected)
+        }
     }
 
     fun start() {
