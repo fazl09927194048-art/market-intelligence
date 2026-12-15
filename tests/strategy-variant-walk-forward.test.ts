@@ -84,6 +84,19 @@ test('changing only sealed TEST candles cannot change the validation research le
   const b = runStrategyVariantWalkForward({ candles: changed, config: fundedConfig, now: 2_000_000_000_000 });
   assert.equal(a.researchLeader?.strategyId, b.researchLeader?.strategyId);
   assert.deepEqual(a.researchLeader?.validation, b.researchLeader?.validation);
+  const changedRows = new Map(b.results.map(row => [row.strategyId, row]));
+  for (const originalRow of a.results) {
+    const changedRow = changedRows.get(originalRow.strategyId);
+    assert.ok(changedRow, `missing variant ${originalRow.strategyId}`);
+    assert.deepEqual(changedRow.validation, originalRow.validation,
+      `sealed TEST candles changed VALIDATION metrics for ${originalRow.strategyId}`);
+    assert.equal(changedRow.researchScore, originalRow.researchScore,
+      `sealed TEST candles changed research ranking for ${originalRow.strategyId}`);
+  }
+  assert.ok(a.results.some(row => {
+    const changedRow = changedRows.get(row.strategyId)!;
+    return JSON.stringify(row.test) !== JSON.stringify(changedRow.test);
+  }), 'the modified holdout candles should change at least one TEST metric');
   assert.equal(a.selected, null);
   assert.equal(b.selected, null);
 });
