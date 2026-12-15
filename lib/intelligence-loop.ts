@@ -26,6 +26,7 @@ import { buildDerivativesPressureSnapshot } from '@/lib/dro-cognitive-core/deriv
 import { analyzeDerivativesPressure, type DerivativesPressureReport } from '@/lib/dro-cognitive-core/derivatives-pressure-analyzer';
 import { loadStoredHistoricalFuturesOpenInterest } from '@/lib/historical-futures-open-interest';
 import { buildChartContextCacheKey } from '@/lib/dro-cycle-cache-identity';
+import { createBoundedScheduler } from '@/lib/dro-analysis-scheduler';
 
 type Story = { title: string; source: string; publishedAt: string; url: string; category: string };
 const FEEDS = [
@@ -96,6 +97,8 @@ function buildMarketIntelligenceScore(technical:any,multi:any,risk:any,signal:an
 }
 
 const cycleInFlight=new Map<string,ReturnType<typeof runCycleInternal>>();
+// Per-process protection: this limits pressure on one Node.js worker, not the whole Render service.
+const analysisScheduler=createBoundedScheduler({maxConcurrent:3,maxQueued:12});
 async function loadStrategyOpenInterestChange(symbol:string,interval:string,now=Date.now()):Promise<number|null>{
   const supportedPeriods=new Set(['5m','15m','30m','1h','2h','4h','6h','12h','1d']);
   if(!supportedPeriods.has(interval))return null;
@@ -286,7 +289,7 @@ export async function runIntelligenceCycle(symbol='BTCUSDT',interval='15m',chart
   if(cached&&Date.now()-cached.at<CYCLE_CACHE_TTL_MS){return {...cached.result,cycleId:`${safeSymbol}-cached-${cached.at}`,generatedAt:new Date(cached.result.generatedAt).toISOString(),chartContext:chart};}
   const pending=cycleInFlight.get(key);
   if(pending){const result=await pending;return {...result,cycleId:`${safeSymbol}-shared-${Date.now()}`,generatedAt:new Date().toISOString(),chartContext:chart};}
-  const promise=runCycleInternal(safeSymbol,safeInterval,chart,chartVision).then(result=>{cycleCache.set(key,{at:Date.now(),result});if(cycleCache.size>24){const oldest=[...cycleCache.entries()].sort((a,b)=>a[1].at-b[1].at)[0];if(oldest)cycleCache.delete(oldest[0]);}return result;}).finally(()=>cycleInFlight.delete(key));
+  const promise=analysisScheduler.run(()=>runCycleInternal(safeSymbol,safeInterval,chart,chartVision)).then(result=>{cycleCache.set(key,{at:Date.now(),result});if(cycleCache.size>24){const oldest=[...cycleCache.entries()].sort((a,b)=>a[1].at-b[1].at)[0];if(oldest)cycleCache.delete(oldest[0]);}return result;}).finally(()=>cycleInFlight.delete(key));
   cycleInFlight.set(key,promise);
   return promise;
 }
