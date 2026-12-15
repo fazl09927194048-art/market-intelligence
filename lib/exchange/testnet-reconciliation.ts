@@ -6,7 +6,7 @@ export type ReconciliationOrderLookup = {
 
 export type ReconciliationAssessmentInput = {
   intent: string;
-  clientOrderIds: { entry?: string; stop?: string; takeProfit?: string };
+  clientOrderIds: { entry?: string; stop?: string; takeProfit?: string };\n  expectedProtectionPrices?: { stop?: number; takeProfit?: number };
   observations: ReconciliationOrderLookup[];
   openOrders: Record<string, unknown>[];
   openOrdersAvailable: boolean;
@@ -25,18 +25,24 @@ export function assessTestnetReconciliation(input: ReconciliationAssessmentInput
   const entry = input.observations[0]?.order ?? null;
   const entrySide = String(entry?.side ?? '').toUpperCase();
   const expectedExitSide = entrySide === 'BUY' ? 'SELL' : entrySide === 'SELL' ? 'BUY' : '';
-  const isProtection = (row: Record<string, unknown>, id: string | undefined, type: string) =>
-    Boolean(id) && clientId(row) === id &&
-    String(row.type ?? '').toUpperCase() === type &&
-    String(row.status ?? '').toUpperCase() === 'NEW' &&
-    String(row.side ?? '').toUpperCase() === expectedExitSide &&
-    String(row.positionSide ?? 'BOTH').toUpperCase() === 'BOTH' &&
-    truthy(row.closePosition);
+  const isProtection = (row: Record<string, unknown>, id: string | undefined, type: string, expectedPrice: number | undefined) => {
+    const actualPrice = Number(row.stopPrice);
+    const validExpectedPrice = expectedPrice !== undefined && Number.isFinite(expectedPrice) && expectedPrice > 0;
+    const priceMatches = validExpectedPrice && Number.isFinite(actualPrice) && actualPrice > 0 &&
+      Math.abs(actualPrice - expectedPrice) <= Math.max(1e-8, expectedPrice * 1e-8);
+    return Boolean(id) && clientId(row) === id &&
+      String(row.type ?? '').toUpperCase() === type &&
+      String(row.status ?? '').toUpperCase() === 'NEW' &&
+      String(row.side ?? '').toUpperCase() === expectedExitSide &&
+      String(row.positionSide ?? 'BOTH').toUpperCase() === 'BOTH' &&
+      String(row.workingType ?? '').toUpperCase() === 'MARK_PRICE' &&
+      priceMatches && truthy(row.closePosition);
+  };
 
   const protections = input.intent === 'TESTNET_ORDER_HARNESS'
     ? {
-        stopVisible: input.openOrdersAvailable && input.openOrders.some(row => isProtection(row, input.clientOrderIds.stop, 'STOP_MARKET')),
-        takeProfitVisible: input.openOrdersAvailable && input.openOrders.some(row => isProtection(row, input.clientOrderIds.takeProfit, 'TAKE_PROFIT_MARKET')),
+        stopVisible: input.openOrdersAvailable && input.openOrders.some(row => isProtection(row, input.clientOrderIds.stop, 'STOP_MARKET', input.expectedProtectionPrices?.stop)),
+        takeProfitVisible: input.openOrdersAvailable && input.openOrders.some(row => isProtection(row, input.clientOrderIds.takeProfit, 'TAKE_PROFIT_MARKET', input.expectedProtectionPrices?.takeProfit)),
         expectedExitSide: expectedExitSide || null,
       }
     : null;
