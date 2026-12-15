@@ -1,5 +1,6 @@
 function modeWillBeAutonomous(requested:unknown,risk:any){return String(risk.execution_mode||requested||'PAPER').toUpperCase()==='AUTONOMOUS'}
 import {NextRequest,NextResponse} from 'next/server';
+import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
 import {getExchange,ensureExchangeSchema,db,audit,getTradingRisk} from '@/lib/exchange/db';
@@ -14,7 +15,8 @@ function requestedSideForOrder(side:string){return side==='BUY'?'LONG':'SHORT'}
 export async function POST(req:NextRequest){
  try{
   if(!sameOrigin(req)) return NextResponse.json({ok:false,error:'Cross-origin trading requests are blocked.'},{status:403});
-  const userId=await getSessionUserId(); const b=await req.json();
+  const rate=consumeRateLimit(req,'trading-order',20); if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
+  const userId=await getSessionUserId(); const parsed=await readBoundedJsonBody<Record<string,unknown>>(req,16_384); if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status}); const b=parsed.value;
   const exchangeId=String(b.exchangeId||''), symbol=String(b.symbol||'').toUpperCase(), side=String(b.side||'').toUpperCase(), type=String(b.type||'MARKET').toUpperCase();
   const quantity=num(b.quantity), quoteQuantity=num(b.quoteOrderQty), price=num(b.price);
   if(quantity!==undefined&&quantity>0&&quoteQuantity!==undefined&&quoteQuantity>0) return NextResponse.json({ok:false,error:'Provide either quantity or quoteOrderQty, not both; mixing them can misstate risk and cause exchange rejection.'},{status:400});
@@ -35,7 +37,9 @@ export async function POST(req:NextRequest){
    const tp=Number(plan?.takeProfit);
    const validNumbers=[entry,stop,tp].every(Number.isFinite);
    const sideMatch=String(plan?.side||'NO TRADE')===requestedSide;
-   const fresh=Date.now()-new Date(String(cycle.generatedAt||'')).getTime()<=120000;
+   const generatedAt=Date.parse(String(cycle.generatedAt||''));
+   const ageMs=Date.now()-generatedAt;
+   const fresh=Number.isFinite(generatedAt)&&ageMs>=-30000&&ageMs<=120000;
    const minConfidence=65;
    const minRR=1.5;
    if(!fresh||!cycle.dataValid||plan?.status!=='SIGNAL'||!plan?.invalidation||!sideMatch||!validNumbers||confidence<minConfidence||rr<minRR) {

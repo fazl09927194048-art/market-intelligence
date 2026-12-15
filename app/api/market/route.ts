@@ -1,9 +1,12 @@
+import {consumeRateLimit} from '@/lib/request-guard';
 import {NextResponse} from 'next/server';
 import {getMarketService} from '@/lib/market-provider';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
+export async function GET(request:Request) {
+  const rate=consumeRateLimit(request,'market-snapshot',120);
+  if(!rate.allowed)return NextResponse.json({error:'Too many market requests. Please retry shortly.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   try {
     const result = await getMarketService();
     const dataValid = result.markets.length > 0 && result.markets.every(x => x.quality === 'live');

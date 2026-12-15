@@ -97,6 +97,8 @@ export async function pairDevice(input:{code:string;deviceId:string;name?:string
    await client.query(`UPDATE devices SET public_key=$2,trusted=TRUE,revoked=FALSE,last_seen_at=NOW() WHERE id=$1`,[device.id,input.publicKey||null]);
   }
   await client.query(`INSERT INTO device_permissions(device_id) VALUES($1) ON CONFLICT(device_id) DO NOTHING`,[device.id]);
+  // Re-pairing rotates the device credential: a previously copied/lost token must stop working.
+  await client.query(`UPDATE device_sessions SET revoked_at=NOW() WHERE device_id=$1 AND revoked_at IS NULL`,[device.id]);
   const token=randomBytes(32).toString('base64url');
   await client.query(`INSERT INTO device_sessions(device_id,user_id,token_hash,expires_at,last_seen_at) VALUES($1,$2,$3,NOW()+INTERVAL '30 days',NOW())`,[device.id,row.user_id,hash(token)]);
   await client.query(`INSERT INTO remote_control_audit_logs(user_id,device_id,event,metadata) VALUES($1,$2,'DEVICE_PAIRED',$3)`,[row.user_id,device.id,JSON.stringify({platform:input.platform||'android'})]);
@@ -154,13 +156,63 @@ export async function updatePhoneSessionMode(userId:string,mode:string){
 export async function createAction(userId:string,sessionId:string,actionType:string,payload:any,idempotencyKey?:string){
  const d=db(); if(!d) throw new Error('Database is not configured'); await schema(d);
  const validated=validatePhoneAction(actionType,payload);
- // Resolve the public session token to the internal UUID and enforce ownership/state in the database.
- const session=await d.query(`SELECT id,mode FROM dro_phone_sessions WHERE session_id=$1 AND user_id=$2 AND ended_at IS NULL AND emergency_stopped=FALSE ORDER BY created_at DESC LIMIT 1`,[sessionId,userId]);
- if(!session.rows[0]) throw new Error('PHONE_SESSION_NOT_ACTIVE');
- if(String(session.rows[0].mode).toUpperCase()==='OBSERVE') throw new Error('OBSERVE_MODE_READ_ONLY');
- const q=await d.query(`INSERT INTO remote_actions(user_id,phone_session_id,action_type,payload,idempotency_key) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO UPDATE SET updated_at=NOW() RETURNING id,action_type,state,created_at`,[userId,session.rows[0].id,validated.actionType,validated.serialized,idempotencyKey||null]);
- await d.query(`INSERT INTO remote_control_audit_logs(user_id,session_id,event,metadata) VALUES($1,$2,'REMOTE_ACTION_REQUESTED',$3)`,[userId,session.rows[0].id,JSON.stringify({actionType})]);
- return q.rows[0];
+ const key=idempotencyKey?.trim()||null;
+ if(key!==null&&(!/^[A-Za-z0-9._:-]{1,160}$/.test(key)))throw new Error('INVALID_IDEMPOTENCY_KEY');
+ const client=await d.connect();
+ try{
+  await client.query('BEGIN');
+  // Serialize action creation against mode changes and emergency-stop updates.
+  const session=await client.query(
+   `SELECT id,mode FROM dro_phone_sessions
+    WHERE session_id=$1 AND user_id=$2 AND ended_at IS NULL AND emergency_stopped=FALSE
+    ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+   [sessionId,userId]
+  );
+  if(!session.rows[0])throw new Error('PHONE_SESSION_NOT_ACTIVE');
+  const sessionDbId=String(session.rows[0].id);
+  if(String(session.rows[0].mode).toUpperCase()==='OBSERVE')throw new Error('OBSERVE_MODE_READ_ONLY');
+
+  let action:any;
+  if(key){
+   const inserted=await client.query(
+    `INSERT INTO remote_actions(user_id,phone_session_id,action_type,payload,idempotency_key)
+     VALUES($1,$2,$3,$4::jsonb,$5)
+     ON CONFLICT(user_id,idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING
+     RETURNING id,action_type,state,created_at`,
+    [userId,sessionDbId,validated.actionType,validated.serialized,key]
+   );
+   if(inserted.rows[0])action=inserted.rows[0];
+   else{
+    const existing=await client.query(
+     `SELECT id,action_type,state,created_at,
+       (phone_session_id=$2 AND action_type=$3 AND payload=$4::jsonb) AS same_request
+      FROM remote_actions WHERE user_id=$1 AND idempotency_key=$5 LIMIT 1 FOR UPDATE`,
+     [userId,sessionDbId,validated.actionType,validated.serialized,key]
+    );
+    if(!existing.rows[0]||!existing.rows[0].same_request)throw new Error('IDEMPOTENCY_KEY_REUSED');
+    action=existing.rows[0];
+   }
+  }else{
+   const inserted=await client.query(
+    `INSERT INTO remote_actions(user_id,phone_session_id,action_type,payload)
+     VALUES($1,$2,$3,$4::jsonb) RETURNING id,action_type,state,created_at`,
+    [userId,sessionDbId,validated.actionType,validated.serialized]
+   );
+   action=inserted.rows[0];
+  }
+  if(action){
+   await client.query(
+    `INSERT INTO remote_control_audit_logs(user_id,session_id,event,metadata)
+     VALUES($1,$2,'REMOTE_ACTION_REQUESTED',$3)`,
+    [userId,sessionDbId,JSON.stringify({actionType:validated.actionType,idempotentReplay:Boolean(key&&action.state!=='REQUESTED')})]
+   );
+  }
+  await client.query('COMMIT');
+  return action;
+ }catch(error){
+  await client.query('ROLLBACK').catch(()=>undefined);
+  throw error;
+ }finally{client.release();}
 }
 export async function emergencyStop(userId:string){
  const d=db(); if(!d) throw new Error('Database is not configured'); await schema(d);

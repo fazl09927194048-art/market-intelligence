@@ -235,3 +235,219 @@ The following paths were compared at source level, not just by filename.
 - `app/api/phone-control/webrtc/route.ts`: integration rejects array payloads and accepts the current nested signal payload while retaining compatibility with the legacy body shape. PR #2 requires the nested `payload` shape and rejects the legacy form. Preserve integration's compatibility behavior and add tests for both supported client payload forms.
 
 This review identifies two concrete Android preservation tasks (Digital Lab activities/resources and combined WebRTC lifecycle behavior) and confirms that the older PR #3 trading/exchange files should not overwrite the hardened integration versions. No application source files have been overwritten as part of this review.
+
+### WebRTC reconciliation and CI retry — 2026-12-15 19:45 UTC+03:30
+
+#### PR #2 vs integration WebRTC source review
+
+Compared `android/app/src/main/java/com/xxx/superapp/DroWebRtc.kt` in PR #2 (`fix/phone-control-webrtc-v2`) with the reconciliation branch.
+
+- Integration already contains PR #2's session restart detection, peer recreation, ICE restart attempts, adaptive portrait/landscape capture sizing, quality-control data channel handling and cleanup.
+- Integration additionally contains a pending remote ICE candidate queue and flush after remote SDP installation, plus signal-ID de-duplication.
+- PR #2's current file does not contain the pending candidate queue. Replacing integration's file with PR #2 would regress ICE ordering behavior.
+- Therefore no wholesale PR #2 WebRTC file was copied. The current integration implementation is retained as the stronger combined baseline.
+
+#### New bounded signal de-duplication behavior
+
+- Replaced the unordered mutable set with an insertion-ordered `LinkedHashSet`.
+- Added `markSignalSeen`: repeated nonblank signal IDs are ignored; blank IDs remain processable for backward compatibility.
+- The seen-ID cache is bounded to 500 entries by evicting only the oldest ID rather than clearing the entire set. This reduces unnecessary replay of previously seen signals after cache rollover.
+- This is a memory/behavior hardening change; Android CI is still required to validate compilation and runtime behavior.
+
+#### Android CI result and mitigation
+
+- The earlier PR validation build failed while downloading `com.google.code.findbugs:jsr305:3.0.2` from Maven Central with HTTP 429 Too Many Requests. This is a dependency-repository rate-limit failure, not a Kotlin/compiler diagnostic.
+- The exact earlier commit's push-triggered Android build completed successfully, producing Debug and Release build outputs in CI.
+- The workflow now retries up to three times only when Gradle output contains a Maven HTTP 429 / Too Many Requests response, uses at most two Gradle workers, and fails immediately for unrelated compilation/build errors.
+- Latest commit at time of this note: `93263acaea91cadfd64daa13a90501825a76429e`.
+- CI for that latest commit has been queued/in progress; no success claim is made until the run completes.
+
+No PR was merged, no production deployment occurred, no Testnet or LIVE order was sent, and no APK was published as a release.
+
+
+### PR #2 overlap final behavior review — 2026-12-15 19:55 UTC+03:30
+
+Reviewed the remaining PR #2 / integration overlaps:
+
+- `DROAccessibilityService.kt`: integration is stronger than PR #2. It polls on a dedicated scheduled executor independent of accessibility UI events, prevents overlapping polls with an atomic guard, checks global-action return values, supports distinct SWIPE and SCROLL handling, and reports gesture success/failure from the asynchronous gesture callback. PR #2 reports gesture success immediately and only polls when an accessibility event arrives. Do not copy PR #2's older service.
+- `app/phone-control/page.tsx`: integration adds persisted session-mode display/change, OBSERVE mode handling, command idempotency keys, explicit error handling, and disables the not-yet-implemented screenshot action rather than advertising a nonfunctional control. PR #2 lacks these safeguards. Preserve integration.
+- `app/api/phone-control/webrtc/route.ts`: integration rejects array payloads and keeps compatibility with the nested payload contract; PR #2's validation is weaker. Preserve integration.
+- `lib/dro-phone-control.ts`: integration adds phone action schema validation, explicit mode allow-list, OBSERVE read-only enforcement, and cancellation of queued actions when switching to OBSERVE. PR #2 lacks these protections. Preserve integration.
+
+All six PR #2 / PR #5 overlap files have now been reviewed at behavior level. No PR #2 file replacement is required; the integration branch already contains the desired behavior or a safer implementation.
+
+### PR #6 branch ancestry reconciliation
+
+- The PR branch was one commit behind the integration base because the base contained the first code-level audit in `docs/DRO_PRE_MAJOR_UPDATE_BACKLOG.md`.
+- Reconciled the document content and created a two-parent merge commit `49c1d95d0df48aab6cf98274eac8e4ecab6986b6` with the integration base as the second parent. The tree retained all reviewed Android changes.
+- GitHub compare now reports PR #6 branch as 18 commits ahead and 0 behind integration; GitHub reports the PR mergeable=true.
+- Latest PR head at this review: `49c1d95d0df48aab6cf98274eac8e4ecab6986b6`.
+- Latest Android PR validation for that exact head: queued/in progress at the time of this note. Earlier Android PR validation for `93263aca` succeeded for both Debug and Release APK builds and artifact upload.
+- Web CI for `dbac301c` succeeded, including tests, typecheck, strategy benchmark, build and route smoke tests.
+
+No production deploy, PR #5 merge, Testnet order or LIVE order occurred.
+
+
+### PR #3 remaining web/trading overlap review — 2026-12-15 20:05 UTC+03:30
+
+Reviewed the remaining PR #3 / integration shared files:
+
+- `app/page.tsx`: integration is the stronger version. It retains custom watchlist add/remove, PWA install flow, and live market updates, while adding Futures WebSocket as the primary feed and a Spot fallback. PR #3 only uses the Spot WebSocket endpoint. Do not copy PR #3's homepage over integration.
+- `app/globals.css`: both versions define the same relevant CSS class set, including Phone Control, settings, watchlist, image scan, Deep Scan, analyst and DRO chat styles. No missing PR #3-only class was identified.
+- `app/api/watchlist/route.ts`: both versions enforce same-origin mutations, JSON content type, request-size limits, authenticated changes, rate limiting, symbol validation and no-store responses. Integration uses the shared request/rate-limit helpers; no PR #3-only behavior needs porting.
+- `lib/shared-watchlist.ts`: both versions implement the same shared-database symbol list and 20-symbol limit; integration is the current canonical implementation. No wholesale replacement needed.
+- `lib/market.ts`: provider validation, freshness/quality metadata, and multi-provider market snapshot logic are equivalent; the files are functionally aligned. No port needed.
+- `lib/trade-command-engine.ts`: PR #3 contains older direct Futures close/protection execution paths. Integration intentionally blocks autonomous Futures close/protection in this natural-language executor and directs Futures closes to the dedicated reduceOnly endpoint. Integration also blocks Spot bracket protection until atomic OCO/equivalent behavior is verified and uses command idempotency before close submission. These are deliberate safety constraints; do not copy PR #3's broader execution paths.
+
+Together with the earlier overlap review, all 12 PR #3 / PR #5 shared paths have now received a behavior-level review. The only PR #3-only Android activities/resources were preserved in PR #6; no older trading/exchange code was copied.
+
+### Current Stage 1 state
+
+- PR #2 overlap review: complete; integration has equal or stronger behavior across all 6 shared files.
+- PR #3 overlap review: complete; integration's current web, market, watchlist, exchange and trading safety behavior is retained; unique Android UI files are preserved by PR #6.
+- PR #6 branch comparison: 19 commits ahead, 0 behind integration after the explicit two-parent ancestry reconciliation.
+- PR #6 is still Draft and not merged. GitHub last reported it mergeable, with checks pending/unstable.
+- Android PR validation on commit `93263aca` succeeded for Debug and Release APKs. A newer PR validation run for the ancestry-reconciled head is still in progress.
+- Web CI on the ancestry-reconciled head `49c1d95d` succeeded; the documentation-only follow-up is running its own CI.
+- Remaining Stage 1 work: final latest-head Android CI, review PR #3's Android-only build workflow/manifest assumptions, run real-device install and screen-capture/Phone Control acceptance checks, then complete the PR #5/PR #6 integration plan.
+
+No production deployment, PR #5 merge, PR #6 merge, Testnet order or LIVE order occurred.
+
+
+### Android Settings connectivity audit — 2026-12-15 20:12 UTC+03:30
+
+Reviewed the preserved native Settings and Website screens.
+
+- Found a real Settings test-connection bug: the button used the previously saved `server_url` preference rather than the URL currently entered in the form. This could test the wrong server before/after editing the field.
+- Fixed the action to validate HTTPS and test the current field value directly; it no longer depends on saving the setting first.
+- The Website screen already rejects non-HTTPS base URLs, disables file/content access in WebView, and destroys the WebView on exit.
+- The Settings screen documents that local chat/journal history remains on-device and does not store exchange API keys.
+
+Latest Android Settings commits: `7964a1c` and `2982439`. Fresh CI is required for these latest edits; no build-success claim is made for them yet.
+
+
+### Full-branch audit continuation — 2026-12-15 20:54 UTC+03:30
+
+Audited the recursive tree at branch head during this review: 322 tracked files, including 80 API route files, 100 library files, 22 Android files, 53 test files and 4 GitHub Actions workflows. This is a staged risk-based audit; it is not a claim that every line in all 322 files has been manually verified.
+
+#### Concrete issues found and fixed on the PR #6 branch
+
+1. **WebRTC schema DDL ran on every poll.** `lib/phone-webrtc.ts` previously executed `CREATE TABLE/INDEX IF NOT EXISTS` on each signal GET/POST. It now memoizes a single in-flight schema initialization promise and retries initialization only after a failure.
+2. **WebRTC signals could be lost before the peer processed them.** The server previously deleted signals immediately after reading them. Signaling now retains messages until the receiving web or Android peer acknowledges the signal IDs. Both clients acknowledge processed/previously seen messages and leave unprocessed messages available for retry. Old unacknowledged rows are bounded by a 10-minute cleanup window.
+3. **Re-pairing did not revoke previous Android device tokens.** `pairDevice` now revokes prior device sessions for that device inside the pairing transaction before issuing the replacement token.
+4. **Android WebRTC leaked SurfaceTextureHelper resources on reconnect/restart.** `DroWebRtc.kt` now retains the helper and disposes it together with the capturer/video source during session restart, peer reconnect and service shutdown.
+5. **Accessibility actions ignored the configured DRO server.** `DROAccessibilityService.kt` had a hard-coded production URL for action polling and result reporting, while Settings/Pairing/Chat/WebRTC used the configured server. It now reads the same `dro_control.server_url` preference and rejects non-HTTPS URLs. This closes a real custom-server mismatch.
+6. **Verification endpoints lacked route-level rate limits.** Email/SMS verification send and verification-check endpoints now apply per-process request limits and return HTTP 429 with Retry-After. The helper is process-local, so a shared/distributed limiter remains a production-hardening item for multi-instance deployments.
+
+#### High-risk areas reviewed in this continuation
+
+- Phone-control pair/session/WebRTC/action/heartbeat/config API routes and the Android WebRTC/accessibility clients.
+- Trading order, close, protection, emergency-stop and Testnet certification paths; Binance adapter, Testnet preflight and reconciliation helpers.
+- Auth registration/login and email/SMS verification routes.
+- Android manifest and primary app screens/settings/site/chat.
+- CI and Android validation workflow triggers.
+
+#### Known limitations / findings not yet closed
+
+- WebRTC TURN configuration is optional. Without a configured TURN relay, some carrier/NAT networks may fail to establish a peer connection even when STUN works. Real-network/device acceptance remains required.
+- The Android signing public key is provisioned and sent during pairing but is not yet used for request signatures/challenge-response. Device authorization currently relies on the random bearer token stored encrypted with Android Keystore.
+- Request rate limiting currently uses process memory; it is not globally consistent across multiple Render instances and depends on trustworthy proxy IP headers. Replace with shared storage and verify proxy header behavior before scaling.
+- Real Android hardware testing remains outstanding: permission flow, custom server, pairing/token rotation, TURN, live stream, reconnect, accessibility gestures, text entry, OBSERVE mode and emergency stop.
+- Trading live entry remains deliberately blocked pending exchange-side SL/TP protection verification. CONFIRM remains preview-only. No Testnet or LIVE order was sent in this audit.
+- Full branch review continues; areas still requiring focused review include the complete market-provider/freshness pipeline, analyst/evidence contracts, learning scheduler persistence, all remaining API routes, and UI controls/call-site wiring.
+
+#### Latest branch and CI snapshot at time of note
+
+- Branch: `reconciliation/stage-1-pr-overlap`
+- Latest commit: `b9ba97e145da8fb235da52a011da8d481a71dc5b`
+- PR #6 remains Draft, open and unmerged; branch is 34 commits ahead / 0 behind integration at the last compare before this addendum.
+- Android build validation run [49595230011](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49595230011) is in progress.
+- Web CI run [49595214213](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49595214213) is in progress.
+- Previous exact-head Android run [49592531834](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49592531834) passed before the WebRTC acknowledgement, token-rotation, helper-lifecycle, accessibility-server and verification-rate-limit changes.
+
+No merge, production deployment, Testnet order, LIVE order or release publication was performed.
+
+
+### Futures-primary market integrity audit — 2026-12-15 21:05 UTC+03:30
+
+A further cross-layer review found that the analysis engine was Futures-first, but the visible chart/API path was not consistently Futures-first. This could display a Spot candle/book beside Futures trade-flow and mislead the user about the execution venue.
+
+#### Concrete issues fixed
+
+1. **Chart candles were Spot while DRO execution analysis was Futures.** `/api/klines` and the MarketChart REST fallback used Binance Spot kline endpoints; the chart WebSocket used the Spot stream. Both now use Binance USD-M Futures REST and `wss://fstream.binance.com`.
+2. **Chart order book was Spot while trade tape preferred Futures.** `/api/orderbook` now reads USD-M Futures depth; `/api/trades` no longer silently falls back to Spot aggTrades. If Futures trades are unavailable, the endpoint returns an unavailable response instead of mixing venues.
+3. **Live candle volume units differed from REST.** MarketChart's WebSocket update used quote volume (`k.q`) while REST returned base volume (`x[5]`). It now uses Futures base volume (`k.v`) consistently.
+4. **REST order-book imbalance used incompatible units.** The endpoint returned absolute notional difference while the UI rendered it as a percentage. It now returns normalized percentage imbalance and separately exposes `imbalanceNotional`.
+5. **Generic market snapshot freshness was based on local receipt time.** This could label cached/old provider data as live. CoinGecko now requests `last_updated_at`, Binance uses `closeTime`, and CryptoCompare uses `LASTUPDATE`. Missing/invalid or implausibly future timestamps are stale; small provider clock skew (up to 30 seconds) is tolerated. Added deterministic freshness boundary tests.
+6. **Stale generic market snapshots still counted as valid in the intelligence loop.** The market quality factor and top-level `dataValid` now require all returned reference snapshots to be fresh.
+7. **Signal/forecast/trade-plan helpers could substitute Spot price when Futures price was missing.** The signal and forecast engines now require Futures price and Futures candle history; intelligence memory, forecast snapshots and blocked-plan reference entries no longer substitute Spot price. Spot remains a separately labelled reference source.
+
+#### Validation status
+
+- Web CI run [49596657125](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49596657125) for source head `62753b3510dfc8168b207cacec02dfde02bc84ef`: npm install and test suite passed; typecheck was running at the time of this note.
+- Android validation run [49596681672](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49596681672) for the same source head: source/resource verification and Gradle setup passed; Debug/Release APK build was running.
+- Previous web CI run [49596373941](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49596373941) passed for earlier head `dc9f33a`, before the chart and Futures-only signal changes.
+- These changes are code-reviewed and CI-pending; do not treat them as production-verified or real-exchange-tested.
+
+No merge, production deployment, Testnet order, LIVE order or release publication was performed.
+
+
+### Auth, API abuse and safety-UI audit — 2026-12-15 21:18 UTC+03:30
+
+#### Additional concrete findings fixed
+
+1. **Concurrent verification sends could bypass the 60-second cooldown.** Email verification used a check-then-insert flow without a lock, while Twilio SMS did not use the per-account cooldown at all. Added an `auth_verification_sends` table and transaction-scoped advisory locks per user/channel. Both email and SMS now reserve a cooldown atomically before delivery.
+2. **Concurrent OTP checks could exceed the five-attempt limit.** Verification now locks the active code row with `FOR UPDATE`, commits failed-attempt increments before returning the error, and consumes the code atomically on success. Hash comparison uses `timingSafeEqual`.
+3. **Auth and phone-control request bodies were not consistently bounded.** Login, registration, verification, pairing, session management, device heartbeats/actions and WebRTC signaling now use bounded JSON parsing. WebRTC and device polling/result endpoints also have route-level rate limits.
+4. **Trading endpoints lacked consistent abuse/body controls.** Order, close, protection and reconciliation requests now have rate limits and bounded bodies. The trading emergency-stop endpoint now requires same-origin JSON, a strict boolean `enabled`, a small body cap and a rate limit.
+5. **Emergency-stop UI could remain optimistically toggled after an API failure.** The Settings UI now rolls back the displayed state on HTTP/API failure and reflects the server-confirmed value on success.
+6. **Market data endpoints could be polled without route-level limits.** Added limits to market snapshot, price, klines, orderbook, trades, global metrics and intelligence endpoints. Symbol/interval/limit query validation was tightened on the Futures chart routes.
+7. **Advanced market status could report LIVE when only Spot data was available.** The advanced endpoint now requires a healthy Futures price and at least 20 Futures candles; the UI only labels the feed LIVE when those Futures health checks pass.
+8. **Auth health-check pools could remain open on query failure.** The endpoint now closes the temporary pool in a `finally` block, has a request limit and no longer returns raw database error codes.
+9. **Encrypted device-token preferences were not excluded from Android backup.** Added `dro_secure.xml` to cloud backup and device-transfer exclusions because the Android Keystore encryption key is not restored with backed-up ciphertext.
+10. **Authenticated user response caching was not explicitly disabled.** `/api/auth/me` now sends `Cache-Control: no-store`.
+
+#### Latest validation
+
+- Current source head at time of note: `58b98eeb2664c01ae37e40264414ce7b99144a86`.
+- Web CI [49599206899](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49599206899) is in progress (dependency installation stage).
+- Android validation [49599222744](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49599222744) is in progress (Android SDK setup stage).
+- Earlier web CI [49596657125](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49596657125) passed before the later API/auth/Phone Control hardening changes; do not treat it as validation of this latest head.
+
+No production deployment, merge, Testnet order, LIVE order or release publication was performed.
+
+
+### Final audit pass — auth concurrency, API guards and UI safety — 2026-12-15 21:28 UTC+03:30
+
+Additional corrections after the prior audit note:
+
+- Added dedicated `auth_verification_sends` cooldown storage and transaction-scoped advisory locks. Email and SMS send reservations now serialize per account/channel; SMS no longer relies only on per-IP limits.
+- OTP verification now uses row locking and commits failed-attempt increments before returning, preventing concurrent requests from bypassing the five-attempt ceiling. OTP hash comparisons are constant-time.
+- Added bounded JSON parsing to login, registration and verification endpoints; login now rejects passwords outside the supported 1–128 character range.
+- The auth health route now closes its short-lived PostgreSQL pool on both success and failure and rate-limits probes. Authenticated `/api/auth/me` responses are explicitly no-store.
+- Added request rate limits and body caps to trading order, close, protection and reconciliation routes; the trading emergency-stop endpoint additionally requires a same-origin JSON request and a strict boolean.
+- Phone session management, pairing, heartbeat, action polling/results and WebRTC signaling now have body caps and route limits. Market/chart/global/intelligence routes have per-route limits and stronger query validation.
+- Advanced market endpoint and DRO panel now require healthy Futures price + OHLCV before showing LIVE; Spot-only data is not accepted as a healthy Futures snapshot.
+- Settings now rolls back the emergency-stop toggle when the API fails and displays the limitation explicitly: emergency stop blocks new entries, but does not cancel already-open exchange orders or close existing positions.
+- Android cloud backup/device transfer excludes both `dro_control.xml` and `dro_secure.xml`; the latter contains encrypted device-token material whose Android Keystore key is not restored with backup.
+
+#### CI note
+
+The validation concurrency groups intentionally cancel superseded runs when new commits arrive. On source head `58b98eeb`, web tests, typecheck and strategy benchmark all passed before the run was superseded during production build; Android SDK/resource verification passed before its APK build was superseded. These are partial checks, not a successful final CI result. A new run for the latest source head is required before calling the branch green.
+
+No production deployment, merge, Testnet order, LIVE order or release publication was performed.
+
+
+### Prediction learning correctness audit — 2026-12-15 21:42 UTC+03:30
+
+A further audit of persistent learning found a high-impact label-timing and venue-integrity defect:
+
+1. **Predictions were evaluated after a fixed 15 minutes regardless of their declared horizon.** The due query now waits until `created_at + horizon_minutes` (legacy rows without a horizon use a documented 15-minute default).
+2. **Learning labels used only the current price, not the price path during the forecast horizon.** The evaluator now fetches historical, closed Binance USD-M Futures candles from the prediction start through the completed horizon. Spot fallback has been removed.
+3. **Target/stop ordering is unknown when both levels fall within the same OHLC candle.** Added a pure outcome evaluator that returns NEUTRAL/AMBIGUOUS in this case rather than guessing which level was hit first.
+4. **Incomplete or gapped history is not used to label a prediction.** The evaluator requires a complete contiguous closed-candle path through the horizon; unavailable history is skipped rather than treated as a loss/win.
+5. Added unit tests for first target touch, first stop touch, same-candle ambiguity, horizon-close direction, flat movement and candle gaps.
+
+Also added rate limiting to the DRO evaluation/evolution/learning/status routes, bounded evolution/learning payloads, and changed prediction evaluation to a small batch to limit exchange/API load.
+
+This materially improves learning-label integrity but still needs CI validation and a controlled historical-data test before production use.

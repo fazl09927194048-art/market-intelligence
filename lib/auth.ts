@@ -60,6 +60,12 @@ async function ensureAuthSchema(database: Pool) {
       consumed_at TIMESTAMPTZ,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    CREATE TABLE IF NOT EXISTS auth_verification_sends (
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      channel TEXT NOT NULL CHECK (channel IN ('email','phone')),
+      last_sent_at TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY(user_id,channel)
+    );
   `);
   schemaReady = true;
 }
@@ -177,6 +183,7 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
   const database = db();
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
+  if (typeof password !== 'string' || password.length < 1 || password.length > 128) throw new Error('اطلاعات ورود نادرست است');
   const normalized = identifier.includes('@') ? normalizeEmail(identifier) : normalizePhone(identifier);
   const { rows } = await database.query(
     `SELECT id,name,email,phone,password_hash,email_verified,phone_verified,created_at,last_login_at
@@ -224,27 +231,86 @@ function verificationCodeHash(code: string) {
   return createHmac('sha256', secret).update(code).digest('hex');
 }
 function newVerificationCode() { return String(randomInt(100000, 1000000)); }
+export async function reserveVerificationSend(userId:string,channel:'email'|'phone') {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const client=await database.connect();
+  try {
+    await client.query('BEGIN');
+    // Serialize send reservations per user/channel across all application workers.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))',[userId,channel]);
+    const latest=await client.query(
+      `SELECT last_sent_at FROM auth_verification_sends WHERE user_id=$1 AND channel=$2 FOR UPDATE`,
+      [userId,channel]
+    );
+    if(latest.rows[0] && Date.now()-new Date(latest.rows[0].last_sent_at).getTime()<60000) {
+      throw new Error('لطفاً برای ارسال کد جدید ۶۰ ثانیه صبر کنید');
+    }
+    await client.query(
+      `INSERT INTO auth_verification_sends(user_id,channel,last_sent_at) VALUES($1,$2,NOW())
+       ON CONFLICT(user_id,channel) DO UPDATE SET last_sent_at=EXCLUDED.last_sent_at`,
+      [userId,channel]
+    );
+    await client.query('COMMIT');
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function createVerificationCode(userId: string, channel: 'email'|'phone') {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
-  const latest=await database.query(`SELECT created_at FROM auth_verification_codes WHERE user_id=$1 AND channel=$2 ORDER BY created_at DESC LIMIT 1`,[userId,channel]);
-  if(latest.rows[0] && Date.now()-new Date(latest.rows[0].created_at).getTime()<60000) throw new Error('لطفاً برای ارسال کد جدید ۶۰ ثانیه صبر کنید');
+  await reserveVerificationSend(userId,channel);
   const code=newVerificationCode(), expires=new Date(Date.now()+10*60*1000);
-  await database.query(`UPDATE auth_verification_codes SET consumed_at=NOW() WHERE user_id=$1 AND channel=$2 AND consumed_at IS NULL`,[userId,channel]);
-  await database.query(`INSERT INTO auth_verification_codes(user_id,channel,code_hash,expires_at) VALUES($1,$2,$3,$4)`,[userId,channel,verificationCodeHash(code),expires]);
+  await database.query(
+    `UPDATE auth_verification_codes SET consumed_at=NOW() WHERE user_id=$1 AND channel=$2 AND consumed_at IS NULL`,
+    [userId,channel]
+  );
+  await database.query(
+    `INSERT INTO auth_verification_codes(user_id,channel,code_hash,expires_at) VALUES($1,$2,$3,$4)`,
+    [userId,channel,verificationCodeHash(code),expires]
+  );
   return {code,expires};
 }
 export async function verifyVerificationCode(userId:string, channel:'email'|'phone', code:string) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   if(!/^\d{6}$/.test(code)) throw new Error('کد تأیید باید ۶ رقمی باشد');
-  const {rows}=await database.query(`SELECT id,code_hash,expires_at,attempts FROM auth_verification_codes WHERE user_id=$1 AND channel=$2 AND consumed_at IS NULL ORDER BY created_at DESC LIMIT 1`,[userId,channel]);
-  const row=rows[0]; if(!row) throw new Error('کد تأیید یافت نشد');
-  if(new Date(row.expires_at).getTime()<=Date.now()) throw new Error('کد تأیید منقضی شده است');
-  if(Number(row.attempts)>=5) throw new Error('تعداد تلاش‌ها تمام شده است');
-  if(verificationCodeHash(code)!==row.code_hash){await database.query('UPDATE auth_verification_codes SET attempts=attempts+1 WHERE id=$1',[row.id]);throw new Error('کد تأیید نادرست است');}
-  await database.query('UPDATE auth_verification_codes SET consumed_at=NOW() WHERE id=$1',[row.id]);
-  const verifiedColumn = channel==='email' ? 'email_verified' : 'phone_verified';
-  await database.query(`UPDATE users SET ${verifiedColumn}=TRUE,updated_at=NOW() WHERE id=$1`,[userId]);
-  return true;
+  const client=await database.connect();
+  let committed=false;
+  try {
+    await client.query('BEGIN');
+    const {rows}=await client.query(
+      `SELECT id,code_hash,expires_at,attempts FROM auth_verification_codes
+       WHERE user_id=$1 AND channel=$2 AND consumed_at IS NULL
+       ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+      [userId,channel]
+    );
+    const row=rows[0];
+    if(!row) throw new Error('کد تأیید یافت نشد');
+    if(new Date(row.expires_at).getTime()<=Date.now()) throw new Error('کد تأیید منقضی شده است');
+    if(Number(row.attempts)>=5) throw new Error('تعداد تلاش‌ها تمام شده است');
+    const candidateHash=Buffer.from(verificationCodeHash(code),'hex');
+    const storedHash=Buffer.from(String(row.code_hash),'hex');
+    const matches=candidateHash.length===storedHash.length&&timingSafeEqual(candidateHash,storedHash);
+    if(!matches) {
+      await client.query('UPDATE auth_verification_codes SET attempts=attempts+1 WHERE id=$1',[row.id]);
+      await client.query('COMMIT');
+      committed=true;
+      throw new Error('کد تأیید نادرست است');
+    }
+    await client.query('UPDATE auth_verification_codes SET consumed_at=NOW() WHERE id=$1',[row.id]);
+    const verifiedColumn = channel==='email' ? 'email_verified' : 'phone_verified';
+    await client.query(`UPDATE users SET ${verifiedColumn}=TRUE,updated_at=NOW() WHERE id=$1`,[userId]);
+    await client.query('COMMIT');
+    committed=true;
+    return true;
+  } catch(error) {
+    if(!committed) await client.query('ROLLBACK').catch(()=>undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 export async function findUserForVerification(identifier:string) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);

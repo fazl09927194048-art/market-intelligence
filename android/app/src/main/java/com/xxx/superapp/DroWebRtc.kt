@@ -27,18 +27,40 @@ class DroWebRtc(
     private var peer: PeerConnection? = null
     private var egl: EglBase? = null
     private var videoSource: VideoSource? = null
+    private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var turnServers: List<PeerConnection.IceServer> = emptyList()
     private var restartCount = 0
     private var pollingStarted = false
-    private val seenSignals = mutableSetOf<String>()
+    private val seenSignals = LinkedHashSet<String>()
+
+    private fun hasSignalSeen(signalId: String): Boolean {
+        if (signalId.isBlank()) return false
+        synchronized(seenSignals) { return seenSignals.contains(signalId) }
+    }
+
+    private fun markSignalSeen(signalId: String) {
+        if (signalId.isBlank()) return
+        synchronized(seenSignals) {
+            seenSignals.add(signalId)
+            while (seenSignals.size > 500) {
+                val oldest = seenSignals.firstOrNull() ?: break
+                seenSignals.remove(oldest)
+            }
+        }
+    }
     private var captureWidth = 720
     private var captureHeight = 1280
     private val pendingRemoteCandidates = java.util.Collections.synchronizedList(mutableListOf<IceCandidate>())
 
     private fun addOrQueueRemoteCandidate(candidate: IceCandidate) {
         val current = peer
-        if (current?.remoteDescription != null) current.addIceCandidate(candidate)
-        else pendingRemoteCandidates.add(candidate)
+        if (current?.remoteDescription != null) {
+            // WebRTC can reject a candidate transiently while SDP/ICE state settles.
+            // Keep it queued instead of acknowledging and silently losing it.
+            if (!current.addIceCandidate(candidate)) pendingRemoteCandidates.add(candidate)
+        } else {
+            pendingRemoteCandidates.add(candidate)
+        }
     }
 
     private fun flushPendingRemoteCandidates() {
@@ -49,7 +71,10 @@ class DroWebRtc(
             pendingRemoteCandidates.clear()
             copy
         }
-        queued.forEach { current.addIceCandidate(it) }
+        val rejected = queued.filterNot { current.addIceCandidate(it) }
+        if (rejected.isNotEmpty()) synchronized(pendingRemoteCandidates) {
+            pendingRemoteCandidates.addAll(0, rejected)
+        }
     }
 
     fun start() {
@@ -115,6 +140,7 @@ class DroWebRtc(
         try { capturer?.stopCapture() } catch (_: Exception) {}
         capturer?.dispose(); capturer = null
         videoSource?.dispose(); videoSource = null
+        surfaceTextureHelper?.dispose(); surfaceTextureHelper = null
         peer?.close(); peer = null
         synchronized(pendingRemoteCandidates) { pendingRemoteCandidates.clear() }
         synchronized(seenSignals) { seenSignals.clear() }
@@ -185,8 +211,8 @@ class DroWebRtc(
         captureHeight -= captureHeight % 2
         videoSource = peerFactory!!.createVideoSource(false)
         capturer = ScreenCapturerAndroid(projectionData, projectionCallback)
-        val helper = SurfaceTextureHelper.create("DRO-Screen", egl!!.eglBaseContext)
-        capturer!!.initialize(helper, context, videoSource!!.capturerObserver)
+        surfaceTextureHelper = SurfaceTextureHelper.create("DRO-Screen", egl!!.eglBaseContext)
+        capturer!!.initialize(surfaceTextureHelper!!, context, videoSource!!.capturerObserver)
         capturer!!.startCapture(captureWidth, captureHeight, 15)
         val track = peerFactory!!.createVideoTrack("dro-screen", videoSource)
         peer!!.addTrack(track, listOf("dro-screen-stream"))
@@ -212,6 +238,7 @@ class DroWebRtc(
         try { capturer?.stopCapture() } catch (_: Exception) {}
         capturer?.dispose(); capturer = null
         videoSource?.dispose(); videoSource = null
+        surfaceTextureHelper?.dispose(); surfaceTextureHelper = null
         peer?.close(); peer = null
         synchronized(pendingRemoteCandidates) { pendingRemoteCandidates.clear() }
         synchronized(seenSignals) { seenSignals.clear() }
@@ -250,19 +277,29 @@ class DroWebRtc(
             try {
                 val json = getJson("/api/phone-control/webrtc?sessionId=" + id)
                 val signals = json.optJSONArray("signals") ?: return@scheduleWithFixedDelay
+                val ackIds = org.json.JSONArray()
                 for (i in 0 until signals.length()) {
                     val signal = signals.getJSONObject(i)
                     val signalId = signal.optString("id")
-                    val isNewSignal = synchronized(seenSignals) { signalId.isBlank() || seenSignals.add(signalId) }
-                    if (!isNewSignal) continue
-                    synchronized(seenSignals) { if (seenSignals.size > 500) seenSignals.clear() }
-                    val payload = signal.optJSONObject("payload") ?: continue
+                    if (signalId.isBlank()) continue
+                    if (hasSignalSeen(signalId)) {
+                        ackIds.put(signalId)
+                        continue
+                    }
+                    val payload = signal.optJSONObject("payload")
+                    if (payload == null) {
+                        ackIds.put(signalId)
+                        continue
+                    }
                     val sdp = payload.optJSONObject("sdp")
                     if (sdp != null && sdp.optString("type") == "answer") {
                         peer?.setRemoteDescription(SimpleSdpObserver { onState("ANSWER_SET"); flushPendingRemoteCandidates() },
                             SessionDescription(SessionDescription.Type.ANSWER, sdp.optString("sdp")))
                     } else if (sdp != null && sdp.optString("type") == "offer") {
-                        if (peer?.signalingState() != PeerConnection.SignalingState.STABLE) continue
+                        if (peer?.signalingState() != PeerConnection.SignalingState.STABLE) {
+                            ackIds.put(signalId)
+                            continue
+                        }
                         peer?.setRemoteDescription(SimpleSdpObserver {
                             flushPendingRemoteCandidates()
                             peer?.createAnswer(object : SdpObserver {
@@ -283,9 +320,15 @@ class DroWebRtc(
                             }, MediaConstraints())
                         }, SessionDescription(SessionDescription.Type.OFFER, sdp.optString("sdp")))
                     }
-                    val c = payload.optJSONObject("candidate")
-                    if (c != null) addOrQueueRemoteCandidate(IceCandidate(
-                        c.optString("sdpMid"), c.optInt("sdpMLineIndex"), c.optString("candidate")))
+                    val candidate = payload.optJSONObject("candidate")
+                    if (candidate != null) addOrQueueRemoteCandidate(IceCandidate(
+                        candidate.optString("sdpMid"), candidate.optInt("sdpMLineIndex"), candidate.optString("candidate")))
+                    markSignalSeen(signalId)
+                    ackIds.put(signalId)
+                }
+                if (ackIds.length() > 0) {
+                    postJson("/api/phone-control/webrtc",
+                        JSONObject().put("sessionId", id).put("ackIds", ackIds))
                 }
             } catch (_: Exception) {}
         }, 1, 1, TimeUnit.SECONDS)
@@ -330,6 +373,7 @@ class DroWebRtc(
         try { capturer?.stopCapture() } catch (_: Exception) {}
         capturer?.dispose(); capturer = null
         videoSource?.dispose(); videoSource = null
+        surfaceTextureHelper?.dispose(); surfaceTextureHelper = null
         peer?.close(); peer = null
         peerFactory?.dispose(); peerFactory = null
         egl?.release(); egl = null

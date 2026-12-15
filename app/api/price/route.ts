@@ -1,3 +1,4 @@
+import { consumeRateLimit } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
@@ -7,6 +8,9 @@ const TIMEOUT_MS = 2500;
 let cache: { at: number; data: Record<string, unknown> } | null = null;
 
 export async function GET(request: NextRequest) {
+  const rate=consumeRateLimit(request,'market-price',120);
+  if(!rate.allowed)return NextResponse.json({error:'Too many requests. Please retry shortly.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
+
   const symbols = (request.nextUrl.searchParams.get('symbols') || DEFAULT_SYMBOLS.join(','))
     .toUpperCase().split(',').map(s => s.trim().replace(/[^A-Z0-9]/g, '')).filter(Boolean).slice(0, 20);
   const unique = [...new Set(symbols.length ? symbols : DEFAULT_SYMBOLS)];

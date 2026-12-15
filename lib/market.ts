@@ -58,11 +58,26 @@ function validNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+export function assessSnapshotFreshness(fetchedAt: string, now = Date.now()): { freshnessMs: number; quality: 'live' | 'stale' } {
+  const fetchedAtMs = Date.parse(fetchedAt);
+  // Allow up to 30 seconds of provider clock skew; larger future timestamps are treated as unknown/stale.
+  const freshnessMs = Number.isFinite(fetchedAtMs) && fetchedAtMs > 0 && fetchedAtMs <= now + 30_000
+    ? Math.max(0, now - fetchedAtMs)
+    : Number.POSITIVE_INFINITY;
+  return { freshnessMs, quality: freshnessMs <= MAX_SNAPSHOT_AGE_MS ? 'live' : 'stale' };
+}
+
 function makeSnapshot(input: Omit<MarketSnapshot, 'freshnessMs' | 'quality'>): MarketSnapshot {
-  const fetchedAtMs = Date.parse(input.fetchedAt);
-  const freshnessMs = Number.isFinite(fetchedAtMs) ? Math.max(0, Date.now() - fetchedAtMs) : Number.POSITIVE_INFINITY;
-  const quality = freshnessMs <= MAX_SNAPSHOT_AGE_MS ? 'live' : 'stale';
-  return { ...input, freshnessMs, quality };
+  return { ...input, ...assessSnapshotFreshness(input.fetchedAt) };
+}
+
+function sourceTimestamp(value: unknown, unitMs = 1000): string {
+  const timestamp = typeof value === 'number' ? value : Number(value);
+  const milliseconds = timestamp * unitMs;
+  if (!Number.isFinite(milliseconds) || milliseconds <= 0 || milliseconds > Date.now() + 30_000) {
+    return new Date(0).toISOString();
+  }
+  return new Date(milliseconds).toISOString();
 }
 
 function validateSnapshot(row: MarketSnapshot): boolean {
@@ -74,9 +89,7 @@ function validateSnapshot(row: MarketSnapshot): boolean {
 
 async function coinGecko(assets: readonly Asset[]): Promise<MarketSnapshot[]> {
   const ids = assets.map(x => x[2]).join(',');
-  const data = await json(`https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true&include_market_cap=true`);
-  const fetchedAt = new Date().toISOString();
-
+  const data = await json(`https://api.coingecko.com/api/v3/simple/price?ids=${ids}&vs_currencies=usd&include_24hr_change=true&include_24hr_vol=true&include_market_cap=true&include_last_updated_at=true`);
   return assets.map(([symbol, name, id]) => makeSnapshot({
     symbol,
     name,
@@ -85,7 +98,7 @@ async function coinGecko(assets: readonly Asset[]): Promise<MarketSnapshot[]> {
     volume24h: Number(data[id]?.usd_24h_vol),
     marketCap: Number(data[id]?.usd_market_cap),
     source: 'CoinGecko',
-    fetchedAt,
+    fetchedAt: sourceTimestamp(data[id]?.last_updated_at),
   })).filter(validateSnapshot);
 }
 
@@ -94,8 +107,6 @@ async function binance(assets: readonly Asset[]): Promise<MarketSnapshot[]> {
   const rows = await Promise.allSettled(assets.map(([symbol]) =>
     json(`https://data-api.binance.vision/api/v3/ticker/24hr?symbol=${symbol}USDT`)
   ));
-  const fetchedAt = new Date().toISOString();
-
   return rows.flatMap((result, i) => {
     if (result.status !== 'fulfilled') return [];
     const r = result.value as Record<string, unknown>;
@@ -106,7 +117,7 @@ async function binance(assets: readonly Asset[]): Promise<MarketSnapshot[]> {
       change24h: Number(r.priceChangePercent),
       volume24h: Number(r.quoteVolume),
       source: 'Binance',
-      fetchedAt,
+      fetchedAt: sourceTimestamp(r.closeTime ?? r.closeTimeMs, 1),
     });
     return validateSnapshot(snapshot) ? [snapshot] : [];
   });
@@ -116,8 +127,6 @@ async function cryptoCompare(assets: readonly Asset[]): Promise<MarketSnapshot[]
   const symbols = assets.map(x => x[0]).join(',');
   const data = await json(`https://min-api.cryptocompare.com/data/pricemultifull?fsyms=${symbols}&tsyms=USD`);
   const raw = data?.RAW ?? {};
-  const fetchedAt = new Date().toISOString();
-
   return assets.map(([symbol, name]) => {
     const r = raw[symbol]?.USD;
     return makeSnapshot({
@@ -128,7 +137,7 @@ async function cryptoCompare(assets: readonly Asset[]): Promise<MarketSnapshot[]
       volume24h: Number(r?.TOTALVOLUME24HTO),
       marketCap: Number(r?.MKTCAP),
       source: 'CryptoCompare',
-      fetchedAt,
+      fetchedAt: sourceTimestamp(r?.LASTUPDATE),
     });
   }).filter(validateSnapshot);
 }

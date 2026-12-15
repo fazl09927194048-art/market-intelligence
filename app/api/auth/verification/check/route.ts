@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server';
 import { findUserForVerification, verifyVerificationCode } from '@/lib/auth';
+import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 
 export async function POST(request: Request) {
+  const rate=consumeRateLimit(request,'auth-verification-check',12);
+  if(!rate.allowed)return NextResponse.json({ok:false,error:'تعداد تلاش‌های تأیید بیش از حد مجاز است. کمی بعد دوباره تلاش کن.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   try {
-    const body = await request.json();
+    const parsed=await readBoundedJsonBody<Record<string,unknown>>(request,16_384);
+    if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
+    const body=parsed.value;
     const channel = body.channel === 'phone' ? 'phone' : 'email';
     const identifier = String(body.identifier || '').trim();
     const code = String(body.code || '').trim();

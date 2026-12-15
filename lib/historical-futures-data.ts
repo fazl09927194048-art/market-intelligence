@@ -128,10 +128,14 @@ async function ensureSchema(db: Pool) {
 
 export async function fetchHistoricalFuturesCandles(input: {
   symbol: string; interval: string; startTime: number; endTime: number; now?: number;
-  fetcher?: typeof fetch;
+  fetcher?: typeof fetch; timeoutMs?: number;
 }) {
   const validated = validateHistoricalFuturesWindow(input);
   const fetcher = input.fetcher ?? fetch;
+  const timeoutMs = input.timeoutMs ?? FETCH_TIMEOUT_MS;
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 15_000) {
+    throw new Error('Historical fetch timeout must be between 500 and 15000 milliseconds.');
+  }
   const collected: HistoricalFuturesCandle[] = [];
   let cursor = input.startTime;
   while (cursor <= input.endTime && collected.length < MAX_CANDLES_PER_INGEST) {
@@ -141,7 +145,7 @@ export async function fetchHistoricalFuturesCandles(input: {
     url.searchParams.set('startTime', String(cursor));
     url.searchParams.set('endTime', String(input.endTime));
     url.searchParams.set('limit', String(PAGE_SIZE));
-    const response = await fetcher(url, { cache: 'no-store', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: 'application/json' } });
+    const response = await fetcher(url, { cache: 'no-store', signal: AbortSignal.timeout(timeoutMs), headers: { accept: 'application/json' } });
     if (!response.ok) throw new Error(`Binance Futures history returned HTTP ${response.status}.`);
     const rows: unknown = await response.json();
     if (!Array.isArray(rows)) throw new Error('Binance Futures history response is not an array.');

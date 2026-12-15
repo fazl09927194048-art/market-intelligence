@@ -11,7 +11,7 @@ function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
 function normalizeRemoteStatus(v:unknown, fallback:string){const s=String(v||fallback).toUpperCase();if(s==='CANCELLED')return 'CANCELLED';if(s==='CANCELED')return 'CANCELED';if(s==='PARTIALLY_FILLED')return 'PARTIALLY_FILLED';if(s==='NEW'||s==='PENDING_NEW'||s==='ACKNOWLEDGED')return 'ACKNOWLEDGED';if(s==='FILLED')return 'FILLED';if(s==='REJECTED')return 'REJECTED';if(s==='EXPIRED'||s==='EXPIRED_IN_MATCH')return s;return s||fallback}
 function lifecycleState(orderStatus:string,tradeState:string,executed:number,requested:number){
  const s=normalizeRemoteStatus(orderStatus,tradeState);
- if(s==='FILLED')return tradeState==='CLOSING'?'CLOSED':'FILLED';
+ if(s==='FILLED'){if(tradeState==='CLOSING')return 'CLOSED';if(['PROTECTION_PENDING','PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;return 'FILLED';}
  if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return 'PARTIALLY_FILLED';
  if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(s))return s;
  if(tradeState==='CLOSING')return 'CLOSING';
@@ -65,7 +65,10 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    if(row.exchange_order_id){
     try{
      const fillResponse=await exchangeManager.fills(x.record.name,x.credentials,row.symbol,String(row.exchange_order_id));
-     fills=Array.isArray(fillResponse)?fillResponse.filter((fill:any)=>String(fill?.orderId||row.exchange_order_id)===String(row.exchange_order_id)):[];
+     const fillEnvelope=fillResponse&&typeof fillResponse==='object'&&!Array.isArray(fillResponse)?fillResponse as {rows?:unknown[];complete?:unknown;blockers?:unknown}:null;
+     const rawFills=Array.isArray(fillResponse)?fillResponse:Array.isArray(fillEnvelope?.rows)?fillEnvelope.rows:[];
+     const paginationComplete=Array.isArray(fillResponse)?rawFills.length<1000:fillEnvelope?.complete===true;
+     fills=rawFills.filter((fill:any)=>String(fill?.orderId||row.exchange_order_id)===String(row.exchange_order_id));
      const pair=splitTradingSymbol(row.symbol);
      const thirdAssetPrices:Record<string,number>={};
      if(pair){
@@ -79,17 +82,20 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
        }catch{}
       }
       feeAccounting=convertFillsToQuoteFees(fills,row.symbol,thirdAssetPrices);
+      if(!paginationComplete)feeAccounting={...feeAccounting,complete:false,unresolvedAssets:[...new Set([...feeAccounting.unresolvedAssets,'FILL_PAGINATION_INCOMPLETE'])]};
      }
     }catch(error){feeAccounting={complete:false,quoteFees:0,unresolvedAssets:['FILL_LOOKUP_FAILED']};}
    }
-   if(fills.length>=1000) feeAccounting={...feeAccounting,complete:false,unresolvedAssets:[...new Set([...(feeAccounting.unresolvedAssets||[]),'FILL_PAGE_LIMIT_REACHED'])]};
    const priorRaw=row.order_raw&&typeof row.order_raw==='object'?row.order_raw:{};
    const priorFeeTotal=num((priorRaw as any).feeQuoteTotal)??0;
-   const feeDelta=Math.max(0,Number(feeAccounting.quoteFees||0)-priorFeeTotal);
-   const feeQuoteTotal=Number(feeAccounting.quoteFees||0);
+   const reportedFeeQuoteTotal=Number(feeAccounting.quoteFees||0);
    const executed=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
    const requested=num(row.quantity)??0;
    if(executed>0&&fills.length===0) feeAccounting={...feeAccounting,complete:false,unresolvedAssets:['FILLS_NOT_RETURNED']};
+   // Persist only the last confirmed complete fee total. Partial pages are diagnostic
+   // data only and must not become the baseline for a later incremental fee delta.
+   const feeQuoteTotal=feeAccounting.complete?reportedFeeQuoteTotal:priorFeeTotal;
+   const feeDelta=feeAccounting.complete?Math.max(0,feeQuoteTotal-priorFeeTotal):0;
    const nextRaw={...(remote&&typeof remote==='object'?remote:{}),fills,feeQuoteTotal,feeAccounting};
    const nextOrder=remoteStatus;
    const currentOrder=String(row.status||'UNKNOWN').toUpperCase();
@@ -106,9 +112,8 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
     if(!validTransition(tradeState,nextTrade)) nextTrade='RECONCILIATION_REQUIRED';
     const avg=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
     const last=num(remote?.lastFillPrice??remote?.price);
-    const fee=num(remote?.commission??remote?.fees);
     const remaining=Math.max(0,requested-executed);
-    await db().query(`UPDATE trades SET state=$1,filled_quantity=$2,remaining_quantity=$3,average_fill_price=COALESCE($4,average_fill_price),last_fill_price=COALESCE($5,last_fill_price),fees=COALESCE($6,fees),submitted_at=COALESCE(submitted_at,created_at),first_fill_at=CASE WHEN $2>0 AND first_fill_at IS NULL THEN now() ELSE first_fill_at END,filled_at=CASE WHEN $1='FILLED' THEN COALESCE(filled_at,now()) ELSE filled_at END,updated_at=now() WHERE id=$7`,[nextTrade,executed,remaining,avg,last,fee,row.trade_id]);
+    await db().query(`UPDATE trades SET state=$1,filled_quantity=$2,remaining_quantity=$3,average_fill_price=COALESCE($4,average_fill_price),last_fill_price=COALESCE($5,last_fill_price),submitted_at=COALESCE(submitted_at,created_at),first_fill_at=CASE WHEN $2>0 AND first_fill_at IS NULL THEN now() ELSE first_fill_at END,filled_at=CASE WHEN $1='FILLED' THEN COALESCE(filled_at,now()) ELSE filled_at END,updated_at=now() WHERE id=$6`,[nextTrade,executed,remaining,avg,last,row.trade_id]);
     if(nextTrade==='CLOSED') await db().query("UPDATE trades SET closed_at=COALESCE(closed_at,now()),updated_at=now() WHERE id=$1",[row.trade_id]);
     if(nextTrade!==tradeState){
      await db().query('INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)',[row.trade_id,tradeState,nextTrade,'EXCHANGE_RECONCILIATION','system','Remote exchange state synchronized',remote]);

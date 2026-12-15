@@ -1,17 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runIntelligenceCycle } from '@/lib/intelligence-loop';
 import { normalizeInterval } from '@/lib/chart-context';
+import { consumeRateLimit } from '@/lib/request-guard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-function cleanSymbol(value: unknown) {
-  return String(value ?? 'BTCUSDT').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 20) || 'BTCUSDT';
-}
-
 export async function GET(request: NextRequest) {
+  const rate=consumeRateLimit(request,'dro-analysis',20);
+  if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   try {
-    const symbol = cleanSymbol(request.nextUrl.searchParams.get('symbol'));
+    const rawSymbol=request.nextUrl.searchParams.get('symbol')?.trim().toUpperCase()||'BTCUSDT';
+    if(!/^[A-Z0-9]{2,20}$/.test(rawSymbol))return NextResponse.json({ok:false,error:'Invalid symbol'},{status:400,headers:{'Cache-Control':'no-store'}});
+    const symbol=rawSymbol;
     const interval = normalizeInterval(request.nextUrl.searchParams.get('interval'), '15m');
     const cycle = await runIntelligenceCycle(symbol, interval);
 

@@ -173,7 +173,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const analystReadiness=applyAnalystEvidenceContracts(rawAnalysts,evidencePacket);
   const analysts=analystReadiness.opinions;
   const eligibleAnalysts=analystReadiness.eligible;
-  const currentPrice = advanced.futures.price ?? advanced.spot.price;
+  const currentPrice = advanced.futures.price;
   const regime = marketRegime.regime;
   const latestFuturesCandle = advanced.futures.candles.at(-1);
   // Anchor each paper forecast to the next Futures candle boundary, never to a
@@ -191,7 +191,8 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const strategyVersion = activeStrategy?.id ?? 'baseline-unversioned';
   const cycleId = `${safeSymbol}-${Date.now()}`;
   const qualityFactors = [
-    {id:'market',ok:market.markets.length>0,penalty:12,reason:'market snapshot unavailable'},
+    {id:'market',ok:market.markets.length>0&&market.markets.every(row=>row.quality==='live'),penalty:12,reason:'market snapshot unavailable or stale'},
+    {id:'futures-primary',ok:advanced.futures.price!==null&&advanced.futures.candles.length>=50&&advanced.sourceHealth['Binance Futures Price']==='healthy'&&advanced.sourceHealth['Binance Futures OHLCV']==='healthy',penalty:20,reason:'Futures primary price or OHLCV feed is unavailable, stale or degraded'},
     {id:'candles',ok:candles.length>=50,penalty:15,reason:'insufficient candle history'},
     {id:'technical',ok:technical.confidence>=70,penalty:12,reason:'technical confidence is weak'},
     {id:'news',ok:newsImpact.sourceCount>=2 || newsImpact.level==='NONE',penalty:5,reason:'limited news coverage'},
@@ -267,7 +268,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
     ...signal,
     signal: 'NO TRADE' as const,
     confidence: Math.min(signal.confidence, gatedConfidence),
-    entry: advanced.futures.price ?? advanced.spot.price,
+    entry: advanced.futures.price,
     stopLoss: null,
     takeProfits: [],
     riskReward: null,
@@ -291,14 +292,14 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   };
   const decisionTrace = buildDecisionTrace({ signal: finalSignal, consensus, analysts, confidenceGate, invalidation });
   if (chartVision?.direction && chartVision.direction !== 'UNKNOWN') warnings.push(`Chart vision integrated: ${chartVision.direction} (${Math.round(Number(chartVision.confidence)||0)}% confidence).`);
-  const startPrice = advanced.futures.price ?? advanced.spot.price;
+  const startPrice = advanced.futures.price;
   const forecastAt = new Date().toISOString();
   if(startPrice!==null&&Number.isFinite(startPrice)&&startPrice>0&&forecast.bias!=='UNAVAILABLE'){
     const forecastBucket=Math.floor(Date.now()/60000);
     const snapshotId=`${safeSymbol}:${safeInterval}:${forecastBucket}`;
     void recordForecastSnapshot({id:snapshotId,symbol:safeSymbol,interval:safeInterval,forecastAt,bias:forecast.bias,confidence:forecast.confidence,startPrice,expectedLow:forecast.expectedLow,expectedHigh:forecast.expectedHigh,horizonMs:horizonMs(safeInterval),cycleId}).catch(()=>undefined);
   }
-  return {cycleId,strategyVersion,generatedAt:forecastAt,symbol:safeSymbol,interval:safeInterval,chartContext:chart,marketRegime,liquidityBrain,intelligenceScore,strategySelection,tradePlan,chartPatterns,multiTimeframe:multiTimeFrame,risk,eventReaction,market,marketData:advanced,technical,signal:finalSignal,forecast,scenarios,analysts,consensus:{...consensus,confidence:gatedConfidence},cognitiveCore:{version:'dro-cognitive-core-v1',evidencePacket,decision:cognitiveDecision,derivativesPressure:{report:derivativesPressureReport,generatedAt:derivativesPressureGeneratedAt},analystsReady:eligibleAnalysts.length,analystsNoData:analystReadiness.noDataCount},confidenceGate,decisionAudit,invalidation,decisionTrace,news:assetNews.slice(0,30),events:events.slice(0,10),newsImpact,dataValid:market.markets.length>0&&candles.length>=20&&technical.confidence>=50,sourceHealth:{...market.sourceHealth,...advanced.sourceHealth},warnings, outcomeLearning, memoryLearning: { enabled: true, analystPredictionsRecorded: eligibleAnalysts.length, automaticEvaluation: true }};
+  return {cycleId,strategyVersion,generatedAt:forecastAt,symbol:safeSymbol,interval:safeInterval,chartContext:chart,marketRegime,liquidityBrain,intelligenceScore,strategySelection,tradePlan,chartPatterns,multiTimeframe:multiTimeFrame,risk,eventReaction,market,marketData:advanced,technical,signal:finalSignal,forecast,scenarios,analysts,consensus:{...consensus,confidence:gatedConfidence},cognitiveCore:{version:'dro-cognitive-core-v1',evidencePacket,decision:cognitiveDecision,derivativesPressure:{report:derivativesPressureReport,generatedAt:derivativesPressureGeneratedAt},analystsReady:eligibleAnalysts.length,analystsNoData:analystReadiness.noDataCount},confidenceGate,decisionAudit,invalidation,decisionTrace,news:assetNews.slice(0,30),events:events.slice(0,10),newsImpact,dataValid:market.markets.length>0&&market.markets.every(row=>row.quality==='live')&&advanced.futures.price!==null&&advanced.futures.candles.length>=50&&advanced.sourceHealth['Binance Futures Price']==='healthy'&&advanced.sourceHealth['Binance Futures OHLCV']==='healthy'&&candles.length>=20&&technical.confidence>=50,sourceHealth:{...market.sourceHealth,...advanced.sourceHealth},warnings, outcomeLearning, memoryLearning: { enabled: true, analystPredictionsRecorded: eligibleAnalysts.length, automaticEvaluation: true }};
 }
 
 export async function runIntelligenceCycle(symbol='BTCUSDT',interval='15m',chartInput?:Partial<ChartContext>|null,chartVision?:ChartVisionContext|null){

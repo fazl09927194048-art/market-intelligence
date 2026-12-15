@@ -1,3 +1,4 @@
+import { consumeRateLimit } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 import { getMarkets } from '@/lib/market';
 import { analyzeMarket } from '@/lib/intelligence';
@@ -12,6 +13,9 @@ function corsHeaders(request: NextRequest): Record<string,string> {
 }
 
 export async function GET(request: NextRequest) {
+  const rate=consumeRateLimit(request,'market-intelligence',30);
+  if(!rate.allowed)return NextResponse.json({error:'Too many requests. Please retry shortly.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
+
   const cors=corsHeaders(request);
   try {
     const market=await getMarkets();

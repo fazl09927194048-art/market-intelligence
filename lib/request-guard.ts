@@ -83,3 +83,52 @@ export async function readBoundedJsonBody<T = unknown>(request: Request, maxByte
     return { ok: false, status: 400, error: 'Request body must contain valid JSON.' };
   }
 }
+
+
+export type BoundedTextBody =
+  | { ok: true; value: string }
+  | { ok: false; status: 400 | 413; error: string };
+
+/** Reads raw request text with a streaming byte cap, for signed webhook payloads. */
+export async function readBoundedTextBody(request: Request, maxBytes: number): Promise<BoundedTextBody> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) {
+    throw new Error('A positive safe request body limit is required.');
+  }
+  const declaredLength = request.headers.get('content-length');
+  if (declaredLength !== null) {
+    const parsedLength = Number(declaredLength);
+    if (!Number.isSafeInteger(parsedLength) || parsedLength < 0) {
+      return { ok: false, status: 400, error: 'Invalid Content-Length header.' };
+    }
+    if (parsedLength > maxBytes) return { ok: false, status: 413, error: 'Request body is too large.' };
+  }
+  if (!request.body) return { ok: false, status: 400, error: 'Request body is required.' };
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, status: 413, error: 'Request body is too large.' };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { ok: false, status: 400, error: 'Request body could not be read.' };
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return { ok: true, value: new TextDecoder('utf-8', { fatal: true }).decode(bytes) };
+  } catch {
+    return { ok: false, status: 400, error: 'Request body must be valid UTF-8.' };
+  }
+}

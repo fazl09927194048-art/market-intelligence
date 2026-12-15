@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { createVerificationCode, findUserForVerification } from '@/lib/auth';
+import { createVerificationCode, findUserForVerification, reserveVerificationSend } from '@/lib/auth';
+import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 
 async function sendEmail(to:string, code:string, name:string) {
   const key=process.env.RESEND_API_KEY;
@@ -19,8 +20,12 @@ async function sendPhone(to:string) {
   if(!r.ok) throw new Error('ارسال پیامک تأیید ناموفق بود');
 }
 export async function POST(request:Request){
+  const rate=consumeRateLimit(request,'auth-verification-send',4);
+  if(!rate.allowed)return NextResponse.json({ok:false,error:'درخواست ارسال کد بیش از حد مجاز است. کمی بعد دوباره تلاش کن.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   try{
-    const body=await request.json(); const channel=body.channel==='phone'?'phone':'email';
+    const parsed=await readBoundedJsonBody<Record<string,unknown>>(request,16_384);
+    if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
+    const body=parsed.value; const channel=body.channel==='phone'?'phone':'email';
     const user=await findUserForVerification(String(body.identifier||''));
     if(!user) return NextResponse.json({ok:false,error:'حساب پیدا نشد'},{status:404});
     if(channel==='email' && user.emailVerified) return NextResponse.json({ok:true,alreadyVerified:true});
@@ -30,6 +35,8 @@ export async function POST(request:Request){
       await sendEmail(user.email,code,user.name);
     } else {
       if(!user.phone) return NextResponse.json({ok:false,error:'برای این حساب شماره تلفن ثبت نشده است'},{status:400});
+      // Reserve the per-account cooldown before contacting Twilio, including concurrent sends.
+      await reserveVerificationSend(user.id,'phone');
       await sendPhone(user.phone);
     }
     return NextResponse.json({ok:true,channel});

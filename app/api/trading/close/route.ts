@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
 import {getExchange,getTradingRisk,audit,listExchanges} from '@/lib/exchange/db';
@@ -15,8 +16,9 @@ export async function POST(req:NextRequest){
  let reservedCommandId:string|undefined;
  try{
   if(!sameOrigin(req)) return NextResponse.json({ok:false,error:'Cross-origin trading requests are blocked.'},{status:403});
+  const rate=consumeRateLimit(req,'trading-close',20); if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   const userId=await getSessionUserId();
-  const b=await req.json();
+  const parsed=await readBoundedJsonBody<Record<string,unknown>>(req,16_384); if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status}); const b=parsed.value;
   let exchangeId=String(b.exchangeId||'');
   const symbol=String(b.symbol||'').toUpperCase();
   const requestedQuantity=b.quantity===undefined?undefined:Number(b.quantity);

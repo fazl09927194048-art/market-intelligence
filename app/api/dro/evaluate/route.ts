@@ -1,48 +1,85 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAdvancedMarketData } from '@/lib/market-advanced';
 import { evaluateDuePredictions } from '@/lib/dro-learning-db';
+import { fetchHistoricalFuturesCandles, futuresIntervalMs } from '@/lib/historical-futures-data';
+import { evaluatePredictionCandlePath } from '@/lib/dro-prediction-outcome';
+import { consumeRateLimit } from '@/lib/request-guard';
 
 export const dynamic = 'force-dynamic';
 
 function allowed(request: NextRequest) {
   const configured = process.env.DRO_EVALUATION_SECRET;
-  if (!configured) return false;
-  return request.headers.get('x-dro-evaluation-secret') === configured;
+  return Boolean(configured && request.headers.get('x-dro-evaluation-secret') === configured);
+}
+
+function alignedStart(timestamp: number, interval: string, duration: number) {
+  if (interval === '1M') {
+    const date = new Date(timestamp);
+    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+  }
+  if (interval === '1w') return Math.floor((timestamp + 3 * 86_400_000) / duration) * duration - 3 * 86_400_000;
+  return Math.floor(timestamp / duration) * duration;
 }
 
 export async function POST(request: NextRequest) {
+  const rate = consumeRateLimit(request, 'dro-evaluate', 6);
+  if (!rate.allowed) return NextResponse.json({ ok: false, error: 'RATE_LIMITED' }, {
+    status: 429, headers: { 'Retry-After': String(rate.retryAfter), 'Cache-Control': 'no-store' },
+  });
   if (!allowed(request)) {
     return NextResponse.json(
       { ok: false, error: 'Evaluation endpoint is not configured for external execution.' },
-      { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 
-  const result = await evaluateDuePredictions(async ({ symbol, interval, direction, entry, target, stopLoss }) => {
-    const live = await getAdvancedMarketData(symbol, interval, 40);
-    const price = Number(live?.futures?.price ?? live?.spot?.price);
-    if (!Number.isFinite(price)) return null;
-    const side = String(direction).toUpperCase();
-    if (side === 'NO TRADE' || entry == null) return { outcome: 'NEUTRAL', actualDirection: 'NO TRADE' };
-    const px = Number(price);
-    const en = Number(entry);
-    const tp = target == null ? null : Number(target);
-    const sl = stopLoss == null ? null : Number(stopLoss);
-    if (side === 'LONG') {
-      if (tp !== null && px >= tp) return { outcome: 'WIN', actualDirection: 'LONG' };
-      if (sl !== null && px <= sl) return { outcome: 'LOSS', actualDirection: 'SHORT' };
+  const result = await evaluateDuePredictions(async row => {
+    const direction = String(row.direction).toUpperCase();
+    const entry = row.entry === null ? null : Number(row.entry);
+    if ((direction !== 'LONG' && direction !== 'SHORT') || entry === null || !Number.isFinite(entry) || entry <= 0) {
+      return null;
     }
-    if (side === 'SHORT') {
-      if (tp !== null && px <= tp) return { outcome: 'WIN', actualDirection: 'SHORT' };
-      if (sl !== null && px >= sl) return { outcome: 'LOSS', actualDirection: 'LONG' };
+
+    const createdAt = Date.parse(row.createdAt);
+    const duration = futuresIntervalMs(row.interval);
+    const horizonMinutes = Number(row.horizonMinutes);
+    if (!Number.isFinite(createdAt) || duration === null || !Number.isFinite(horizonMinutes) || horizonMinutes <= 0) return null;
+    const horizonEnd = createdAt + horizonMinutes * 60_000;
+    const now = Date.now();
+    if (!Number.isFinite(horizonEnd) || horizonEnd > now) return null;
+
+    const startTime = alignedStart(createdAt, row.interval, duration);
+    const endTime = Math.min(horizonEnd - 1, now - 1);
+    if (endTime < startTime) return null;
+
+    const history = await fetchHistoricalFuturesCandles({
+      symbol: row.symbol,
+      interval: row.interval,
+      startTime,
+      endTime,
+      now,
+      timeoutMs: 2_500,
+    });
+    const candles = history.candles.filter(candle =>
+      candle.openTime >= createdAt && candle.closeTime <= horizonEnd,
+    );
+    if (!candles.length) return null;
+    const last = candles[candles.length - 1];
+    for (let i = 1; i < candles.length; i++) {
+      if (candles[i].openTime !== candles[i - 1].closeTime + 1) return null;
     }
-    const distance = Math.abs(px - en) / Math.max(Math.abs(en), 1);
-    if (distance < 0.001) return { outcome: 'NEUTRAL', actualDirection: side };
-    return { outcome: side === (px > en ? 'LONG' : 'SHORT') ? 'WIN' : 'LOSS', actualDirection: px > en ? 'LONG' : 'SHORT' };
-  });
+    if (last.closeTime < horizonEnd - duration - 1_000) return null;
+
+    return evaluatePredictionCandlePath({
+      candles,
+      direction,
+      entry,
+      target: row.target === null ? null : Number(row.target),
+      stopLoss: row.stopLoss === null ? null : Number(row.stopLoss),
+    });
+  }, 8);
 
   return NextResponse.json(
-    { ok: true, service: 'DRO Evaluation Engine', result },
+    { ok: true, service: 'DRO Evaluation Engine', result, evaluationBasis: 'CLOSED_USDM_FUTURES_CANDLES_AFTER_FULL_HORIZON' },
     { headers: { 'Cache-Control': 'no-store' } }
   );
 }

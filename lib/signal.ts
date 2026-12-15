@@ -62,14 +62,14 @@ function freshness(data: AdvancedMarketData): { fresh: boolean; ageMs: number | 
   const fetched = Date.parse(data.fetchedAt);
   if (!Number.isFinite(fetched)) return { fresh: false, ageMs: null };
   const ageMs = Math.max(0, Date.now() - fetched);
-  const candleClose = data.futures.candles.at(-1)?.closeTime ?? data.spot.candles.at(-1)?.closeTime ?? null;
+  const candleClose = data.futures.candles.at(-1)?.closeTime ?? null;
   const candleAge = finite(candleClose) ? Math.max(0, Date.now() - candleClose) : null;
   const effectiveAge = candleAge === null ? ageMs : Math.max(ageMs, candleAge);
   return { fresh: effectiveAge <= 120_000, ageMs: effectiveAge };
 }
 
 export function buildSignal(data: AdvancedMarketData, technical: TechnicalAnalysis): SignalResult {
-  const price = data.futures.price ?? data.spot.price;
+  const price = data.futures.price;
   const atr = technical.indicators.atr14;
   const rsi = technical.indicators.rsi14;
   const ema20 = technical.indicators.ema20;
@@ -81,7 +81,7 @@ export function buildSignal(data: AdvancedMarketData, technical: TechnicalAnalys
   const oi = data.futures.openInterest;
   const freshnessState = freshness(data);
   const sourceDown = Object.values(data.sourceHealth).filter(v => v === 'down').length;
-  const candleCount = data.futures.candles.length >= 20 ? data.futures.candles.length : data.spot.candles.length;
+  const candleCount = data.futures.candles.length;
   const usable = finite(price) && finite(atr) && technical.confidence >= 75 && candleCount >= 20 && freshnessState.fresh;
   const evidence: string[] = [];
   const conflicts: string[] = [];
@@ -135,7 +135,7 @@ export function buildSignal(data: AdvancedMarketData, technical: TechnicalAnalys
 }
 
 export function buildForecast(data: AdvancedMarketData, technical: TechnicalAnalysis): ForecastResult {
-  const price = data.futures.price ?? data.spot.price;
+  const price = data.futures.price;
   const atr = technical.indicators.atr14;
   const freshnessState = freshness(data);
   if (!finite(price) || !finite(atr) || technical.confidence < 75 || !freshnessState.fresh) return { bias:'UNAVAILABLE', horizon:'next 4-12 candles', confidence:0, expectedLow:null, expectedHigh:null, evidence:[], risks:['Insufficient or stale validated data.'], invalidation:'Obtain a fresh technical snapshot with adequate candle history.' };
