@@ -43,6 +43,11 @@ function harnessAdapter(entryStatus = 'FILLED', executedQty = '0.01') {
         type: order.type, status: 'NEW', closePosition: true,
       }));
     },
+    async getFills(_symbol, orderId) {
+      assert.equal(orderId, '101');
+      const qty = Number(executedQty);
+      return qty > 0 ? [{ id: 'fill-1', qty: String(qty), price: '60000', quoteQty: String(qty * 60000), commission: '0.00001', commissionAsset: 'BNB', realizedPnl: '0' }] : [];
+    },
     async cancelOrder() { canceled = true; return { ok: true }; },
   };
   return { adapter, submitted };
@@ -71,6 +76,9 @@ test('submits a Testnet entry and verifies both exchange-active protections', as
   });
   assert.equal(result.state, 'PROTECTED');
   assert.equal(result.executedQuantity, 0.01);
+  assert.equal(result.fillAccounting?.complete, true);
+  assert.equal(result.fillAccounting?.averagePrice, 60000);
+  assert.equal(result.fillAccounting?.commissionsByAsset.BNB, 0.00001);
   assert.equal(mock.submitted.length, 3);
   assert.equal(mock.submitted[1].type, 'STOP_MARKET');
   assert.equal(mock.submitted[2].type, 'TAKE_PROFIT_MARKET');
@@ -85,6 +93,8 @@ test('cancels the unfilled entry remainder before protecting the actual partial 
   });
   assert.equal(result.state, 'PROTECTED');
   assert.equal(result.executedQuantity, 0.004);
+  assert.equal(result.fillAccounting?.complete, true);
+  assert.equal(result.fillAccounting?.executedQuantity, 0.004);
   assert.equal(mock.submitted.length, 3);
 });
 
