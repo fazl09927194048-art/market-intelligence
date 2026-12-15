@@ -21,18 +21,33 @@ export default function PhoneControlPage(){
    const oldPc:any=pcRef.current;if(oldPc?.__cleanup)oldPc.__cleanup();oldPc?.close();seenRef.current.clear();
    const pc=new RTCPeerConnection({iceServers:configuredIceServers});
    const pendingCandidates:{candidate:RTCIceCandidateInit;signalId:string}[]=[];const deferredSignalIds=new Set<string>();
-   pcRef.current=pc; reconnectRef.current=0; setRtc('CONNECTING');
+   pcRef.current=pc; setRtc('CONNECTING');
    const control=pc.createDataChannel('dro-control');
    const sendQuality=(width:number,height:number,fps:number)=>{if(control.readyState==='open')control.send(JSON.stringify({type:'quality',width,height,fps}))};
    control.onopen=()=>{const portrait=window.innerHeight>window.innerWidth;sendQuality(portrait?720:1280,portrait?1280:720,15)};
    pc.ontrack=e=>{if(videoRef.current&&e.streams[0]){videoRef.current.srcObject=e.streams[0];videoRef.current.play().catch(()=>{})}};
    pc.onicecandidate=e=>{if(e.candidate)signal({candidate:{candidate:e.candidate.candidate,sdpMid:e.candidate.sdpMid,sdpMLineIndex:e.candidate.sdpMLineIndex}})};
    let restartTimer:any=null;
+   let reconnectTimer:any=null;
+   let stableTimer:any=null;
    let stopped=false;
    let pollTimer:any=null;
    let statTimer:any=null;
-   (pc as any).__cleanup=()=>{stopped=true;if(pollTimer)clearTimeout(pollTimer);if(statTimer)clearInterval(statTimer);if(restartTimer)clearTimeout(restartTimer)};
-   pc.onconnectionstatechange=()=>{setRtc(pc.connectionState.toUpperCase());if((pc.connectionState==='failed'||pc.connectionState==='disconnected')&&!stopped){if(reconnectRef.current>=5){setRtc('RECONNECT_LIMIT');return}reconnectRef.current++;setTimeout(()=>{if(pcRef.current===pc&&!stopped)startRtc()},4000)}};
+   (pc as any).__cleanup=()=>{stopped=true;if(pollTimer)clearTimeout(pollTimer);if(statTimer)clearInterval(statTimer);if(restartTimer)clearTimeout(restartTimer);if(reconnectTimer)clearTimeout(reconnectTimer);if(stableTimer)clearTimeout(stableTimer)};
+   pc.onconnectionstatechange=()=>{
+     const state=pc.connectionState;
+     setRtc(state.toUpperCase());
+     if(state==='connected'){
+       if(!stableTimer)stableTimer=setTimeout(()=>{stableTimer=null;reconnectRef.current=0},30_000);
+       return;
+     }
+     if(state!=='failed'&&state!=='disconnected')return;
+     if(stableTimer){clearTimeout(stableTimer);stableTimer=null}
+     if(stopped||reconnectTimer)return;
+     if(reconnectRef.current>=5){setRtc('RECONNECT_LIMIT');return}
+     reconnectRef.current++;
+     reconnectTimer=setTimeout(()=>{reconnectTimer=null;if(pcRef.current===pc&&!stopped)startRtc()},4000);
+   };
    pc.oniceconnectionstatechange=()=>{const state=pc.iceConnectionState;if(state==='failed'||state==='disconnected'){if(restartTimer||pc.signalingState!=='stable'||stopped)return;restartTimer=setTimeout(async()=>{restartTimer=null;try{if(pc.signalingState!=='stable'||pcRef.current!==pc||stopped)return;pc.restartIce();const offer=await pc.createOffer({iceRestart:true});await pc.setLocalDescription(offer);await signal({sdp:{type:'offer',sdp:offer.sdp,iceRestart:true}});setRtc('ICE_RESTARTING')}catch{}},1500)}};
    const flushPendingCandidates=async(ackIds:string[])=>{const keep:{candidate:RTCIceCandidateInit;signalId:string}[]=[];for(const item of pendingCandidates){try{await pc.addIceCandidate(item.candidate);deferredSignalIds.delete(item.signalId);ackIds.push(item.signalId)}catch{keep.push(item)}}pendingCandidates.splice(0,pendingCandidates.length,...keep)};
    const poll=async()=>{if(pcRef.current!==pc||stopped)return;try{
