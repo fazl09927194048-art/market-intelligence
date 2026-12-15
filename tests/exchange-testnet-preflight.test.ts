@@ -15,6 +15,7 @@ const market = (symbol: string) => ({
 test('passes read-only Futures Testnet preflight for valid USDT perpetual markets', () => {
   const result = evaluateTestnetPreflight({
     credentials: { environment: 'TESTNET', accountType: 'FUTURES' },
+    connected: true,
     permissions: { marketData: true, accountRead: true, trading: true, withdrawals: false },
     markets: { symbols: [market('BTCUSDT'), market('ETHUSDT')] },
     symbols: ['BTCUSDT', 'ETHUSDT'],
@@ -27,6 +28,7 @@ test('passes read-only Futures Testnet preflight for valid USDT perpetual market
 test('blocks LIVE environment, Spot accounts and missing trading permission', () => {
   const result = evaluateTestnetPreflight({
     credentials: { environment: 'LIVE', accountType: 'SPOT' },
+    connected: true,
     permissions: { marketData: true, accountRead: true, trading: false, withdrawals: false },
     markets: { symbols: [market('BTCUSDT')] },
     symbols: ['BTCUSDT'],
