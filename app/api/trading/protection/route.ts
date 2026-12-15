@@ -3,7 +3,7 @@ import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 import {getSessionUserId} from '@/lib/exchange/session';
 import {executeProtectionCommand} from '@/lib/trade-command-engine';
 export const dynamic='force-dynamic';
-function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return true;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
+function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return false;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
 export async function POST(req:NextRequest){
  try{
   if(!sameOrigin(req)) return NextResponse.json({ok:false,error:'Cross-origin protection requests are blocked.'},{status:403});
