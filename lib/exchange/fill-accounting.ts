@@ -15,6 +15,18 @@ export type BinanceFillAccounting = {
  */
 export function aggregateBinanceFills(rows: unknown, pageLimit = 1000): BinanceFillAccounting {
   const blockers: string[] = [];
+  let paginationComplete = true;
+  if (rows && typeof rows === 'object' && !Array.isArray(rows) && Array.isArray((rows as Record<string, unknown>).rows)) {
+    const envelope = rows as { rows: unknown[]; complete?: unknown; blockers?: unknown };
+    rows = envelope.rows;
+    paginationComplete = envelope.complete === true;
+    if (Array.isArray(envelope.blockers)) {
+      blockers.push(...envelope.blockers.filter((item): item is string => typeof item === 'string'));
+    }
+    if (!paginationComplete && blockers.length === 0) blockers.push('Execution fill pagination is not confirmed complete.');
+    // The pagination helper has already established whether every page was read.
+    pageLimit = Math.max(pageLimit, envelope.rows.length + 1);
+  }
   if (!Array.isArray(rows)) {
     return { complete: false, fillCount: 0, executedQuantity: 0, quoteQuantity: 0, averagePrice: null, realizedPnl: 0, commissionsByAsset: {}, blockers: ['Exchange fills response is not an array.'] };
   }
@@ -57,7 +69,7 @@ export function aggregateBinanceFills(rows: unknown, pageLimit = 1000): BinanceF
   }
 
   if (rows.length === 0) blockers.push('No execution fills were returned.');
-  if (rows.length >= pageLimit) blockers.push('Fill page reached its limit; pagination is required before fees can be marked complete.');
+  if (rows.length >= pageLimit && paginationComplete) blockers.push('Fill page reached its limit; pagination is required before fees can be marked complete.');
   const valid = blockers.length === 0 && executedQuantity > 0 && quoteQuantity > 0;
   return {
     complete: valid,
