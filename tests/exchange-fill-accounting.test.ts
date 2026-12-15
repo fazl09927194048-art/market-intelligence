@@ -125,3 +125,17 @@ test('rejects descending trade ids inside one Binance page', async () => {
   assert.equal(paged.complete, false);
   assert.ok(paged.blockers.some(reason => reason.includes('strictly increasing')));
 });
+
+test('order execution is reconciled only when complete fill quantity and weighted price match', () => {
+  const { matchesBinanceOrderExecution } = require('../lib/exchange/fill-accounting') as typeof import('../lib/exchange/fill-accounting');
+  const complete = aggregateBinanceFills([
+    { id: 1, qty: '0.4', price: '100', quoteQty: '40', commission: '0.01', commissionAsset: 'USDT', realizedPnl: '0' },
+    { id: 2, qty: '0.6', price: '110', quoteQty: '66', commission: '0.01', commissionAsset: 'USDT', realizedPnl: '1' },
+  ]);
+  assert.equal(matchesBinanceOrderExecution(complete, 1, 106), true);
+  assert.equal(matchesBinanceOrderExecution(complete, 1.01, 106), false);
+  assert.equal(matchesBinanceOrderExecution(complete, 1, 107), false);
+  const incomplete = { ...complete, complete: false };
+  assert.equal(matchesBinanceOrderExecution(incomplete, 1, 106), false);
+  assert.equal(matchesBinanceOrderExecution(complete, null, 106), false);
+});
