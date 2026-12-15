@@ -264,6 +264,7 @@ export class BinanceFuturesDepthSynchronizer {
     this.status = 'recovery_required';
     this.reason = reason;
     this.lastUpdateId = null;
+    this.lastReceivedAtMs = null;
     this.bids.clear();
     this.asks.clear();
     this.buffer = [];
