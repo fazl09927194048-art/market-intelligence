@@ -37,3 +37,16 @@ The derivatives service reads persisted OI, funding, liquidation, collector hear
 - The USD-M Futures depth synchronizer is currently a pure, testable state machine. It requires a bridging diff event after the REST snapshot, enforces `pu` continuity, and invalidates the local book on sequence gaps, crossed books, malformed events, buffer overflow, or stale receipt time.
 - The depth synchronizer is not yet attached to a long-running WebSocket collector. Until a persistent worker is deployed and its heartbeat/sequence health is observed, REST depth remains a snapshot and must not be described as a synchronized live order book.
 - `checkFreshness(nowMs, maxAgeMs)` defaults to a 5-second budget and clears the book when the last local receipt is too old or in the future. Callers must run this guard on a timer in the eventual long-lived worker; merely constructing the synchronizer does not run a background timer.
+
+
+## USD-M Futures depth stream worker
+
+- Worker command: `npm run collector:futures-depth`.
+- Runtime prerequisite: Node.js 22+ with the built-in WebSocket global.
+- Required secrets: `DRO_LEARNING_TOKEN` (24+ characters) and `DRO_LIQUIDATION_INGEST_SECRET` (32+ characters). Never commit or log these values.
+- Optional settings: `DRO_FUTURES_DEPTH_SYMBOLS` (1–20 symbols; defaults to BTCUSDT,ETHUSDT), `DRO_FUTURES_DEPTH_COLLECTOR_ID`, and `DRO_FUTURES_DEPTH_INGEST_URL`.
+- The worker subscribes to Binance USD-M `@depth@100ms` combined streams, buffers updates while requesting a 1,000-level REST snapshot, and applies the sequence-aware synchronizer. Any sequence gap, malformed event, crossed book, stale stream, or snapshot failure closes the connection and restarts bootstrap from a fresh snapshot.
+- Every 6 seconds it posts an HMAC-signed heartbeat. The server validates symbol allowlists, sequence status, receipt freshness, ordered top-of-book levels and non-crossed spread, then persists only the latest top 100 levels per side in `dro_futures_depth_books`.
+- A `recovery_required` status is persisted with empty levels and null sequence/receipt values. The API must never reinterpret this as a healthy or empty market.
+- The API endpoint is `POST /api/market/depth/ingest`; it requires the learning-write token, HMAC signature and `DATABASE_URL`. The endpoint is diagnostic persistence only and does not create orders or yet feed the live analysis router.
+- The worker is code-complete for CI validation but is not provisioned or running in Render. Production use requires an operator-created Background Worker, Node 22 runtime, private secrets and database connectivity. Do not add a Render worker or incur plan charges without explicit approval.
