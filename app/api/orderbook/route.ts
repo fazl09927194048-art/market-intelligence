@@ -19,7 +19,9 @@ export async function GET(request: NextRequest) {
     const sellValue = asks.reduce((sum, x) => sum + x.value, 0);
     const total = buyValue + sellValue;
     const buyPct = total ? buyValue / total * 100 : 0;
-    return NextResponse.json({ symbol, bids, asks, buyValue, sellValue, buyPct, sellPct: 100 - buyPct, imbalance: buyValue - sellValue, lastUpdateId: book.lastUpdateId, latencyMs: Math.round(performance.now() - started), source: 'Binance USD-M Futures', marketType: 'FUTURES', fetchedAt: new Date().toISOString() }, { headers: { 'Cache-Control': 'no-store' } });
+    const imbalanceNotional = buyValue - sellValue;
+    const imbalance = total ? imbalanceNotional / total * 100 : null;
+    return NextResponse.json({ symbol, bids, asks, buyValue, sellValue, buyPct, sellPct: 100 - buyPct, imbalance, imbalanceNotional, lastUpdateId: book.lastUpdateId, latencyMs: Math.round(performance.now() - started), source: 'Binance USD-M Futures', marketType: 'FUTURES', fetchedAt: new Date().toISOString() }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Order book unavailable' }, { status: 503 });
   } finally { clearTimeout(timer); }
