@@ -131,7 +131,8 @@ export async function GET(request: NextRequest) {
       const positionDirectionMatches = !Number.isFinite(positionAmount) || positionAmount === 0 || !entrySide
         ? null
         : entrySide === 'BUY' ? positionAmount > 0 : positionAmount < 0;
-      const conclusive = observations.every(item => item.lookup === 'FOUND') && openOrdersAvailable && positionsAvailable;
+      const conclusive = observations.every(item => item.lookup === 'FOUND') && openOrdersAvailable &&
+        positionsAvailable && Number.isFinite(positionAmount);
       const livePosition = Number.isFinite(positionAmount) && positionAmount !== 0;
       const protectionMissing = command.intent === 'TESTNET_ORDER_HARNESS' && livePosition &&
         protections !== null && (!protections.stopVisible || !protections.takeProfitVisible);
