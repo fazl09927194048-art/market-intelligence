@@ -2,9 +2,9 @@ import {NextRequest,NextResponse} from 'next/server';import {getSessionUserId} f
 export const dynamic='force-dynamic';
 
 function safeExchangeError(error:unknown,credentials?:{apiKey?:string;apiSecret?:string}){
- let message=error instanceof Error?error.message:'Exchange request failed safely.';
+ let message=typeof error==='string'?error:error instanceof Error?error.message:'Exchange request failed safely.';
  for(const secret of [credentials?.apiKey,credentials?.apiSecret])if(secret)message=message.split(secret).join('[REDACTED]');
- return message.replace(/(api[-_ ]?key|api[-_ ]?secret|signature|authorization)(\\s*[:=]\\s*)[^\\s,;]+/gi,'$1$2[REDACTED]').slice(0,500);
+ return message.replace(/(api[-_ ]?key|api[-_ ]?secret|signature|authorization)(\s*[:=]\s*)[^\s,;]+/gi,'$1$2[REDACTED]').slice(0,500);
 }
 async function boundedProbe<T>(name:string,fn:()=>Promise<T>,summarize:(value:T)=>Record<string,unknown>,timeoutMs=15000){
  const started=Date.now();
