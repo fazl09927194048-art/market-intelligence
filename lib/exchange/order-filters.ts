@@ -35,7 +35,7 @@ export function validateFuturesOrderFilters(input: FuturesOrderFilterInput) {
     const minQty = number(lot.minQty);
     const maxQty = number(lot.maxQty);
     const step = number(lot.stepSize);
-    if (minQty === null || maxQty === null || step === null || step <= 0) {
+    if (minQty === null || minQty <= 0 || maxQty === null || maxQty < minQty || step === null || step <= 0) {
       blockers.push('Quantity filter contains invalid bounds or step size.');
     } else {
       if (quantity < minQty || quantity > maxQty) blockers.push('Quantity is outside exchange min/max bounds.');
@@ -52,7 +52,7 @@ export function validateFuturesOrderFilters(input: FuturesOrderFilterInput) {
       const minPrice = number(priceFilter.minPrice);
       const maxPrice = number(priceFilter.maxPrice);
       const tick = number(priceFilter.tickSize);
-      if (minPrice === null || maxPrice === null || tick === null || tick <= 0) blockers.push('Price filter contains invalid bounds or tick size.');
+      if (minPrice === null || minPrice < 0 || maxPrice === null || maxPrice <= 0 || maxPrice < minPrice || tick === null || tick <= 0) blockers.push('Price filter contains invalid bounds or tick size.');
       else {
         if (effectivePrice < minPrice || effectivePrice > maxPrice) blockers.push('Price is outside exchange min/max bounds.');
         if (!aligned(effectivePrice, tick)) blockers.push('Price is not aligned to the exchange tick size.');
@@ -69,7 +69,7 @@ export function validateFuturesOrderFilters(input: FuturesOrderFilterInput) {
     const minNotional = number(notionalFilter.notional ?? notionalFilter.minNotional);
     const maxNotional = number(notionalFilter.maxNotional);
     const notional = quantity * effectivePrice;
-    if (minNotional === null || minNotional < 0) blockers.push('Minimum notional filter is invalid.');
+    if (minNotional === null || minNotional <= 0) blockers.push('Minimum notional filter is invalid.');
     else if (notional < minNotional) blockers.push('Order notional is below the exchange minimum.');
     if (maxNotional !== null && maxNotional > 0 && notional > maxNotional) blockers.push('Order notional exceeds the exchange maximum.');
   }
