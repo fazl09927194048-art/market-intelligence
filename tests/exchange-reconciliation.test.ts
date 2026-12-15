@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {compareFuturesPositions} from '../lib/exchange/reconciliation-compare';
 
 test('matches one-way Futures positions by signed side and quantity',()=>{
- const report=compareFuturesPositions([{id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:'0.02',filled_quantity:'0.02',closed_quantity:'0',original_quantity:'0.02',protection_status:'PROTECTED',stop_order_id:'10',take_profit_order_id:'11'}],[{symbol:'BTCUSDT',positionAmt:'0.02',positionSide:'BOTH',entryPrice:'60000',markPrice:'61000',unRealizedProfit:'20'}],[{symbol:'BTCUSDT',orderId:'10',type:'STOP_MARKET',reduceOnly:true},{symbol:'BTCUSDT',orderId:'11',type:'TAKE_PROFIT_MARKET',reduceOnly:true}]);
+ const report=compareFuturesPositions([{id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:'0.02',filled_quantity:'0.02',closed_quantity:'0',original_quantity:'0.02',protection_status:'PROTECTED',stop_order_id:'10',take_profit_order_id:'11'}],[{symbol:'BTCUSDT',positionAmt:'0.02',positionSide:'BOTH',entryPrice:'60000',markPrice:'61000',unRealizedProfit:'20'}],[{symbol:'BTCUSDT',orderId:'10',type:'STOP_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true},{symbol:'BTCUSDT',orderId:'11',type:'TAKE_PROFIT_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true}]);
  assert.equal(report.positions[0].status,'MATCHED');
  assert.equal(report.summary.issues,0);
 });
@@ -35,8 +35,8 @@ test('flags missing recorded protection and exchange protective orders not linke
  const report=compareFuturesPositions([
   {id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:1,filled_quantity:1,closed_quantity:0,original_quantity:1,protection_status:'PROTECTED',stop_order_id:'10',take_profit_order_id:'11'}
  ],[{symbol:'BTCUSDT',positionAmt:'1',positionSide:'BOTH'}],[
-  {symbol:'BTCUSDT',orderId:10,type:'STOP_MARKET',reduceOnly:true},
-  {symbol:'BTCUSDT',orderId:12,type:'TAKE_PROFIT_MARKET',reduceOnly:true}
+  {symbol:'BTCUSDT',orderId:10,type:'STOP_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true},
+  {symbol:'BTCUSDT',orderId:12,type:'TAKE_PROFIT_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true}
  ]);
  assert.equal(report.protection.issues[0].missing[0],'TAKE_PROFIT');
  assert.equal(report.protection.untrackedOrders[0].orderId,'12');
@@ -57,4 +57,24 @@ test('flags open local positions when protection is absent or not verified',()=>
  ],[{symbol:'BTCUSDT',positionAmt:'0.1',positionSide:'BOTH'}]);
  assert.equal(report.protection.issues[0].status,'PROTECTION_RECORD_MISSING');
  assert.equal(report.summary.issues,1);
+});
+
+test('does not accept an ordinary reduce-only limit order as a stop-loss',()=>{
+ const report=compareFuturesPositions([
+  {id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:1,filled_quantity:1,closed_quantity:0,original_quantity:1,protection_status:'PROTECTED',stop_order_id:'10',take_profit_order_id:'11'}
+ ],[{symbol:'BTCUSDT',positionAmt:'1',positionSide:'BOTH'}],[
+  {symbol:'BTCUSDT',orderId:'10',type:'LIMIT',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true,origQty:'1'},
+  {symbol:'BTCUSDT',orderId:'11',type:'TAKE_PROFIT_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true}
+ ]);
+ assert.deepEqual(report.protection.issues[0].missing,['STOP']);
+});
+
+test('rejects protection orders with the wrong exit side or symbol',()=>{
+ const report=compareFuturesPositions([
+  {id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:1,filled_quantity:1,closed_quantity:0,original_quantity:1,protection_status:'PROTECTED',stop_order_id:'10',take_profit_order_id:'11'}
+ ],[{symbol:'BTCUSDT',positionAmt:'1',positionSide:'BOTH'}],[
+  {symbol:'BTCUSDT',orderId:'10',type:'STOP_MARKET',side:'BUY',positionSide:'BOTH',status:'NEW',reduceOnly:true},
+  {symbol:'ETHUSDT',orderId:'11',type:'TAKE_PROFIT_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true}
+ ]);
+ assert.deepEqual(report.protection.issues[0].missing,['STOP','TAKE_PROFIT']);
 });
