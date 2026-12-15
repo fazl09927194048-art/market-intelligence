@@ -17,3 +17,18 @@ export function convertFillsToQuoteFees(fills:ExchangeFillFee[],symbol:string,th
  }
  return{quoteAsset:pair.quoteAsset,quoteFees,complete:unresolved.size===0,unresolvedAssets:[...unresolved]};
 }
+
+export function calculateEntryFeeAllocation(totalFees:number,alreadyAllocated:number,closingQuantity:number,filledEntryQuantity:number){
+ const total=Number.isFinite(totalFees)?Math.max(0,totalFees):0;
+ const allocated=Number.isFinite(alreadyAllocated)?Math.max(0,alreadyAllocated):0;
+ const closing=Number.isFinite(closingQuantity)?Math.max(0,closingQuantity):0;
+ const filled=Number.isFinite(filledEntryQuantity)?Math.max(0,filledEntryQuantity):0;
+ if(total<=0||closing<=0||filled<=0)return 0;
+ return Math.min(Math.max(0,total-allocated),total*Math.min(closing,filled)/filled);
+}
+export function calculateUnallocatedEntryFees(totalFees:number,alreadyAllocated:number,entryFeesComplete:boolean){
+ if(!entryFeesComplete)return 0;
+ const total=Number.isFinite(totalFees)?Math.max(0,totalFees):0;
+ const allocated=Number.isFinite(alreadyAllocated)?Math.max(0,alreadyAllocated):0;
+ return Math.max(0,total-allocated);
+}
