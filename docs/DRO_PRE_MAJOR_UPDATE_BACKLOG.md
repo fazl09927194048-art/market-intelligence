@@ -3,7 +3,7 @@
 Audit date: 2026-12-14
 Repository: `fazl09927194048-art/market-intelligence`
 Integration branch: `integration/dro-site-completion`
-Latest audited implementation commit: `5298714924d842db657d989a50dc9602065235cb`
+Latest audited implementation commit: `7679f249277655de4e3b33ed18d45424be8c69a7`
 Production Render branch: `feature/dro-chat-workspace`
 Production commit: `f719ca27b9fc2d6b3a4fe3065c47f51491ba5606`
 
@@ -16,7 +16,8 @@ This is a pre-release inventory, not a declaration that all items are implemente
   - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49375946617
   - https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49375969712
 - Render service `market-intelligence` is configured to auto-deploy from `feature/dro-chat-workspace`, not the integration branch. Its latest Live deploy is commit `f719ca27` (2026-11-08). The integration branch has not been deployed.
-- Latest integration commit `5298714` passed CI run [49380419429](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49380419429): 232 tests passed, 0 failed; TypeScript, production build and DRO chat/image-scan smoke tests passed. This is branch CI, not a production deployment.
+- Integration commit `5298714` passed CI run [49380419429](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49380419429): 232 tests passed, 0 failed; TypeScript, production build and DRO chat/image-scan smoke tests passed. This is branch CI, not a production deployment.
+- Latest router-hardening commit `7679f24` passed CI run [49482514169](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49482514169): 233 tests passed, 0 failed; TypeScript, production build and DRO chat/image-scan smoke tests passed. The router now deduplicates correlated strategy families before directional selection, records correlated alternatives, exposes the correlation-adjusted policy, and preserves invalid risk values for fail-closed validation in the intelligence loop. This is branch CI, not a production deployment.
 - Adaptive strategy routing now rejects invalid numeric context (risk score, RSI, order-book imbalance, funding rate and OI percentage) with `NO_TRADE`; missing OI percentage blocks only the OI-dependent candidate. Evidence-ready opposing strategies within an 8-point score margin now cause an explicit abstention rather than silently selecting one direction. Historical validation remains symbol/regime/timeframe-specific, shrunk for sample size, and test-set metrics are excluded from selection.
 - Settings now persist analysis preferences in the browser and pass validated, allow-listed preferences into chart Deep Scan and DRO chat generation context. These are analysis/presentation preferences; they do not disable or weaken core evidence, source-diversity, risk, or NO_TRADE gates. Other Settings controls still require a full audit.
 - PR #2 (`fix/phone-control-webrtc-v2`) is open/Draft and unmerged.
