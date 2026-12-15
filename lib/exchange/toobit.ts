@@ -51,6 +51,14 @@ export function normalizeToobitSymbol(input: unknown) {
   return symbol.replace(/-SWAP-/g, '');
 }
 function normalizeOrder(row: any) {
+  const multiplier = Number(row?.contractMultiplier);
+  const originalContracts = Number(row?.origQty ?? row?.quantity);
+  const executedContracts = Number(row?.executedQty ?? row?.executeQty ?? 0);
+  if (!Number.isFinite(multiplier) || multiplier <= 0 ||
+      !Number.isFinite(originalContracts) || originalContracts < 0 ||
+      !Number.isFinite(executedContracts) || executedContracts < 0) {
+    throw new Error('Toobit order response is missing a valid contractMultiplier or contract quantity; reconciliation is blocked.');
+  }
   const rawSide = String(row?.side || '').toUpperCase();
   const side = rawSide.startsWith('BUY') ? 'BUY' : rawSide.startsWith('SELL') ? 'SELL' : rawSide;
   const positionSide = rawSide.endsWith('_OPEN') || rawSide.endsWith('_CLOSE')
@@ -64,20 +72,32 @@ function normalizeOrder(row: any) {
     positionSide: positionSide || undefined,
     reduceOnly: rawSide.endsWith('_CLOSE') || row?.reduceOnly === true,
     status: status === 'ORDER_NEW' ? 'NEW' : status === 'ORDER_CANCELED' ? 'CANCELED' : status,
-    origQty: row?.origQty ?? row?.quantity,
-    executedQty: row?.executedQty ?? row?.executeQty ?? '0',
+    contractMultiplier: multiplier,
+    contractQuantity: originalContracts,
+    executedContracts,
+    origQty: String(originalContracts * multiplier),
+    quantity: String(originalContracts * multiplier),
+    executedQty: String(executedContracts * multiplier),
     avgPrice: row?.avgPrice ?? '0',
+    quantityUnit: 'BASE_ASSET',
     clientOrderId: row?.clientOrderId ?? row?.newClientOrderId,
   };
 }
-function normalizePosition(row: any) {
+function normalizePosition(row: any, multiplier: number) {
   const direction = String(row?.side || '').toUpperCase();
-  const quantity = Number(row?.position);
-  const signed = Number.isFinite(quantity) ? Math.abs(quantity) * (direction === 'SHORT' ? -1 : 1) : NaN;
+  const contracts = Number(row?.position);
+  if (!Number.isFinite(multiplier) || multiplier <= 0 || !Number.isFinite(contracts) || contracts < 0) {
+    throw new Error('Toobit position is missing a valid contract multiplier or contract quantity; reconciliation is blocked.');
+  }
+  const signed = Math.abs(contracts) * multiplier * (direction === 'SHORT' ? -1 : 1);
   return {
     ...row,
     symbol: normalizeToobitSymbol(row?.symbol),
     positionAmt: signed,
+    quantity: Math.abs(signed),
+    quantityUnit: 'BASE_ASSET',
+    contractQuantity: contracts,
+    contractMultiplier: multiplier,
     positionSide: direction === 'LONG' || direction === 'SHORT' ? direction : undefined,
     entryPrice: row?.avgPrice,
     markPrice: row?.markPrice ?? row?.lastPrice,
@@ -169,8 +189,24 @@ const adapter: ExchangeAdapter = {
   },
   async getPositions(c) {
     assertFutures(c);
-    const rows = arrayData(await request(c, '/api/v1/futures/positions', 'GET', { category: 'USDT' }, true));
-    return { accountType: 'FUTURES', exchange: 'toobit', positions: rows.map(normalizePosition) };
+    const [positionResponse, marketResponse] = await Promise.all([
+      request(c, '/api/v1/futures/positions', 'GET', { category: 'USDT' }, true),
+      request(c, '/api/v1/exchangeInfo', 'GET'),
+    ]);
+    const rows = arrayData(positionResponse);
+    const marketData = dataOf(marketResponse);
+    const contracts = Array.isArray(marketData?.contracts) ? marketData.contracts : [];
+    const multiplierBySymbol = new Map<string, number>();
+    for (const contract of contracts) {
+      const multiplier = Number(contract?.contractMultiplier);
+      if (contract?.symbol && Number.isFinite(multiplier) && multiplier > 0) multiplierBySymbol.set(String(contract.symbol).toUpperCase(), multiplier);
+    }
+    const normalized = rows.map((row: any) => {
+      const multiplier = multiplierBySymbol.get(String(row?.symbol || '').toUpperCase());
+      if (multiplier === undefined) throw new Error('Toobit contract metadata is missing a valid multiplier for an open position.');
+      return normalizePosition(row, multiplier);
+    });
+    return { accountType: 'FUTURES', exchange: 'toobit', positions: normalized };
   },
   async getPositionMode(_c) {
     // The shared interface models Binance's dualSidePosition flag. Toobit exposes
@@ -199,6 +235,14 @@ const adapter: ExchangeAdapter = {
     assertFutures(c);
     if (!orderId) throw new Error('orderId is required for Toobit fill reconciliation.');
     const contract = toobitContractSymbol(symbol);
+    const marketResponse = await request(c, '/api/v1/exchangeInfo', 'GET');
+    const marketData = dataOf(marketResponse);
+    const contractRow = (Array.isArray(marketData?.contracts) ? marketData.contracts : [])
+      .find((item: any) => String(item?.symbol || '').toUpperCase() === contract);
+    const multiplier = Number(contractRow?.contractMultiplier);
+    if (!Number.isFinite(multiplier) || multiplier <= 0) {
+      throw new Error('Toobit contract multiplier is unavailable; fill quantities cannot be normalized safely.');
+    }
     const rows: any[] = [];
     const seen = new Set<string>();
     const blockers: string[] = [];
@@ -225,7 +269,7 @@ const adapter: ExchangeAdapter = {
         if (minId === null || id < minId) minId = id;
         seen.add(idText);
         if (String(raw?.orderId ?? '') === String(orderId)) {
-          rows.push({ ...raw, id: idText, orderId: String(raw.orderId), qty: raw.qty, commission: raw.commission, commissionAsset: raw.commissionAsset, realizedPnl: raw.realizedPnl });
+          rows.push({ ...raw, id: idText, orderId: String(raw.orderId), contractQty: raw.qty, qty: String(Number(raw.qty) * multiplier), contractMultiplier: multiplier, quantityUnit: 'BASE_ASSET', commission: raw.commission, commissionAsset: raw.commissionAsset, realizedPnl: raw.realizedPnl });
         }
       }
       if (blockers.length) break;
