@@ -14,6 +14,7 @@ export function normalizeRemoteStatus(v:unknown,fallback:string){
 
 export function lifecycleState(orderStatus:string,tradeState:string,executed:number,requested:number,isCloseOrder=false){
  const s=normalizeRemoteStatus(orderStatus,tradeState);
+ if(!isCloseOrder&&tradeState==='CLOSED')return 'CLOSED';
  if(isCloseOrder){
   if(s==='FILLED')return 'CLOSED';
   if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return 'PARTIALLY_FILLED';
@@ -22,7 +23,10 @@ export function lifecycleState(orderStatus:string,tradeState:string,executed:num
  }
  if(s==='FILLED'){if(['CLOSING','PROTECTION_PENDING','PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;return 'FILLED';}
  if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return 'PARTIALLY_FILLED';
- if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(s))return s;
+ if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(s)){
+  if(executed>0){if(['CLOSING','PROTECTION_PENDING','PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;return 'PARTIALLY_FILLED';}
+  return s;
+ }
  if(tradeState==='CLOSING')return 'CLOSING';
  if(['PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;
  return s==='ACKNOWLEDGED'?'ACKNOWLEDGED':tradeState||'UNKNOWN';
@@ -35,6 +39,7 @@ export function validTransition(previous:string,next:string){
  if(STATE_RANK[previous]>=90)return false;
  if(next==='PARTIALLY_FILLED'&&previous==='FILLED')return false;
  if(next==='PARTIALLY_FILLED'&&previous==='CLOSING')return true;
+ if(next==='PARTIALLY_FILLED'&&['CANCELED','CANCELLED','EXPIRED'].includes(previous))return true;
  if(next==='CLOSED'&&(previous==='CLOSING'||previous==='PARTIALLY_FILLED'))return true;
  return STATE_RANK[next]>=STATE_RANK[previous]||next==='CLOSING';
 }
