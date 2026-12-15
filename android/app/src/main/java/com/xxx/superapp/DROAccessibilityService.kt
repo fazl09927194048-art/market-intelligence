@@ -19,7 +19,10 @@ class DROAccessibilityService : AccessibilityService() {
     private val executor = Executors.newSingleThreadExecutor()
     private val poller: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val pollInFlight = AtomicBoolean(false)
-    private val server = "https://market-intelligence-840b.onrender.com"
+    private val serverUrl: String
+        get() = getSharedPreferences("dro_control", MODE_PRIVATE)
+            .getString("server_url", "https://market-intelligence-840b.onrender.com")
+            .orEmpty().trim().trimEnd('/')
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -35,7 +38,9 @@ class DROAccessibilityService : AccessibilityService() {
         if (!pollInFlight.compareAndSet(false, true)) return
         executor.execute {
             try {
-                val c = URL("$server/api/phone-control/device/actions").openConnection() as HttpURLConnection
+                val baseUrl = serverUrl
+                if (!baseUrl.startsWith("https://")) return@execute
+                val c = URL("$baseUrl/api/phone-control/device/actions").openConnection() as HttpURLConnection
                 c.requestMethod = "GET"
                 c.connectTimeout = 5000
                 c.readTimeout = 7000
@@ -158,7 +163,7 @@ class DROAccessibilityService : AccessibilityService() {
         val token = secureDeviceToken(this) ?: return
         executor.execute {
             try {
-                val c = URL("$server/api/phone-control/device/actions").openConnection() as HttpURLConnection
+                val c = URL("$serverUrl/api/phone-control/device/actions").openConnection() as HttpURLConnection
                 c.requestMethod = "POST"
                 c.doOutput = true
                 c.connectTimeout = 5000
