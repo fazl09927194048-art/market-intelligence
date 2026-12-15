@@ -262,17 +262,29 @@ class DroWebRtc(
             try {
                 val json = getJson("/api/phone-control/webrtc?sessionId=" + id)
                 val signals = json.optJSONArray("signals") ?: return@scheduleWithFixedDelay
+                val ackIds = org.json.JSONArray()
                 for (i in 0 until signals.length()) {
                     val signal = signals.getJSONObject(i)
                     val signalId = signal.optString("id")
-                    if (!markSignalSeen(signalId)) continue
-                    val payload = signal.optJSONObject("payload") ?: continue
+                    if (signalId.isBlank()) continue
+                    if (!markSignalSeen(signalId)) {
+                        ackIds.put(signalId)
+                        continue
+                    }
+                    val payload = signal.optJSONObject("payload")
+                    if (payload == null) {
+                        ackIds.put(signalId)
+                        continue
+                    }
                     val sdp = payload.optJSONObject("sdp")
                     if (sdp != null && sdp.optString("type") == "answer") {
                         peer?.setRemoteDescription(SimpleSdpObserver { onState("ANSWER_SET"); flushPendingRemoteCandidates() },
                             SessionDescription(SessionDescription.Type.ANSWER, sdp.optString("sdp")))
                     } else if (sdp != null && sdp.optString("type") == "offer") {
-                        if (peer?.signalingState() != PeerConnection.SignalingState.STABLE) continue
+                        if (peer?.signalingState() != PeerConnection.SignalingState.STABLE) {
+                            ackIds.put(signalId)
+                            continue
+                        }
                         peer?.setRemoteDescription(SimpleSdpObserver {
                             flushPendingRemoteCandidates()
                             peer?.createAnswer(object : SdpObserver {
@@ -293,9 +305,14 @@ class DroWebRtc(
                             }, MediaConstraints())
                         }, SessionDescription(SessionDescription.Type.OFFER, sdp.optString("sdp")))
                     }
-                    val c = payload.optJSONObject("candidate")
-                    if (c != null) addOrQueueRemoteCandidate(IceCandidate(
-                        c.optString("sdpMid"), c.optInt("sdpMLineIndex"), c.optString("candidate")))
+                    val candidate = payload.optJSONObject("candidate")
+                    if (candidate != null) addOrQueueRemoteCandidate(IceCandidate(
+                        candidate.optString("sdpMid"), candidate.optInt("sdpMLineIndex"), candidate.optString("candidate")))
+                    ackIds.put(signalId)
+                }
+                if (ackIds.length() > 0) {
+                    postJson("/api/phone-control/webrtc",
+                        JSONObject().put("sessionId", id).put("ackIds", ackIds))
                 }
             } catch (_: Exception) {}
         }, 1, 1, TimeUnit.SECONDS)
