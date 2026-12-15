@@ -219,3 +219,32 @@ This is the latest branch/PR audit and supersedes earlier branch counts and PR m
 - [ ] Only after a reviewed candidate exists, refresh PR mergeability and request explicit approval before merge/deploy.
 
 No branch was merged, rebased, cherry-picked or deployed as part of this audit. No Testnet or LIVE order was sent.
+
+
+### WebRTC reconciliation and CI retry — 2026-12-15 19:45 UTC+03:30
+
+#### PR #2 vs integration WebRTC source review
+
+Compared `android/app/src/main/java/com/xxx/superapp/DroWebRtc.kt` in PR #2 (`fix/phone-control-webrtc-v2`) with the reconciliation branch.
+
+- Integration already contains PR #2's session restart detection, peer recreation, ICE restart attempts, adaptive portrait/landscape capture sizing, quality-control data channel handling and cleanup.
+- Integration additionally contains a pending remote ICE candidate queue and flush after remote SDP installation, plus signal-ID de-duplication.
+- PR #2's current file does not contain the pending candidate queue. Replacing integration's file with PR #2 would regress ICE ordering behavior.
+- Therefore no wholesale PR #2 WebRTC file was copied. The current integration implementation is retained as the stronger combined baseline.
+
+#### New bounded signal de-duplication behavior
+
+- Replaced the unordered mutable set with an insertion-ordered `LinkedHashSet`.
+- Added `markSignalSeen`: repeated nonblank signal IDs are ignored; blank IDs remain processable for backward compatibility.
+- The seen-ID cache is bounded to 500 entries by evicting only the oldest ID rather than clearing the entire set. This reduces unnecessary replay of previously seen signals after cache rollover.
+- This is a memory/behavior hardening change; Android CI is still required to validate compilation and runtime behavior.
+
+#### Android CI result and mitigation
+
+- The earlier PR validation build failed while downloading `com.google.code.findbugs:jsr305:3.0.2` from Maven Central with HTTP 429 Too Many Requests. This is a dependency-repository rate-limit failure, not a Kotlin/compiler diagnostic.
+- The exact earlier commit's push-triggered Android build completed successfully, producing Debug and Release build outputs in CI.
+- The workflow now retries up to three times only when Gradle output contains a Maven HTTP 429 / Too Many Requests response, uses at most two Gradle workers, and fails immediately for unrelated compilation/build errors.
+- Latest commit at time of this note: `93263acaea91cadfd64daa13a90501825a76429e`.
+- CI for that latest commit has been queued/in progress; no success claim is made until the run completes.
+
+No PR was merged, no production deployment occurred, no Testnet or LIVE order was sent, and no APK was published as a release.
