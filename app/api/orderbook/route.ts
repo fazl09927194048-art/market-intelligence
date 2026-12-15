@@ -1,9 +1,13 @@
+import { consumeRateLimit } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 const TIMEOUT_MS = 2500;
 
 export async function GET(request: NextRequest) {
+  const rate=consumeRateLimit(request,'market-orderbook',120);
+  if(!rate.allowed)return NextResponse.json({error:'Too many requests. Please retry shortly.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
+
   const symbol = (request.nextUrl.searchParams.get('symbol') || 'BTCUSDT').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const limit = Math.min(100, Math.max(20, Number(request.nextUrl.searchParams.get('limit') || 50)));
   const controller = new AbortController();
