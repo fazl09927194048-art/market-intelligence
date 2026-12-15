@@ -30,3 +30,13 @@ test('remaining quantity tracks open position for entries and order remainder fo
  assert.equal(remainingPositionQuantity(false,1,1,0.4),0.6);
  assert.equal(remainingPositionQuantity(true,1,0.4,0),0.6);
 });
+
+
+test('closed parent remains closed when its original entry order is still reported filled',()=>{
+ assert.equal(lifecycleState('FILLED','CLOSED',1,1,false),'CLOSED');
+});
+
+test('canceled entry with a partial fill retains a manageable partial position',()=>{
+ assert.equal(lifecycleState('CANCELED','CANCELED',0.4,1,false),'PARTIALLY_FILLED');
+ assert.equal(validTransition('CANCELED','PARTIALLY_FILLED'),true);
+});
