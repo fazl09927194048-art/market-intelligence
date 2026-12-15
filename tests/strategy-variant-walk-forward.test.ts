@@ -104,6 +104,15 @@ test('changing only sealed TEST candles cannot change the validation research le
   const fundedConfig = { ...config, fundingCoverage: [{ startTime: 0, endTime: 900 * 60_000 }] };
   const a = runStrategyVariantWalkForward({ candles: original, config: fundedConfig, now: 2_000_000_000_000 });
   const b = runStrategyVariantWalkForward({ candles: changed, config: fundedConfig, now: 2_000_000_000_000 });
+  const repeated = runStrategyVariantWalkForward({ candles: original, config: fundedConfig, now: 2_000_000_000_001 });
+  assert.equal(a.source.datasetFingerprint, repeated.source.datasetFingerprint,
+    'dataset fingerprint must be stable across evaluation timestamps');
+  assert.equal(a.source.splitId, repeated.source.splitId,
+    'split identity must be stable for identical data and partition policy');
+  assert.notEqual(a.source.datasetFingerprint, b.source.datasetFingerprint,
+    'revised candles must produce a new immutable dataset fingerprint');
+  assert.notEqual(a.source.splitId, b.source.splitId,
+    'revised candles must not reuse a prior split identity');
   assert.equal(a.researchLeader?.strategyId, b.researchLeader?.strategyId);
   assert.deepEqual(a.researchLeader?.validation, b.researchLeader?.validation);
   assert.deepEqual(
