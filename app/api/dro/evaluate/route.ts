@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { evaluateDuePredictions } from '@/lib/dro-learning-db';
 import { fetchHistoricalFuturesCandles, futuresIntervalMs } from '@/lib/historical-futures-data';
+import { evaluatePredictionCandlePath } from '@/lib/dro-prediction-outcome';
 import { consumeRateLimit } from '@/lib/request-guard';
 
 export const dynamic = 'force-dynamic';
@@ -64,28 +65,15 @@ export async function POST(request: NextRequest) {
     for (let i = 1; i < candles.length; i++) {
       if (candles[i].openTime !== candles[i - 1].closeTime + 1) return null;
     }
-    const last = candles[candles.length - 1];
     if (last.closeTime < horizonEnd - duration - 1_000) return null;
 
-    const target = row.target === null ? null : Number(row.target);
-    const stop = row.stopLoss === null ? null : Number(row.stopLoss);
-    for (const candle of candles) {
-      const targetHit = target !== null && Number.isFinite(target) &&
-        (direction === 'LONG' ? candle.high >= target : candle.low <= target);
-      const stopHit = stop !== null && Number.isFinite(stop) &&
-        (direction === 'LONG' ? candle.low <= stop : candle.high >= stop);
-      // OHLC cannot reveal which level was hit first when both are inside one candle.
-      if (targetHit && stopHit) return { outcome: 'NEUTRAL', actualDirection: 'AMBIGUOUS' };
-      if (targetHit) return { outcome: 'WIN', actualDirection: direction };
-      if (stopHit) return { outcome: 'LOSS', actualDirection: direction === 'LONG' ? 'SHORT' : 'LONG' };
-    }
-
-    const changePct = ((last.close - entry) / entry) * 100;
-    if (!Number.isFinite(changePct) || Math.abs(changePct) < 0.1) {
-      return { outcome: 'NEUTRAL', actualDirection: 'NEUTRAL' };
-    }
-    const actualDirection = changePct > 0 ? 'LONG' : 'SHORT';
-    return { outcome: actualDirection === direction ? 'WIN' : 'LOSS', actualDirection };
+    return evaluatePredictionCandlePath({
+      candles,
+      direction,
+      entry,
+      target: row.target === null ? null : Number(row.target),
+      stopLoss: row.stopLoss === null ? null : Number(row.stopLoss),
+    });
   }, 10);
 
   return NextResponse.json(
