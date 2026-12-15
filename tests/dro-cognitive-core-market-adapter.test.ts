@@ -31,3 +31,22 @@ test('analysts without their declared dependencies abstain and cannot enter memo
 test('a governance meta-role is never treated as an eligible directional specialist',()=>{const p=buildMarketEvidencePacket({data:data(),technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now});const raw=ANALYSTS.map(a=>({id:a.id,name:a.name,thesis:'test',direction:'LONG' as const,score:75,confidence:90,evidence:[],conflicts:[],independentMethod:'test'}));const result=applyAnalystEvidenceContracts(raw,p);assert.ok(!result.eligible.some(x=>x.id==='critic'||x.id==='verifier'||x.id==='consensus'));assert.equal(result.opinions.find(x=>x.id==='critic')?.evidenceStatus,'READY');});
 
 test('enforces each analyst contract freshness budget instead of one shared packet threshold',()=>{const observedAt=now-4*60_000;const p=buildEvidencePacket([{key:'futures.ohlcv',source:'binance-usdm-klines',providerId:'binance',symbol:'BTCUSDT',timeframe:'1m',observedAt,receivedAt:now,value:{open:100,high:102,low:99,close:101,volume:10},sourceStatus:'healthy'}],'BTCUSDT','1m',{nowMs:now,maxAgeMsByKey:{'futures.ohlcv':20*60_000}});const raw=['trend','swing'].map(id=>({id,name:id,thesis:'test',direction:'LONG' as const,score:75,confidence:90,evidence:[],conflicts:[],independentMethod:'test'}));const result=applyAnalystEvidenceContracts(raw,p);assert.equal(result.opinions.find(x=>x.id==='trend')?.evidenceStatus,'NO_DATA');assert.equal(result.opinions.find(x=>x.id==='swing')?.evidenceStatus,'READY');assert.ok(result.opinions.find(x=>x.id==='trend')?.missingEvidence?.includes('futures.ohlcv'));});
+
+test('records batch receipt time separately from analysis time for latency measurement',()=>{
+ const d=data();
+ d.fetchedAt=new Date(now-2_500).toISOString();
+ const p=buildMarketEvidencePacket({data:d,technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now});
+ const candleRecord=p.records.find(x=>x.key==='futures.ohlcv');
+ const tradeRecord=p.records.find(x=>x.key==='futures.trades');
+ assert.equal(candleRecord?.receivedAt,new Date(now-2_500).toISOString());
+ assert.equal(candleRecord?.processingDelayMs,2_500);
+ assert.equal(tradeRecord?.processingDelayMs,2_500);
+});
+
+test('invalid market batch receipt timestamps cannot be silently replaced with analysis time',()=>{
+ const d=data();
+ d.fetchedAt='not-a-date';
+ const p=buildMarketEvidencePacket({data:d,technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now});
+ assert.equal(p.records.find(x=>x.key==='futures.ohlcv')?.status,'INVALID');
+ assert.equal(p.records.find(x=>x.key==='futures.trades')?.status,'INVALID');
+});
