@@ -26,6 +26,14 @@ test('router exposes the expanded library and selects an evidence-ready contextu
  assert.equal(result.strategyLibrary.variantSelection,'PENDING_VARIANT_BACKTEST');
 });
 
+test('correlated strategy archetypes do not count as independent directional support',()=>{
+ const result=selectAdaptiveStrategy({context:base,symbol:'BTCUSDT',interval:'15m'});
+ const groups=result.independentCandidates.map(candidate=>candidate.correlationGroup);
+ assert.equal(new Set(groups).size,groups.length);
+ assert.ok(result.correlatedAlternatives.some(item=>item.strategyId==='momentum-continuation'&&item.correlatedWith==='trend-following'));
+ assert.equal(result.policy.correlationAdjustedSelection,true);
+ assert.ok(result.independentCandidates.length<result.candidates.filter(x=>x.readiness==='READY'&&x.direction!=='NEUTRAL'&&x.fitScore>=55).length);
+});
 test('near-equal eligible strategies with opposite directions force NO_TRADE',()=>{
  const result=selectAdaptiveStrategy({context:{...base,rsi:72},symbol:'BTCUSDT',interval:'15m'});
  assert.equal(result.status,'NO_TRADE');
