@@ -1,4 +1,4 @@
-type LocalTrade={id:string;symbol:string;side:string;state:string;remaining_quantity:unknown;filled_quantity:unknown;closed_quantity:unknown;original_quantity:unknown;protection_status?:string|null;stop_order_id?:string|null;take_profit_order_id?:string|null};
+type LocalTrade={id:string;parent_trade_id?:string|null;symbol:string;side:string;state:string;remaining_quantity:unknown;filled_quantity:unknown;closed_quantity:unknown;original_quantity:unknown;protection_status?:string|null;stop_order_id?:string|null;take_profit_order_id?:string|null};
 type RemotePosition={symbol?:string;positionAmt?:unknown;positionSide?:string;entryPrice?:unknown;markPrice?:unknown;unRealizedProfit?:unknown};
 const n=(v:unknown)=>{const x=Number(v);return Number.isFinite(x)?x:0;};
 const sideOf=(v:unknown)=>{const s=String(v||'').toUpperCase();return s==='BUY'||s==='LONG'?'LONG':s==='SELL'||s==='SHORT'?'SHORT':null;};
@@ -10,6 +10,9 @@ const TP_TYPES=new Set(['TAKE_PROFIT','TAKE_PROFIT_MARKET','TAKE_PROFIT_LIMIT'])
 export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions:RemotePosition[],openOrders:any[]=[]){
  const local=new Map<string,{symbol:string;side:string;quantity:number;tradeIds:string[];trades:LocalTrade[]}>();
  for(const t of localTrades){
+  // Child trades are exit orders, not independent positions. Counting them as
+  // positions reverses the side and creates false exchange-vs-ledger mismatches.
+  if(t.parent_trade_id)continue;
   const side=sideOf(t.side);if(!side)continue;
   const filled=Math.max(0,n(t.filled_quantity));const closed=Math.max(0,n(t.closed_quantity));
   const remaining=Math.max(0,n(t.remaining_quantity));const fallback=Math.max(0,filled-closed);
