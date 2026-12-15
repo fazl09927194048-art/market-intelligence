@@ -4,7 +4,7 @@ import { getExchange, ensureExchangeSchema, db } from '@/lib/exchange/db';
 import { exchangeManager } from '@/lib/exchange/manager';
 import { evaluateTestnetPreflight, evaluateTestnetSymbolFlatness } from '@/lib/exchange/testnet-preflight';
 import { runTestnetOrderHarness } from '@/lib/exchange/testnet-order-harness';
-import { consumeRateLimit, tooLarge } from '@/lib/request-guard';
+import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -32,10 +32,11 @@ export async function POST(request: NextRequest) {
     }
     const rate = consumeRateLimit(request, 'testnet-order-harness', 3);
     if (!rate.allowed) return NextResponse.json({ ok: false, error: 'Testnet harness rate limit reached.' }, { status: 429 });
-    if (tooLarge(request, 32_000)) return NextResponse.json({ ok: false, error: 'Request body is too large.' }, { status: 413 });
+    const parsedBody = await readBoundedJsonBody<Record<string, unknown>>(request, 32_000);
+    if (!parsedBody.ok) return NextResponse.json({ ok: false, error: parsedBody.error }, { status: parsedBody.status });
 
     const userId = await getSessionUserId();
-    const body = await request.json();
+    const body = parsedBody.value;
     const exchangeId = String(body.exchangeId || '');
     const symbol = String(body.symbol || '').trim().toUpperCase();
     const side = String(body.side || '').toUpperCase();
