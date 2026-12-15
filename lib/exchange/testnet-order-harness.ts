@@ -68,12 +68,14 @@ function clientIds(key: string) {
   const digest = createHash('sha256').update(key).digest('hex').slice(0, 20).toUpperCase();
   return { entry: `DROTN_E_${digest}`, stop: `DROTN_S_${digest}`, takeProfit: `DROTN_T_${digest}` };
 }
-function isOpenProtection(value: unknown, clientOrderId: string, type: string): boolean {
+function isOpenProtection(value: unknown, clientOrderId: string, type: string, expectedExitSide: string): boolean {
   const row = record(value);
   const id = String(row.clientOrderId ?? row.origClientOrderId ?? row.newClientOrderId ?? '');
   return id === clientOrderId &&
     String(row.type || '').toUpperCase() === type &&
-    ['NEW', 'PARTIALLY_FILLED'].includes(String(row.status || 'NEW').toUpperCase()) &&
+    String(row.side || '').toUpperCase() === expectedExitSide &&
+    String(row.positionSide || '').toUpperCase() === 'BOTH' &&
+    ['NEW', 'PARTIALLY_FILLED'].includes(String(row.status || '').toUpperCase()) &&
     (row.closePosition === true || String(row.closePosition).toLowerCase() === 'true');
 }
 
@@ -194,7 +196,10 @@ export async function runTestnetOrderHarness(input: TestnetHarnessInput, deps: {
     return emit({ state: 'ENTRY_NO_FILL', symbol, clientOrderIds: ids, exchangeOrderIds: { entry: entryOrderId }, executedQuantity: 0 });
   }
 
-  const averagePrice = positive(entry.avgPrice) ?? basis;
+  const averagePrice = positive(entry.avgPrice);
+  if (!averagePrice) {
+    return emit({ state: 'RECONCILIATION_REQUIRED', symbol, clientOrderIds: ids, exchangeOrderIds: { entry: entryOrderId }, executedQuantity, reason: 'Exchange confirmed an executed quantity but did not provide a valid average fill price; protection prices cannot be safely validated.' });
+  }
   if (long ? !(stop < averagePrice && target > averagePrice) : !(stop > averagePrice && target < averagePrice)) {
     return emit({ state: 'UNPROTECTED_POSITION', symbol, clientOrderIds: ids, exchangeOrderIds: { entry: entryOrderId }, executedQuantity, averagePrice, reason: 'Actual fill average crossed a configured protection level; manual reconciliation is required.' });
   }
@@ -209,8 +214,8 @@ export async function runTestnetOrderHarness(input: TestnetHarnessInput, deps: {
     await emit({ state: 'PROTECTION_SUBMITTED', symbol, clientOrderIds: ids, exchangeOrderIds: { entry: entryOrderId } });
     const openOrders = await deps.adapter.getOpenOrders(symbol);
     const rows = Array.isArray(openOrders) ? openOrders : [];
-    const stopVerified = rows.some(row => isOpenProtection(row, ids.stop, 'STOP_MARKET'));
-    const targetVerified = rows.some(row => isOpenProtection(row, ids.takeProfit, 'TAKE_PROFIT_MARKET'));
+    const stopVerified = rows.some(row => isOpenProtection(row, ids.stop, 'STOP_MARKET', exitSide));
+    const targetVerified = rows.some(row => isOpenProtection(row, ids.takeProfit, 'TAKE_PROFIT_MARKET', exitSide));
     if (!stopVerified || !targetVerified) {
       return emit({ state: 'UNPROTECTED_POSITION', symbol, clientOrderIds: ids, exchangeOrderIds: { entry: entryOrderId }, executedQuantity, averagePrice, reason: 'Exchange-side stop-loss and take-profit were not both visible in open orders.' });
     }
