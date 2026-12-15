@@ -1,0 +1,21 @@
+services:
+  - type: worker
+    name: dro-futures-depth-collector
+    runtime: node
+    region: frankfurt
+    plan: starter
+    branch: integration/dro-site-completion
+    buildCommand: npm install
+    startCommand: npm run collector:futures-depth
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: 22.16.0
+      - key: DRO_FUTURES_DEPTH_SYMBOLS
+        value: BTCUSDT,ETHUSDT
+      - key: DRO_FUTURES_DEPTH_INGEST_URL
+        value: https://market-intelligence-840b.onrender.com/api/market/depth/ingest
+      - key: DRO_LEARNING_TOKEN
+        sync: false
+      - key: DRO_LIQUIDATION_INGEST_SECRET
+        sync: false
