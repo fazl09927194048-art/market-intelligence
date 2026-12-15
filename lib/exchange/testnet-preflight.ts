@@ -84,3 +84,45 @@ export function evaluateTestnetPreflight(input: {
     blockers,
   };
 }
+
+export type TestnetSymbolFlatnessResult = {
+  ready: boolean;
+  symbol: string;
+  positionAmount: number | null;
+  openOrderCount: number | null;
+  blockers: string[];
+};
+
+/** A certification entry is allowed only on a verified flat symbol with no resting orders. */
+export function evaluateTestnetSymbolFlatness(input: {
+  symbol: string;
+  positions: unknown;
+  openOrders: unknown;
+}): TestnetSymbolFlatnessResult {
+  const symbol = String(input.symbol || '').trim().toUpperCase();
+  const blockers: string[] = [];
+  if (!/^[A-Z0-9]{2,20}$/.test(symbol)) blockers.push('A valid Futures symbol is required.');
+  if (!Array.isArray(input.positions)) blockers.push('Exchange position snapshot is unavailable or malformed.');
+  if (!Array.isArray(input.openOrders)) blockers.push('Exchange open-order snapshot is unavailable or malformed.');
+
+  let positionAmount: number | null = null;
+  let openOrderCount: number | null = null;
+  if (Array.isArray(input.positions) && /^[A-Z0-9]{2,20}$/.test(symbol)) {
+    const row = input.positions.find(item => item && typeof item === 'object' &&
+      String((item as Record<string, unknown>).symbol || '').toUpperCase() === symbol) as Record<string, unknown> | undefined;
+    positionAmount = row === undefined ? 0 : Number(row.positionAmt);
+    if (!Number.isFinite(positionAmount)) {
+      positionAmount = null;
+      blockers.push('Exchange position amount is invalid or unavailable.');
+    } else if (positionAmount !== 0) {
+      blockers.push('Certification requires zero existing position on this symbol; no entry order was submitted.');
+    }
+  }
+  if (Array.isArray(input.openOrders) && /^[A-Z0-9]{2,20}$/.test(symbol)) {
+    const matching = input.openOrders.filter(item => item && typeof item === 'object' &&
+      String((item as Record<string, unknown>).symbol || '').toUpperCase() === symbol);
+    openOrderCount = matching.length;
+    if (matching.length > 0) blockers.push('Certification requires no existing open orders on this symbol; no entry order was submitted.');
+  }
+  return { ready: blockers.length === 0, symbol, positionAmount, openOrderCount, blockers };
+}
