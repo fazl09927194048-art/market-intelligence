@@ -233,6 +233,10 @@ export async function runTestnetOrderHarness(input: TestnetHarnessInput, deps: {
         if (fillAccounting.complete && Math.abs(fillAccounting.executedQuantity - executedQuantity) > Math.max(1e-10, executedQuantity * 1e-8)) {
           fillAccounting = { ...fillAccounting, complete: false, blockers: [...fillAccounting.blockers, 'Aggregated trade quantity does not match the acknowledged order executed quantity.'] };
         }
+        if (fillAccounting.complete && fillAccounting.averagePrice !== null &&
+            Math.abs(fillAccounting.averagePrice - averagePrice) > Math.max(1e-8, averagePrice * 1e-8)) {
+          fillAccounting = { ...fillAccounting, complete: false, blockers: [...fillAccounting.blockers, 'Weighted fill price does not match the acknowledged order average price.'] };
+        }
       } catch {
         fillAccounting = {
           complete: false, fillCount: 0, executedQuantity, quoteQuantity: 0,
