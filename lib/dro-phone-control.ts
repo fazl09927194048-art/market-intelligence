@@ -97,6 +97,8 @@ export async function pairDevice(input:{code:string;deviceId:string;name?:string
    await client.query(`UPDATE devices SET public_key=$2,trusted=TRUE,revoked=FALSE,last_seen_at=NOW() WHERE id=$1`,[device.id,input.publicKey||null]);
   }
   await client.query(`INSERT INTO device_permissions(device_id) VALUES($1) ON CONFLICT(device_id) DO NOTHING`,[device.id]);
+  // Re-pairing rotates the device credential: a previously copied/lost token must stop working.
+  await client.query(`UPDATE device_sessions SET revoked_at=NOW() WHERE device_id=$1 AND revoked_at IS NULL`,[device.id]);
   const token=randomBytes(32).toString('base64url');
   await client.query(`INSERT INTO device_sessions(device_id,user_id,token_hash,expires_at,last_seen_at) VALUES($1,$2,$3,NOW()+INTERVAL '30 days',NOW())`,[device.id,row.user_id,hash(token)]);
   await client.query(`INSERT INTO remote_control_audit_logs(user_id,device_id,event,metadata) VALUES($1,$2,'DEVICE_PAIRED',$3)`,[row.user_id,device.id,JSON.stringify({platform:input.platform||'android'})]);
