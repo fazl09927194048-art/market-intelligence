@@ -4,7 +4,7 @@ import {getSessionUserId} from '@/lib/exchange/session';
 import {getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 export const dynamic='force-dynamic';
-function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return true;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
+function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return false;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
 const PROTECTION_TYPES=new Set(['STOP','STOP_MARKET','STOP_LOSS','STOP_LOSS_LIMIT','TAKE_PROFIT','TAKE_PROFIT_MARKET','TAKE_PROFIT_LIMIT','TRAILING_STOP_MARKET']);
 export async function POST(req:NextRequest){
  try{
