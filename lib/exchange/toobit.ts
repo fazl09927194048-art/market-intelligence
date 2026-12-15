@@ -110,7 +110,41 @@ function arrayData(value: any): any[] {
   return Array.isArray(result) ? result : [];
 }
 
-const adapter: ExchangeAdapter = {
+
+async function fetchOpenAlgoOrders(c: ExchangeCredentials, symbol: string | undefined, stopCategory: 'STOP' | 'STOP_PROFIT_LOSS') {
+  const rows: any[] = [];
+  const blockers: string[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  const limit = 1000;
+  let complete = false;
+  let pagesScanned = 0;
+  for (let page = 0; page < 10; page++) {
+    pagesScanned++;
+    const response = await request(c, '/api/v2/futures/open-algo-orders', 'GET', {
+      ...(symbol ? { symbol: toobitContractSymbol(symbol) } : {}),
+      stopCategory, category: 'USDT', limit, ...(cursor ? { orderId: cursor } : {}),
+    }, true);
+    const batch = arrayData(response);
+    if (batch.length > limit) { blockers.push('Toobit returned more open algo rows than requested.'); break; }
+    for (const row of batch) {
+      const id = String(row?.orderId ?? '');
+      if (!id || seen.has(id)) { blockers.push('Toobit open algo pagination contains a missing or duplicate order ID.'); continue; }
+      seen.add(id);
+      rows.push({ ...row, symbol: normalizeToobitSymbol(row.symbol), orderId: id,
+        contractQuantity: Number(row.origQty ?? 0), quantityUnit: 'CONTRACTS',
+        protectionFamily: stopCategory });
+    }
+    if (blockers.length) break;
+    if (batch.length < limit) { complete = true; break; }
+    const lastId = String(batch[batch.length - 1]?.orderId ?? '');
+    if (!lastId || lastId === cursor) { blockers.push('Toobit open algo cursor did not advance.'); break; }
+    cursor = lastId;
+  }
+  if (!complete && blockers.length === 0) blockers.push('Toobit open algo pagination reached the 10-page safety cap.');
+  return { rows, complete, blockers, pagesScanned, source: 'TOOBIT_V2_OPEN_ALGO_ORDERS', stopCategory };
+}
+\nconst adapter: ExchangeAdapter = {
   name: 'toobit',
   async connect(c) { const result = await this.testConnection(c); if (!result.ok) throw new Error(result.message); },
   async testConnection(c) {
@@ -207,6 +241,32 @@ const adapter: ExchangeAdapter = {
       return normalizePosition(row, multiplier);
     });
     return { accountType: 'FUTURES', exchange: 'toobit', positions: normalized };
+  },
+  async getProtectionOrders(c, symbol) {
+    assertFutures(c);
+    const [plan, tpSl, marketResponse] = await Promise.all([
+      fetchOpenAlgoOrders(c, symbol, 'STOP'),
+      fetchOpenAlgoOrders(c, symbol, 'STOP_PROFIT_LOSS'),
+      request(c, '/api/v1/exchangeInfo', 'GET'),
+    ]);
+    const marketData = dataOf(marketResponse);
+    const contracts = Array.isArray(marketData?.contracts) ? marketData.contracts : [];
+    const multipliers = new Map<string, number>();
+    for (const item of contracts) {
+      const value = Number(item?.contractMultiplier);
+      if (item?.symbol && Number.isFinite(value) && value > 0) multipliers.set(normalizeToobitSymbol(item.symbol), value);
+    }
+    const all = [...plan.rows, ...tpSl.rows].map(row => {
+      const multiplier = multipliers.get(String(row.symbol).toUpperCase());
+      if (multiplier === undefined) throw new Error('Toobit protection contract multiplier is missing; coverage cannot be reconciled.');
+      const contractsQty = Number(row.origQty ?? 0);
+      if (!Number.isFinite(contractsQty) || contractsQty < 0) throw new Error('Toobit protection quantity is invalid.');
+      return { ...row, contractMultiplier: multiplier, baseQuantity: contractsQty === 0 ? null : contractsQty * multiplier,
+        status: String(row.status || '').toUpperCase() };
+    });
+    return { orders: all, complete: plan.complete && tpSl.complete,
+      blockers: [...plan.blockers, ...tpSl.blockers], pagesScanned: plan.pagesScanned + tpSl.pagesScanned,
+      source: 'TOOBIT_V2_OPEN_ALGO_ORDERS' };
   },
   async getPositionMode(_c) {
     // The shared interface models Binance's dualSidePosition flag. Toobit exposes
