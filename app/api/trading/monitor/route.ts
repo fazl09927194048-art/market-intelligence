@@ -14,7 +14,7 @@ export async function GET(req:NextRequest){
   if(!/^[A-Z0-9]{2,20}$/.test(symbol)||exchangeId.length>128)return NextResponse.json({ok:false,error:'Invalid symbol or exchangeId.'},{status:400,headers:{'Cache-Control':'no-store'}});
   if(!exchangeId){const xs=await listExchanges(userId);if(xs.length!==1)return NextResponse.json({ok:false,error:'Select exchangeId when multiple exchanges are connected.'},{status:409});exchangeId=String(xs[0].id)}
   const x=await getExchange(userId,exchangeId);
-  if(x.record.name!=='binance')return NextResponse.json({ok:false,error:'Monitoring is currently implemented for Binance.'},{status:501,headers:{'Cache-Control':'no-store'}});
+  
   if(String(x.record.account_type||'SPOT').toUpperCase()!=='FUTURES')return NextResponse.json({ok:false,error:'Reliable position monitoring currently requires a USD-M Futures account. Spot fill-history estimates are intentionally disabled.'},{status:501,headers:{'Cache-Control':'no-store'}});
   const result=await exchangeManager.positions(x.record.name,x.credentials);
   const rows=(Array.isArray(result?.positions)?result.positions:[]).filter((p:any)=>String(p?.symbol||'').toUpperCase()===symbol&&Math.abs(Number(p?.positionAmt)||0)>0);
@@ -26,6 +26,6 @@ export async function GET(req:NextRequest){
    const alert=Number.isFinite(pnl)&&pnl>0?'PROFIT':Number.isFinite(pnl)&&pnl<0?'LOSS':'NORMAL';
    return {symbol,side,positionSide:p.positionSide||'BOTH',quantity:Math.abs(amount),entryPrice:Number.isFinite(entry)?entry:null,markPrice:Number.isFinite(mark)?mark:null,unrealizedPnl:Number.isFinite(pnl)?pnl:null,priceMovePct,alert};
   });
-  return NextResponse.json({ok:true,hasPosition:true,symbol,positions,checkedAt:new Date().toISOString(),source:'BINANCE_USDM_POSITION_RISK'},{headers:{'Cache-Control':'no-store'}});
+  return NextResponse.json({ok:true,hasPosition:true,symbol,positions,checkedAt:new Date().toISOString(),source:String(x.record.name).toUpperCase()+'_USDM_POSITION_RISK'},{headers:{'Cache-Control':'no-store'}});
  }catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Monitor failed'},{status:502,headers:{'Cache-Control':'no-store'}})}
 }
