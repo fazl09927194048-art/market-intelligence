@@ -56,7 +56,7 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
   else if(positionSide!=='BOTH')return false;
   if(!truthy(order.reduceOnly)&&!truthy(order.closePosition))return false;
   const status=String(order.status||'NEW').toUpperCase();
-  if(!['NEW','PARTIALLY_FILLED'].includes(status))return false;
+  if(!['NEW','PENDING_NEW','ACKNOWLEDGED'].includes(status))return false;
   if(!truthy(order.closePosition)){
    const orderQty=Number(order.origQty??order.quantity);
    const remaining=Math.max(0,n(trade.remaining_quantity)||Math.max(0,n(trade.filled_quantity)-n(trade.closed_quantity)));
