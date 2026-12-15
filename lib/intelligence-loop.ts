@@ -279,7 +279,8 @@ export async function runIntelligenceCycle(symbol='BTCUSDT',interval='15m',chart
   const safeInterval=normalizeInterval(interval);
   const chart=normalizeChartContext(chartInput,safeSymbol,safeInterval) ?? { source:'browser', symbol:safeSymbol, interval:safeInterval, pagePrice:null, observedAt:new Date().toISOString(), extraction:'none', quality:'none', ageMs:0 };
   const visionKey=chartVision?createHash('sha256').update(JSON.stringify({direction:chartVision.direction,confidence:chartVision.confidence,visualQuality:chartVision.visualQuality,symbol:chartVision.symbol,timeframe:chartVision.timeframe,lastVisiblePrice:chartVision.lastVisiblePrice,trend:chartVision.trend,marketStructure:chartVision.marketStructure,liquidity:chartVision.liquidity,volumeContext:chartVision.volumeContext,indicatorContext:chartVision.indicatorContext,invalidation:chartVision.invalidation,patterns:chartVision.patterns?.slice(0,20),support:chartVision.support?.slice(0,20),resistance:chartVision.resistance?.slice(0,20),evidence:chartVision.evidence?.slice(0,30),uncertainty:chartVision.uncertainty?.slice(0,20)})).digest('hex'):'none';
-  const key=`${safeSymbol}:${safeInterval}:${visionKey}`;
+  const chartKey=createHash('sha256').update(JSON.stringify(chart)).digest('hex');
+  const key=`${safeSymbol}:${safeInterval}:${visionKey}:${chartKey}`;
   const cached=cycleCache.get(key);
   if(cached&&Date.now()-cached.at<CYCLE_CACHE_TTL_MS){return {...cached.result,cycleId:`${safeSymbol}-cached-${cached.at}`,generatedAt:new Date(cached.result.generatedAt).toISOString(),chartContext:chart};}
   const pending=cycleInFlight.get(key);
