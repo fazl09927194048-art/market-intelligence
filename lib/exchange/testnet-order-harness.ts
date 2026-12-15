@@ -243,7 +243,7 @@ export async function runTestnetOrderHarness(input: TestnetHarnessInput, deps: {
     }
     return emit({
       state: 'PROTECTED', symbol, clientOrderIds: ids,
-      exchangeOrderIds: { entry: entryOrderId, stop: String(record(rows.find(row => isOpenProtection(row, ids.stop, 'STOP_MARKET'))).orderId ?? ''), takeProfit: String(record(rows.find(row => isOpenProtection(row, ids.takeProfit, 'TAKE_PROFIT_MARKET'))).orderId ?? '') },
+      exchangeOrderIds: { entry: entryOrderId, stop: String(record(rows.find(row => isOpenProtection(row, ids.stop, 'STOP_MARKET', exitSide))).orderId ?? ''), takeProfit: String(record(rows.find(row => isOpenProtection(row, ids.takeProfit, 'TAKE_PROFIT_MARKET', exitSide))).orderId ?? '') },
       executedQuantity, averagePrice, fillAccounting,
     });
   } catch {
