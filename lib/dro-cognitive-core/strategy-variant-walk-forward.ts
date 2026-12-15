@@ -222,7 +222,7 @@ function cachedRsi(cache: IndicatorCache, closes: number[], period: number, inde
 function cachedAtr(cache: IndicatorCache, candles: VariantCandle[], period: number, index: number): number | null {
   return cachedIndicator(cache.atr, period, index, () => atr(candles, period, index), cache.volumePrefix.length - 1);
 }
-function buildRollingExtrema(
+export function buildRollingExtrema(
   candles: VariantCandle[],
   period: number,
   field: 'high' | 'low',
