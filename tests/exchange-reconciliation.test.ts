@@ -111,3 +111,14 @@ test('requires exact LONG or SHORT positionSide for Hedge Mode protection',()=>{
  ]);
  assert.deepEqual(report.protection.issues[0].missing,['STOP']);
 });
+
+
+test('does not call a partially filled protective order fully active protection',()=>{
+ const report=compareFuturesPositions([
+  {id:'t1',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:1,filled_quantity:1,closed_quantity:0,original_quantity:1,protection_status:'PROTECTED',stop_order_id:'30',take_profit_order_id:'31'}
+ ],[{symbol:'BTCUSDT',positionAmt:'1',positionSide:'BOTH'}],[
+  {symbol:'BTCUSDT',orderId:'30',type:'STOP_MARKET',side:'SELL',positionSide:'BOTH',status:'PARTIALLY_FILLED',reduceOnly:true,origQty:'1'},
+  {symbol:'BTCUSDT',orderId:'31',type:'TAKE_PROFIT_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true,origQty:'1'}
+ ]);
+ assert.deepEqual(report.protection.issues[0].missing,['STOP']);
+});
