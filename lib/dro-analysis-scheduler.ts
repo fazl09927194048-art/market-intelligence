@@ -29,13 +29,16 @@ export function createBoundedScheduler(options: BoundedSchedulerOptions) {
     while (active < maxConcurrent && queue.length > 0) {
       const queued = queue.shift()!;
       active += 1;
-      Promise.resolve()
-        .then(queued.task)
-        .then(queued.resolve, queued.reject)
-        .finally(() => {
+      void (async () => {
+        try {
+          queued.resolve(await queued.task());
+        } catch (error) {
+          queued.reject(error);
+        } finally {
           active -= 1;
           pump();
-        });
+        }
+      })();
     }
   };
 
