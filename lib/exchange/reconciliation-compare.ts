@@ -47,7 +47,7 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
   const type=String(order.type||'').toUpperCase();
   if(!(kind==='STOP'?STOP_TYPES:TP_TYPES).has(type))return false;
   const side=sideOf(trade.side),expectedExitSide=side==='LONG'?'SELL':side==='SHORT'?'BUY':null;
-  if(!expectedExitSide||String(order.side||'').toUpperCase()!==expectedExitSide)return false;
+  if(!side||!expectedExitSide||String(order.side||'').toUpperCase()!==expectedExitSide)return false;
   if(String(order.symbol||'').toUpperCase()!==String(trade.symbol||'').toUpperCase())return false;
   const positionSide=String(order.positionSide||'BOTH').toUpperCase();
   const exchangePositionSide=remote.get(keyOf(trade.symbol,side))?.positionSide||'BOTH';
