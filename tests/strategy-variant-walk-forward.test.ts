@@ -110,6 +110,27 @@ test('archived funding mark-price cash flows change simulated net returns', () =
   assert.ok(fundedTrade.netReturnPct < baselineTrade.netReturnPct);
 });
 
+test('timeframe mismatch is rejected even when OHLCV candles are otherwise contiguous',()=>{
+  assert.throws(()=>runStrategyVariantWalkForward({
+    candles:risingCandles(),config:{...config,interval:'5m'},now:2_000_000_000_000,
+  }),/timeframe boundary mismatch/);
+});
+
+test('calendar-month candles require exact UTC month boundaries',()=>{
+  const candles:VariantCandle[]=[];
+  let price=100;
+  for(let i=0;i<180;i++){
+    const year=2000+Math.floor(i/12),month=i%12;
+    const openTime=Date.UTC(year,month,1);
+    const closeTime=Date.UTC(year,month+1,1)-1;
+    const open=price,close=open+0.2;
+    candles.push({openTime,closeTime,open,high:close+0.15,low:open-0.15,close,volume:100+(i%7)*3});
+    price=close;
+  }
+  const report=runStrategyVariantWalkForward({candles,config:{...config,interval:'1M'},now:2_000_000_000_000});
+  assert.equal(report.source.interval,'1M');
+  assert.equal(report.source.candleCount,180);
+});
 test('invalid, gapped and future candles are rejected before any variant can rank', () => {
   const gap = risingCandles();
   gap[100] = { ...gap[100], openTime: gap[100].openTime + 1 };
