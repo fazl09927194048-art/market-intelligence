@@ -113,9 +113,11 @@ export async function POST(request: Request) {
       sourceHealth: { 'Persisted Binance USD-M Futures OHLCV': 'healthy' },
       liveOrdersCreated: false,
       selectionEnabled: false,
-      selectionBlockedReason: funding.coverageComplete
-        ? 'INDEPENDENT_TEST_REVIEW_AND_EXECUTION_GOVERNANCE_REQUIRED'
-        : 'HISTORICAL_FUNDING_COVERAGE_INCOMPLETE',
+      selectionBlockedReason: multiWindow
+        ? 'MULTI_WINDOW_RESEARCH_ONLY'
+        : report?.funding.coverageComplete
+          ? 'INDEPENDENT_TEST_REVIEW_AND_EXECUTION_GOVERNANCE_REQUIRED'
+          : 'HISTORICAL_FUNDING_COVERAGE_INCOMPLETE',
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     const malformedJson = error instanceof SyntaxError;
