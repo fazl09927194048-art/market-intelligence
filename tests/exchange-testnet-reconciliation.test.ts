@@ -79,3 +79,37 @@ test('does not call an absent position a live unprotected position', () => {
   assert.equal(result.conclusive, true);
   assert.equal(result.state, 'OBSERVATIONS_COMPLETE_REVIEW_REQUIRED');
 });
+
+test('does not flag a long position as direction-mismatched during a SELL reduce-only partial close', () => {
+  const result = assessTestnetReconciliation(base({
+    intent: 'TESTNET_PARTIAL_CLOSE',
+    clientOrderIds: { entry: 'CLOSE-1' },
+    observations: [{
+      requestedClientOrderId: 'CLOSE-1',
+      order: { side: 'SELL', status: 'FILLED', executedQty: '0.004', avgPrice: '60010' },
+      lookup: 'FOUND' as const,
+    }],
+    openOrders: [],
+    position: { positionAmt: '0.006', entryPrice: '60000', leverage: '2' },
+  }));
+  assert.equal(result.conclusive, true);
+  assert.equal(result.position.directionMatchesEntry, true);
+  assert.notEqual(result.state, 'POSITION_SIDE_MISMATCH');
+});
+
+test('does not flag a short position as direction-mismatched during a BUY reduce-only partial close', () => {
+  const result = assessTestnetReconciliation(base({
+    intent: 'TESTNET_PARTIAL_CLOSE',
+    clientOrderIds: { entry: 'CLOSE-2' },
+    observations: [{
+      requestedClientOrderId: 'CLOSE-2',
+      order: { side: 'BUY', status: 'FILLED', executedQty: '0.004', avgPrice: '59990' },
+      lookup: 'FOUND' as const,
+    }],
+    openOrders: [],
+    position: { positionAmt: '-0.006', entryPrice: '60000', leverage: '2' },
+  }));
+  assert.equal(result.conclusive, true);
+  assert.equal(result.position.directionMatchesEntry, true);
+  assert.notEqual(result.state, 'POSITION_SIDE_MISMATCH');
+});
