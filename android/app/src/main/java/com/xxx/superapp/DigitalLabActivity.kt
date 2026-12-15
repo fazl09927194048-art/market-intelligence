@@ -275,14 +275,12 @@ class DigitalLabActivity : AppCompatActivity() {
 
     private fun tools() {
         val c = card("ابزارهای دیجیتال")
-        add(c, "این بخش نقطه شروع برای اضافه‌کردن ابزارهای بیشتر به آزمایشگاه است.", 13f, LAB_MUTED)
+        add(c, "ابزارهای متصل به محیط DRO؛ برای Phone Control و دسترسی‌ها، مجوزهای اندروید را جداگانه فعال کن.", 13f, LAB_MUTED)
         button(c, "Phone Control • اتصال گوشی", true) { startActivity(Intent(this, MainActivity::class.java)) }
         button(c, "تحلیل‌گر و اسکن تصویر DRO", false) { startActivity(Intent(this, DROWebsiteActivity::class.java)) }
         button(c, "تنظیمات اپ و همگام‌سازی سایت", false) { startActivity(Intent(this, DROSettingsActivity::class.java)) }
         button(c, "باز کردن API وضعیت بازار", false) { openUrl(serverUrl + "/api/market") }
         button(c, "چت مستقیم با DRO", true) { startActivity(Intent(this, DROChatActivity::class.java)) }
-        button(c, "تنظیمات و همگام‌سازی", false) { startActivity(Intent(this, DROSettingsActivity::class.java)) }
-        button(c, "نمای زنده سایت داخل اپ", false) { startActivity(Intent(this, DROWebsiteActivity::class.java)) }
         val privacy = card("ایمنی و شفافیت")
         add(privacy, "• این برنامه در این نسخه سفارش صرافی ارسال نمی‌کند.\n• قیمت‌ها فقط از پاسخ API دریافت می‌شوند.\n• محاسبات سود و زیان تقریبی‌اند و هزینه‌ها را لحاظ نمی‌کنند.\n• توکن و مجوزهای Phone Control در صفحه جداگانه مدیریت می‌شوند.\n• قبل از استفاده از هر قابلیت کنترل گوشی، مجوزهای اندروید را بررسی کن.", 12f, LAB_MUTED)
     }
