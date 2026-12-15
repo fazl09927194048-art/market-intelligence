@@ -102,4 +102,5 @@ test('uses only fresh, healthy, symbol-matched synchronized Futures depth', () =
   assert.equal(applySynchronizedFuturesDepth(data, { ...depth, symbol: 'ETHUSDT' }, 1_800_000_000_000), data);
   assert.equal(applySynchronizedFuturesDepth(data, depth, 1_800_000_000_000 + 5_001), data);
   assert.equal(applySynchronizedFuturesDepth(data, { ...depth, bids: [{ price: 101, quantity: 1 }] }, 1_800_000_000_000), data);
+  assert.equal(applySynchronizedFuturesDepth(data, { ...depth, lastUpdateId: -1 }, 1_800_000_000_000), data);
 });
