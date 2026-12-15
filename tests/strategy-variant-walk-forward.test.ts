@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DRO_STRATEGY_LIBRARY_SIZE } from '../lib/dro-cognitive-core/strategy-library';
-import { runStrategyVariantWalkForward, type VariantCandle } from '../lib/dro-cognitive-core/strategy-variant-walk-forward';
+import { rankVariantFamilyLeaders, runStrategyVariantWalkForward, type VariantCandle, type VariantWalkForwardRow } from '../lib/dro-cognitive-core/strategy-variant-walk-forward';
 
 function risingCandles(count = 900): VariantCandle[] {
   const rows: VariantCandle[] = [];
@@ -30,6 +30,28 @@ const config = {
   horizonBars: 2,
   minimumValidationSamples: 30,
 };
+
+test('family ranking keeps one validation-qualified parameter variant per strategy family', () => {
+  const makeRow = (family: VariantWalkForwardRow['family'], strategyId: string, score: number, testReturn: number): VariantWalkForwardRow => ({
+    strategyId, family, parameters: { fastPeriod: 8, slowPeriod: 21, rsiPeriod: 14, entryThreshold: 0.2, volatilityMultiplier: 1.5 },
+    status: 'RESEARCH_ONLY', missingEvidence: [],
+    train: { samples: 40, wins: 24, losses: 16, winRatePct: 60, expectancyPct: 0.2, profitFactor: 1.5, maxDrawdownPct: 5, standardErrorPct: 0.1, expectancyLowerBoundPct: 0.01 },
+    validation: { samples: 40, wins: 24, losses: 16, winRatePct: 60, expectancyPct: 0.3, profitFactor: 1.6, maxDrawdownPct: 4, standardErrorPct: 0.1, expectancyLowerBoundPct: 0.02 },
+    test: { samples: 20, wins: 10, losses: 10, winRatePct: 50, expectancyPct: testReturn, profitFactor: 1, maxDrawdownPct: 8, standardErrorPct: 0.1, expectancyLowerBoundPct: -0.1 },
+    selectionScore: null, researchScore: score, trades: [], fundingCoverageComplete: true, purgedTrainSignals: 0, purgedValidationSignals: 0,
+  });
+  const rows = [
+    makeRow('trend-following', 'trend:a', 2, 1),
+    makeRow('trend-following', 'trend:b', 3, -99),
+    makeRow('mean-reversion', 'mean:a', 1, 50),
+    { ...makeRow('mean-reversion', 'mean:unfunded', 99, 99), fundingCoverageComplete: false },
+  ];
+  const leaders = rankVariantFamilyLeaders(rows);
+  assert.equal(leaders.length, 2);
+  assert.equal(new Set(leaders.map(row => row.family)).size, leaders.length);
+  assert.equal(leaders.find(row => row.family === 'trend-following')?.strategyId, 'trend:b');
+  assert.equal(leaders.find(row => row.family === 'mean-reversion')?.strategyId, 'mean:a');
+});
 
 test('walk-forward evaluates all 512 variants and reports independent partitions', () => {
   const report = runStrategyVariantWalkForward({
