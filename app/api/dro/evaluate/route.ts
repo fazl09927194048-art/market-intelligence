@@ -62,6 +62,7 @@ export async function POST(request: NextRequest) {
       candle.openTime >= createdAt && candle.closeTime <= horizonEnd,
     );
     if (!candles.length) return null;
+    const last = candles[candles.length - 1];
     for (let i = 1; i < candles.length; i++) {
       if (candles[i].openTime !== candles[i - 1].closeTime + 1) return null;
     }
