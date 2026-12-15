@@ -113,3 +113,31 @@ Stage 3 code and CI coverage for synchronized Futures depth are complete. The re
 - After both protective orders are confirmed exchange-active, the harness retrieves Binance execution fills and reports weighted average price, executed quantity, realized PnL and commissions grouped by commission asset. It cross-checks the fill quantity and weighted price against the acknowledged order values. Missing, truncated (1000-row), malformed or inconsistent fill data remains explicitly incomplete; it never becomes a zero-fee result and does not delay protection submission.
 - These checks are covered by mocked tests only. No exchange order was submitted during development, and no production deployment or Testnet execution was performed.
 - This is a recovery inspection surface, not a fully automated reconciliation engine. Operator review and subsequent verified state transitions remain required; no LIVE execution is enabled.
+
+## Stage 4 — implementation exit review (2026-12-15)
+
+The Stage 4 repository implementation is complete for the isolated Binance USD-M Futures Testnet certification path. The following code-level gates are present:
+
+- Explicit exchange environment selection; the certification and partial-close routes reject LIVE and Spot accounts.
+- Read-only Testnet preflight and exchange filter validation before the certification harness can submit an order.
+- Durable idempotency reservation and deterministic client order IDs; ambiguous entry submission is recovered by lookup and is never blindly resubmitted.
+- Entry acknowledgement validation, remainder cancellation verification, actual-fill-based trigger validation, and exchange-side stop/target verification.
+- Fill pagination with bounded cursors, fill integrity checks, weighted execution accounting and per-asset commissions.
+- Reduce-only partial close with exchange-position bounds, idempotency, post-close position verification and unresolved-state handling.
+- Read-only restart reconciliation of order IDs, open orders, positions and paginated fills.
+- Reconciliation distinguishes Binance's definitive order-not-found error (-2013) from transport/auth/rate-limit/server failures. Both remain unresolved and neither authorizes an automatic retry.
+- Partial-close reconciliation evaluates the expected opposite order direction against the remaining signed position, avoiding false position-side mismatch reports.
+- Unit tests cover the pure harness, filters, fill accounting/pagination, partial-close planning and reconciliation. The tests use mocked exchange responses; no real exchange orders were sent.
+
+### Stage 4 operational sign-off — still required
+
+The implementation exit above does not certify the live exchange environment. Before any operator considers this path operationally certified:
+
+1. Configure a dedicated Binance USD-M Futures Testnet API credential in the server secret manager. Do not use a LIVE key or paste secrets into chat or source control.
+2. Confirm the deployed service is running the reviewed integration commit and that the harness flag is disabled except during a supervised Testnet session.
+3. Run a small, supervised Testnet certification and verify the entry, exchange-visible stop and target, fills/fees, partial close, and remaining position directly against Binance.
+4. Exercise a controlled network interruption and verify reconciliation returns a conclusive observation only when order status, open orders, position and fill accounting agree.
+5. Record the operator's Testnet evidence and disable the harness flag again after the test.
+
+Until these external checks are performed, Stage 4 is **code- and CI-complete, but not operationally signed off**. The Testnet harness remains disabled by default, the LIVE execution path remains blocked, and no autonomous LIVE trading is authorized by this work.
+
