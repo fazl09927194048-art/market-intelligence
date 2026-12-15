@@ -75,7 +75,7 @@ async function main() {
   let connectTimer: NodeJS.Timeout | null = null;
   let stableTimer: NodeJS.Timeout | null = null;
   let reconnectAttempt = 0;
-  const bootstrapping = new Set<string>();
+  const bootstrapping = new Map<string, WebSocket>();
   let stopped = false;
   let received = 0;
   let rejected = 0;
@@ -91,8 +91,8 @@ async function main() {
   }
 
   async function bootstrap(symbol: string, current: WebSocket) {
-    if (bootstrapping.has(symbol)) return;
-    bootstrapping.add(symbol);
+    if (bootstrapping.get(symbol) === current) return;
+    bootstrapping.set(symbol, current);
     try {
       const response = await fetch(`https://fapi.binance.com/fapi/v1/depth?symbol=${symbol}&limit=1000`, {
         cache: 'no-store', signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS),
@@ -110,7 +110,7 @@ async function main() {
       log('snapshot_error', { symbol, message: error instanceof Error ? error.message : 'unknown' });
       if (socket === current) forceReconnect(`${symbol}: snapshot request failed`);
     } finally {
-      bootstrapping.delete(symbol);
+      if (bootstrapping.get(symbol) === current) bootstrapping.delete(symbol);
     }
   }
 
