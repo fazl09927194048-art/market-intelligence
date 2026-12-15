@@ -82,3 +82,19 @@ export function aggregateBinanceFills(rows: unknown, pageLimit = 1000): BinanceF
     blockers,
   };
 }
+
+/** Confirms complete fill totals and weighted price against the exchange order status. */
+export function matchesBinanceOrderExecution(
+  accounting: BinanceFillAccounting,
+  expectedExecutedQuantity: number | null,
+  expectedAveragePrice: number | null,
+): boolean {
+  if (!accounting.complete || expectedExecutedQuantity === null ||
+      !Number.isFinite(expectedExecutedQuantity) || expectedExecutedQuantity <= 0 ||
+      expectedAveragePrice === null || !Number.isFinite(expectedAveragePrice) || expectedAveragePrice <= 0 ||
+      accounting.averagePrice === null) return false;
+  const quantityTolerance = Math.max(1e-10, expectedExecutedQuantity * 1e-8);
+  const priceTolerance = Math.max(1e-8, expectedAveragePrice * 1e-8);
+  return Math.abs(accounting.executedQuantity - expectedExecutedQuantity) <= quantityTolerance &&
+    Math.abs(accounting.averagePrice - expectedAveragePrice) <= priceTolerance;
+}
