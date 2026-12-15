@@ -3,16 +3,17 @@ type RemotePosition={symbol?:string;positionAmt?:unknown;positionSide?:string;en
 const n=(v:unknown)=>{const x=Number(v);return Number.isFinite(x)?x:0;};
 const sideOf=(v:unknown)=>{const s=String(v||'').toUpperCase();return s==='BUY'||s==='LONG'?'LONG':s==='SELL'||s==='SHORT'?'SHORT':null;};
 const keyOf=(symbol:string,side:string)=>symbol.toUpperCase()+':'+side;
+const truthy=(v:unknown)=>v===true||String(v).toLowerCase()==='true';
+const STOP_TYPES=new Set(['STOP','STOP_MARKET','STOP_LOSS','STOP_LOSS_LIMIT','TRAILING_STOP_MARKET']);
+const TP_TYPES=new Set(['TAKE_PROFIT','TAKE_PROFIT_MARKET','TAKE_PROFIT_LIMIT']);
 
 export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions:RemotePosition[],openOrders:any[]=[]){
  const local=new Map<string,{symbol:string;side:string;quantity:number;tradeIds:string[];trades:LocalTrade[]}>();
  for(const t of localTrades){
   const side=sideOf(t.side);if(!side)continue;
   const filled=Math.max(0,n(t.filled_quantity));const closed=Math.max(0,n(t.closed_quantity));
-  const remaining=Math.max(0,n(t.remaining_quantity));
-  const fallback=Math.max(0,filled-closed);
-  const qty=remaining>0?remaining:fallback;
-  if(qty<=1e-12)continue;
+  const remaining=Math.max(0,n(t.remaining_quantity));const fallback=Math.max(0,filled-closed);
+  const qty=remaining>0?remaining:fallback;if(qty<=1e-12)continue;
   const k=keyOf(t.symbol,side);const prior=local.get(k)||{symbol:t.symbol.toUpperCase(),side,quantity:0,tradeIds:[],trades:[]};
   prior.quantity+=qty;prior.tradeIds.push(t.id);prior.trades.push(t);local.set(k,prior);
  }
@@ -28,18 +29,39 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
   prior.unrealizedPnl=Number.isFinite(Number(p.unRealizedProfit))?n(p.unRealizedProfit):prior.unrealizedPnl;
   remote.set(k,prior);
  }
- const keys=new Set([...local.keys(),...remote.keys()]);
- const positions:any[]=[];
+ const keys=new Set([...local.keys(),...remote.keys()]);const positions:any[]=[];
  for(const k of keys){
   const l=local.get(k),r=remote.get(k);const expected=l?.quantity||0,actual=r?.quantity||0;
   const tolerance=Math.max(1e-8,Math.max(expected,actual)*1e-6);
   const status=!l?'EXCHANGE_ONLY':!r?'DRO_ONLY':Math.abs(expected-actual)>tolerance?'QUANTITY_MISMATCH':'MATCHED';
   positions.push({symbol:(l||r)!.symbol,side:(l||r)!.side,localQuantity:expected,exchangeQuantity:actual,difference:actual-expected,tolerance,status,tradeIds:l?.tradeIds||[],entryPrice:r?.entryPrice??null,markPrice:r?.markPrice??null,unrealizedPnl:r?.unrealizedPnl??null});
  }
- const orderIds=new Set(openOrders.map(o=>String(o.orderId??o.id??'')).filter(Boolean));
- const isProtective=(o:any)=>{const type=String(o.type||'').toUpperCase();return o.reduceOnly===true||o.closePosition===true||['STOP','STOP_MARKET','STOP_LOSS','STOP_LOSS_LIMIT','TAKE_PROFIT','TAKE_PROFIT_MARKET','TAKE_PROFIT_LIMIT','TRAILING_STOP_MARKET'].includes(type);};
- const protectiveOrders=openOrders.filter(isProtective);
- const expectedProtection:string[]=[];const protectionIssues:any[]=[];
+
+ const findOrder=(id:string|undefined)=>id?openOrders.find(o=>String(o.orderId??o.id??'')===String(id)):undefined;
+ const isExpectedProtection=(order:any,trade:LocalTrade,kind:'STOP'|'TAKE_PROFIT')=>{
+  if(!order)return false;
+  const type=String(order.type||'').toUpperCase();
+  if(!(kind==='STOP'?STOP_TYPES:TP_TYPES).has(type))return false;
+  const side=sideOf(trade.side),expectedExitSide=side==='LONG'?'SELL':side==='SHORT'?'BUY':null;
+  if(!expectedExitSide||String(order.side||'').toUpperCase()!==expectedExitSide)return false;
+  if(String(order.symbol||'').toUpperCase()!==String(trade.symbol||'').toUpperCase())return false;
+  const positionSide=String(order.positionSide||'BOTH').toUpperCase();
+  if(!['BOTH',side].includes(positionSide))return false;
+  if(!truthy(order.reduceOnly)&&!truthy(order.closePosition))return false;
+  const status=String(order.status||'NEW').toUpperCase();
+  if(!['NEW','PARTIALLY_FILLED'].includes(status))return false;
+  if(!truthy(order.closePosition)){
+   const orderQty=Number(order.origQty??order.quantity);
+   const remaining=Math.max(0,n(trade.remaining_quantity)||Math.max(0,n(trade.filled_quantity)-n(trade.closed_quantity)));
+   if(!Number.isFinite(orderQty)||orderQty+1e-12<remaining)return false;
+  }
+  return true;
+ };
+ const protectiveOrders=openOrders.filter(o=>{
+  const type=String(o.type||'').toUpperCase();
+  return truthy(o.reduceOnly)||truthy(o.closePosition)||STOP_TYPES.has(type)||TP_TYPES.has(type);
+ });
+ const expectedProtection:string[]=[],protectionIssues:any[]=[];
  for(const t of localTrades){
   const qty=Math.max(0,n(t.remaining_quantity)||Math.max(0,n(t.filled_quantity)-n(t.closed_quantity)));
   if(qty<=1e-12)continue;
@@ -49,10 +71,9 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
    continue;
   }
   const missing:string[]=[];
-  if(!t.stop_order_id||!orderIds.has(String(t.stop_order_id)))missing.push('STOP');
-  else expectedProtection.push(String(t.stop_order_id));
-  if(!t.take_profit_order_id||!orderIds.has(String(t.take_profit_order_id)))missing.push('TAKE_PROFIT');
-  else expectedProtection.push(String(t.take_profit_order_id));
+  const stop=findOrder(t.stop_order_id),takeProfit=findOrder(t.take_profit_order_id);
+  if(!isExpectedProtection(stop,t,'STOP'))missing.push('STOP');else expectedProtection.push(String(t.stop_order_id));
+  if(!isExpectedProtection(takeProfit,t,'TAKE_PROFIT'))missing.push('TAKE_PROFIT');else expectedProtection.push(String(t.take_profit_order_id));
   if(missing.length)protectionIssues.push({tradeId:t.id,symbol:t.symbol,missing,status:'PROTECTION_ORDER_MISSING'});
  }
  const expectedIds=new Set(expectedProtection);
