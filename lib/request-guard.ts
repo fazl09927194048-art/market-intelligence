@@ -21,10 +21,9 @@ export function consumeRateLimit(request:Request,scope:string,limit:number){
         if(now-bucket.windowStart>=WINDOW_MS) buckets.delete(candidate);
       }
       while(buckets.size>=MAX_KEYS){
-        const oldest=[...buckets.entries()].reduce<[string,Bucket]|null>((best,entry)=>
-          !best||entry[1].windowStart<best[1].windowStart?entry:best,null);
-        if(!oldest) break;
-        buckets.delete(oldest[0]);
+        const oldestKey=buckets.keys().next().value as string|undefined;
+        if(oldestKey===undefined) break;
+        buckets.delete(oldestKey);
       }
     }
     buckets.set(key,{windowStart:now,count:1});
