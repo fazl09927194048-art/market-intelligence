@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { ExchangeAdapter, ExchangeCredentials, ExchangePermissions } from './types';
+import { fetchAllBinanceOrderFills } from './fill-pagination';
 
 type Method = 'GET' | 'POST' | 'DELETE';
 const base = (c: ExchangeCredentials) => {
@@ -94,6 +95,14 @@ const adapter: ExchangeAdapter = {
   },
   async cancelOrder(c, s, o, cid) { return request(c, endpoint(c, '/api/v3/order', '/fapi/v1/order'), 'DELETE', { symbol: s.toUpperCase(), orderId: o, origClientOrderId: cid }, true); },
   async getOrderStatus(c, s, o, cid) { return request(c, endpoint(c, '/api/v3/order', '/fapi/v1/order'), 'GET', { symbol: s.toUpperCase(), orderId: o, origClientOrderId: cid }, true); },
-  async getOrderTrades(c, s, o) { return request(c, endpoint(c, '/api/v3/myTrades', '/fapi/v1/userTrades'), 'GET', { symbol: s.toUpperCase(), orderId: o, limit: 1000 }, true); }
+  async getOrderTrades(c, s, o) {
+    const path = endpoint(c, '/api/v3/myTrades', '/fapi/v1/userTrades');
+    return fetchAllBinanceOrderFills(
+      (fromId, limit) => request(c, path, 'GET', {
+        symbol: s.toUpperCase(), orderId: o, limit, fromId,
+      }, true),
+      { pageLimit: 1000, maxPages: 20 },
+    );
+  }
 };
 export default adapter;
