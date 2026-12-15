@@ -36,10 +36,13 @@ export default function PhoneControlPage(){
    pc.oniceconnectionstatechange=()=>{const state=pc.iceConnectionState;if(state==='failed'||state==='disconnected'){if(restartTimer||pc.signalingState!=='stable'||stopped)return;restartTimer=setTimeout(async()=>{restartTimer=null;try{if(pc.signalingState!=='stable'||pcRef.current!==pc||stopped)return;pc.restartIce();const offer=await pc.createOffer({iceRestart:true});await pc.setLocalDescription(offer);await signal({sdp:{type:'offer',sdp:offer.sdp,iceRestart:true}});setRtc('ICE_RESTARTING')}catch{}},1500)}};
    const poll=async()=>{if(pcRef.current!==pc||stopped)return;try{
      const r=await fetch('/api/phone-control/webrtc?sessionId='+encodeURIComponent(o.session.session_id),{cache:'no-store'});const j=await r.json();
-     for(const s of (j.signals||[])){if(seenRef.current.has(s.id))continue;seenRef.current.add(s.id);const p=s.payload||{};
-       if(p.sdp?.type==='offer'){if(pc.signalingState!=='stable')continue;await pc.setRemoteDescription({type:'offer',sdp:p.sdp.sdp});for(const candidate of pendingCandidates.splice(0)){try{await pc.addIceCandidate(candidate)}catch{}}const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await signal({sdp:{type:'answer',sdp:answer.sdp}})}
+     const ackIds:string[]=[];
+     for(const s of (j.signals||[])){if(seenRef.current.has(s.id)){ackIds.push(s.id);continue}seenRef.current.add(s.id);const p=s.payload||{};
+       if(p.sdp?.type==='offer'){if(pc.signalingState!=='stable'){ackIds.push(s.id);continue}await pc.setRemoteDescription({type:'offer',sdp:p.sdp.sdp});for(const candidate of pendingCandidates.splice(0)){try{await pc.addIceCandidate(candidate)}catch{}}const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await signal({sdp:{type:'answer',sdp:answer.sdp}})}
        if(p.candidate?.candidate){if(pc.remoteDescription){try{await pc.addIceCandidate(p.candidate)}catch{}}else{pendingCandidates.push(p.candidate)}}
+       ackIds.push(s.id);
      }
+     if(ackIds.length)await fetch('/api/phone-control/webrtc',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sessionId:o.session.session_id,ackIds})});
    }catch{} if(!stopped&&pcRef.current===pc)pollTimer=setTimeout(poll,800)};poll();
    statTimer=setInterval(async()=>{if(pcRef.current!==pc||stopped){clearInterval(statTimer);return}try{
      const rs=await pc.getStats();rs.forEach((v:any)=>{if(v.type==='inbound-rtp'&&v.kind==='video'){
