@@ -48,7 +48,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
  const params:any[]=[userId,exchangeId];
  let where='o.user_id=$1 AND o.exchange_id=$2';
  if(symbol){params.push(symbol.toUpperCase());where+=' AND o.symbol=$3';}
- const rows=await db().query(`SELECT o.id,o.symbol,o.client_order_id,o.exchange_order_id,o.status,o.quantity,o.raw AS order_raw,t.id AS trade_id,t.state AS trade_state,t.filled_quantity,t.remaining_quantity,t.parent_trade_id FROM orders o LEFT JOIN trades t ON t.order_id=o.id WHERE ${where} ORDER BY o.created_at DESC LIMIT 100`,params);
+ const rows=await db().query(`SELECT o.id,o.symbol,o.client_order_id,o.exchange_order_id,o.status,o.quantity,o.raw AS order_raw,t.id AS trade_id,t.state AS trade_state,t.filled_quantity,t.remaining_quantity,t.parent_trade_id FROM orders o LEFT JOIN trades t ON t.order_id=o.id WHERE ${where} ORDER BY CASE WHEN UPPER(o.status) IN ('NEW','PENDING_NEW','ACKNOWLEDGED','PARTIALLY_FILLED','SUBMITTING','UNKNOWN','RECONCILIATION_REQUIRED') THEN 0 ELSE 1 END ASC,o.updated_at ASC LIMIT 500`,params);
  let updated=0,events=0,open=0,terminal=0; const errors:string[]=[];
  for(const row of rows.rows){
   try{
