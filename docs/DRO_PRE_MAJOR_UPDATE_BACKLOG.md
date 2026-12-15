@@ -263,3 +263,26 @@ Compared `android/app/src/main/java/com/xxx/superapp/DroWebRtc.kt` in PR #2 (`fi
 - CI for that latest commit has been queued/in progress; no success claim is made until the run completes.
 
 No PR was merged, no production deployment occurred, no Testnet or LIVE order was sent, and no APK was published as a release.
+
+
+### PR #2 overlap final behavior review — 2026-12-15 19:55 UTC+03:30
+
+Reviewed the remaining PR #2 / integration overlaps:
+
+- `DROAccessibilityService.kt`: integration is stronger than PR #2. It polls on a dedicated scheduled executor independent of accessibility UI events, prevents overlapping polls with an atomic guard, checks global-action return values, supports distinct SWIPE and SCROLL handling, and reports gesture success/failure from the asynchronous gesture callback. PR #2 reports gesture success immediately and only polls when an accessibility event arrives. Do not copy PR #2's older service.
+- `app/phone-control/page.tsx`: integration adds persisted session-mode display/change, OBSERVE mode handling, command idempotency keys, explicit error handling, and disables the not-yet-implemented screenshot action rather than advertising a nonfunctional control. PR #2 lacks these safeguards. Preserve integration.
+- `app/api/phone-control/webrtc/route.ts`: integration rejects array payloads and keeps compatibility with the nested payload contract; PR #2's validation is weaker. Preserve integration.
+- `lib/dro-phone-control.ts`: integration adds phone action schema validation, explicit mode allow-list, OBSERVE read-only enforcement, and cancellation of queued actions when switching to OBSERVE. PR #2 lacks these protections. Preserve integration.
+
+All six PR #2 / PR #5 overlap files have now been reviewed at behavior level. No PR #2 file replacement is required; the integration branch already contains the desired behavior or a safer implementation.
+
+### PR #6 branch ancestry reconciliation
+
+- The PR branch was one commit behind the integration base because the base contained the first code-level audit in `docs/DRO_PRE_MAJOR_UPDATE_BACKLOG.md`.
+- Reconciled the document content and created a two-parent merge commit `49c1d95d0df48aab6cf98274eac8e4ecab6986b6` with the integration base as the second parent. The tree retained all reviewed Android changes.
+- GitHub compare now reports PR #6 branch as 18 commits ahead and 0 behind integration; GitHub reports the PR mergeable=true.
+- Latest PR head at this review: `49c1d95d0df48aab6cf98274eac8e4ecab6986b6`.
+- Latest Android PR validation for that exact head: queued/in progress at the time of this note. Earlier Android PR validation for `93263aca` succeeded for both Debug and Release APK builds and artifact upload.
+- Web CI for `dbac301c` succeeded, including tests, typecheck, strategy benchmark, build and route smoke tests.
+
+No production deploy, PR #5 merge, Testnet order or LIVE order occurred.
