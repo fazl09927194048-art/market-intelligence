@@ -50,3 +50,25 @@ test('returns neutral for insignificant movement and rejects gaps', () => {
   });
   assert.equal(gap,null);
 });
+
+test('rejects reversed or entry-crossing LONG and SHORT risk levels', () => {
+  const candles=[candle(0,102,98,101)];
+  for (const bad of [
+    {direction:'LONG',target:95,stopLoss:90},
+    {direction:'LONG',target:110,stopLoss:101},
+    {direction:'SHORT',target:105,stopLoss:110},
+    {direction:'SHORT',target:90,stopLoss:99},
+  ]) {
+    assert.equal(evaluatePredictionCandlePath({
+      candles, entry:100, ...bad,
+    } as Parameters<typeof evaluatePredictionCandlePath>[0]), null);
+  }
+});
+
+test('accepts valid SHORT target and stop placement', () => {
+  const result=evaluatePredictionCandlePath({
+    candles:[candle(0,101,89,92)],
+    direction:'SHORT',entry:100,target:90,stopLoss:110,
+  });
+  assert.deepEqual(result,{outcome:'WIN',actualDirection:'SHORT'});
+});
