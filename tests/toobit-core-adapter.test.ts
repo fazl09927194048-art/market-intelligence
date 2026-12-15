@@ -45,7 +45,7 @@ test('Toobit account connection is explicitly read-only and signs account reques
   let balanceHeaders: Headers | undefined;
   mockFetch((url, init) => {
     calls.push(url);
-    if (url.pathname === '/api/v1/time') return json({ serverTime: 123 });
+    if (url.pathname === '/quote/v1/contract/ticker/24hr') return json([{ s: 'BTC-SWAP-USDT', c: '100000' }]);
     balanceHeaders = new Headers(init?.headers);
     return json({ code: 200, data: [{ coin: 'USDT', balance: '100', availableBalance: '90' }] });
   });
@@ -56,6 +56,8 @@ test('Toobit account connection is explicitly read-only and signs account reques
   assert.equal(result.permissions?.trading, false);
   assert.equal(result.permissions?.withdrawals, false);
   assert.equal(calls.length, 2);
+  assert.equal(result.permissions?.raw?.marketDataVerified, true);
+  assert.equal(result.permissions?.raw?.accountReadVerified, true);
   assert.equal(balanceHeaders?.get('X-BB-APIKEY'), credentials.apiKey);
   const query = calls[1].search.slice(1);
   const sentSignature = new URLSearchParams(query).get('signature');
@@ -196,4 +198,40 @@ test('discovers Toobit native plan and fixed TP/SL orders separately without tre
   assert.equal(result.orders.find((row: any) => row.orderId === 'plan-1').protectionFamily, 'STOP');
   assert.equal(calls.filter(url => url.pathname === '/api/v2/futures/open-algo-orders').length, 2);
   assert.deepEqual(calls.filter(url => url.pathname === '/api/v2/futures/open-algo-orders').map(url => url.searchParams.get('stopCategory')).sort(), ['STOP', 'STOP_PROFIT_LOSS']);
+});
+
+
+test('retries transient Toobit read-only server failures with a strict bounded attempt count', async () => {
+  let calls = 0;
+  mockFetch(() => {
+    calls++;
+    return calls < 3
+      ? new Response(JSON.stringify({ msg: 'temporary unavailable' }), { status: 503 })
+      : json({ code: 200, data: [{ coin: 'USDT', balance: '10' }] });
+  });
+  const result = await adapter.getBalance(credentials);
+  assert.equal(calls, 3);
+  assert.equal(Array.isArray(result), true);
+});
+
+test('does not retry Toobit rate limits without a safe exchange reset window', async () => {
+  let calls = 0;
+  mockFetch(() => {
+    calls++;
+    return new Response(JSON.stringify({ code: -1003, msg: 'TOO_MANY_REQUESTS' }), {
+      status: 429,
+      headers: { 'X-Api-Limit-Reset-Timestamp': String(Date.now() + 30000) },
+    });
+  });
+  await assert.rejects(adapter.getBalance(credentials), /TOOBIT_RATE_LIMITED/);
+  assert.equal(calls, 1);
+});
+
+test('does not claim public market-data access when the ticker probe is empty', async () => {
+  mockFetch((url) => url.pathname === '/quote/v1/contract/ticker/24hr'
+    ? json([])
+    : json({ code: 200, data: [{ coin: 'USDT', balance: '10' }] }));
+  const result = await adapter.testConnection(credentials);
+  assert.equal(result.ok, false);
+  assert.match(result.message, /market-data probe returned no ticker/);
 });
