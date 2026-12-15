@@ -40,7 +40,7 @@ function harnessAdapter(entryStatus = 'FILLED', executedQty = '0.01') {
     async getOpenOrders() {
       return submitted.slice(1).map((order, index) => ({
         orderId: 201 + index, clientOrderId: order.clientOrderId,
-        type: order.type, status: 'NEW', closePosition: true,
+        type: order.type, status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true,
       }));
     },
     async getFills(_symbol, orderId) {
@@ -175,4 +175,38 @@ test('fails closed when exchange open orders do not confirm both protections', a
     adapter, reserveIdempotency: async () => true, persist: async () => {},
   });
   assert.equal(result.state, 'UNPROTECTED_POSITION');
+});
+
+test('does not verify a protection with the wrong side or position side', async () => {
+  const mock = harnessAdapter();
+  const adapter: TestnetHarnessAdapter = {
+    ...mock.adapter,
+    async getOpenOrders() {
+      return [
+        { clientOrderId: mock.submitted[1]?.clientOrderId, type: 'STOP_MARKET', status: 'NEW', side: 'BUY', positionSide: 'BOTH', closePosition: true },
+        { clientOrderId: mock.submitted[2]?.clientOrderId, type: 'TAKE_PROFIT_MARKET', status: 'NEW', side: 'SELL', positionSide: 'LONG', closePosition: true },
+      ];
+    },
+  };
+  const result = await runTestnetOrderHarness(input(), {
+    adapter, reserveIdempotency: async () => true, persist: async () => {},
+  });
+  assert.equal(result.state, 'UNPROTECTED_POSITION');
+});
+
+test('requires a verified average fill price before placing protection', async () => {
+  const mock = harnessAdapter();
+  const adapter: TestnetHarnessAdapter = {
+    ...mock.adapter,
+    async createOrder(params) {
+      mock.submitted.push(params);
+      if (params.type === 'MARKET') return { orderId: 101, clientOrderId: params.clientOrderId, status: 'FILLED', executedQty: '0.01', avgPrice: '0' };
+      return { orderId: 200 + mock.submitted.length, clientOrderId: params.clientOrderId, status: 'NEW' };
+    },
+  };
+  const result = await runTestnetOrderHarness(input(), {
+    adapter, reserveIdempotency: async () => true, persist: async () => {},
+  });
+  assert.equal(result.state, 'RECONCILIATION_REQUIRED');
+  assert.equal(mock.submitted.length, 1);
 });
