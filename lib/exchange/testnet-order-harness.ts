@@ -121,9 +121,7 @@ export async function runTestnetOrderHarness(input: TestnetHarnessInput, deps: {
 
   const reserved = await deps.reserveIdempotency(input.idempotencyKey, ids);
   if (!reserved) {
-    const duplicate: TestnetHarnessEvent = { state: 'DUPLICATE_REQUEST', symbol, clientOrderIds: ids, reason: 'Idempotency key was already reserved; no new order was submitted.' };
-    await deps.persist(duplicate);
-    return duplicate;
+    return { state: 'DUPLICATE_REQUEST', symbol, clientOrderIds: ids, reason: 'Idempotency key was already reserved; no new order was submitted.' };
   }
 
   const emit = async (event: TestnetHarnessEvent) => { await deps.persist(event); return event; };
