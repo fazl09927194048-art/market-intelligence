@@ -99,12 +99,13 @@ const adapter: ExchangeAdapter = {
     assertFutures(c);
     if (process.env.TOOBIT_LIVE_TRADING_ENABLED !== 'true' || process.env.TOOBIT_LIVE_TRADING_ACK !== 'I_UNDERSTAND_LIVE_RISK') throw new Error('Toobit live order execution is locked. Both explicit server-side safeguards must be configured after execution and protection validation.');
     const source = { ...input } as Record<string, unknown>;
-    const side = String(source.side || '').toUpperCase();
-    if (!['BUY_OPEN', 'SELL_OPEN', 'BUY_CLOSE', 'SELL_CLOSE'].includes(side)) throw new Error('Toobit Futures side must be BUY_OPEN, SELL_OPEN, BUY_CLOSE or SELL_CLOSE.');
+    const requestedSide = String(source.side || '').toUpperCase();
+    const side = requestedSide === 'BUY' ? 'BUY_OPEN' : requestedSide === 'SELL' ? 'SELL_OPEN' : requestedSide;
+    if (!['BUY_OPEN', 'SELL_OPEN', 'BUY_CLOSE', 'SELL_CLOSE'].includes(side)) throw new Error('Toobit Futures side must be BUY/SELL or BUY_OPEN/SELL_OPEN/BUY_CLOSE/SELL_CLOSE.');
     const requestedType = String(source.type || 'LIMIT').toUpperCase();
     if (!['LIMIT', 'MARKET', 'STOP'].includes(requestedType)) throw new Error('Unsupported Toobit Futures order type.');
     const type = requestedType === 'MARKET' ? 'LIMIT' : requestedType;
-    const clientOrderId = String(source.newClientOrderId || '').trim();
+    const clientOrderId = String(source.newClientOrderId || source.clientOrderId || '').trim();
     if (!clientOrderId) throw new Error('A unique newClientOrderId is required for safe order reconciliation.');
     const quantity = Number(source.quantity);
     if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('Order quantity must be a positive finite number of contracts.');
