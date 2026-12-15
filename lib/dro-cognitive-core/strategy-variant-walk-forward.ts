@@ -92,6 +92,25 @@ const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n
 // One-sided family-wise alpha ~= 0.05 across 512 candidate variants.
 const MULTIPLE_TEST_Z = 3.72;
 
+function expectedCandleCloseTime(openTime:number,interval:string):number|null {
+  const match=interval.match(/^(\\d+)(m|h|d|w|M)$/);
+  if(!match)return null;
+  const amount=Number(match[1]),unit=match[2];
+  if(!Number.isSafeInteger(amount)||amount<1||amount>1000)return null;
+  const minute=60_000,hour=60*minute,day=24*hour;
+  if(unit==='m'||unit==='h'||unit==='d'||unit==='w'){
+    const duration=amount*(unit==='m'?minute:unit==='h'?hour:unit==='d'?day:7*day);
+    const alignment=unit==='w'?3*day:0;
+    if((openTime+alignment)%duration!==0)return null;
+    return openTime+duration-1;
+  }
+  const date=new Date(openTime);
+  if(!Number.isFinite(date.getTime())||date.getUTCDate()!==1||date.getUTCHours()!==0||date.getUTCMinutes()!==0||date.getUTCSeconds()!==0||date.getUTCMilliseconds()!==0)return null;
+  const monthIndex=date.getUTCFullYear()*12+date.getUTCMonth();
+  if(monthIndex%amount!==0)return null;
+  const next=new Date(Date.UTC(date.getUTCFullYear(),date.getUTCMonth()+amount,1));
+  return next.getTime()-1;
+}
 function validateCandles(candles: VariantCandle[], now: number): void {
   if (candles.length < 180) throw new Error('At least 180 closed candles are required for variant walk-forward evaluation.');
   for (let i = 0; i < candles.length; i++) {
@@ -352,6 +371,11 @@ export function runStrategyVariantWalkForward(input: {
   const now = input.now ?? Date.now();
   if (!Number.isSafeInteger(now) || now <= 0) throw new Error('Evaluation clock must be a positive safe integer timestamp.');
   validateCandles(candles, now);
+  if(!config.interval||!/^\\d+(m|h|d|w|M)$/.test(config.interval))throw new Error('Unsupported or malformed evaluation timeframe.');
+  for(let i=0;i<candles.length;i++){
+    const expectedClose=expectedCandleCloseTime(candles[i].openTime,config.interval);
+    if(expectedClose===null||candles[i].closeTime!==expectedClose)throw new Error(`Candle timeframe boundary mismatch at index ${i}.`);
+  }
   if (!config.sourceId?.trim() || !/^[A-Z0-9]{2,30}$/.test(config.symbol.toUpperCase()) || !config.interval.trim()) {
     throw new Error('A valid source identity, symbol and interval are required.');
   }
