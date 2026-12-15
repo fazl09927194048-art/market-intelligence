@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCandleObservation, parseOpenInterestObservation, parseOrderBookLevel, selectPrimaryMicrostructure } from '../lib/market-advanced';
+import { parseCandleObservation, parseOpenInterestObservation, parseOrderBookLevel, parseOrderBookSnapshot, selectPrimaryMicrostructure } from '../lib/market-advanced';
 
 test('uses the exchange observation timestamp for open interest', () => {
   const observedAt = 1_797_120_000_000;
@@ -55,4 +55,25 @@ test('never substitutes Spot order-book or trades into Futures microstructure', 
   assert.deepEqual(selected.orderBook, futures.orderBook);
   assert.deepEqual(selected.trades, []);
   assert.notDeepEqual(selected.orderBook, spot.orderBook);
+});
+
+test('accepts a complete ordered non-crossed depth snapshot', () => {
+  assert.deepEqual(parseOrderBookSnapshot({
+    lastUpdateId: 123,
+    bids: [['101', '2'], ['100', '3']],
+    asks: [['102', '4'], ['103', '5']],
+  }), {
+    lastUpdateId: 123,
+    bids: [{ price: 101, quantity: 2 }, { price: 100, quantity: 3 }],
+    asks: [{ price: 102, quantity: 4 }, { price: 103, quantity: 5 }],
+  });
+});
+
+test('rejects incomplete, unordered, crossed, or malformed depth snapshots', () => {
+  assert.throws(() => parseOrderBookSnapshot({ lastUpdateId: 1, bids: [], asks: [['102', '1']] }));
+  assert.throws(() => parseOrderBookSnapshot({ lastUpdateId: 1, bids: [['100', '1']], asks: [] }));
+  assert.throws(() => parseOrderBookSnapshot({ lastUpdateId: 1, bids: [['99', '1'], ['100', '1']], asks: [['102', '1']] }));
+  assert.throws(() => parseOrderBookSnapshot({ lastUpdateId: 1, bids: [['100', '1']], asks: [['100', '1']] }));
+  assert.throws(() => parseOrderBookSnapshot({ lastUpdateId: 1, bids: [['99', '0']], asks: [['102', '1']] }));
+  assert.throws(() => parseOrderBookSnapshot({ lastUpdateId: 1.5, bids: [['99', '1']], asks: [['102', '1']] }));
 });
