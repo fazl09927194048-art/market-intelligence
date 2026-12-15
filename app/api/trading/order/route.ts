@@ -37,7 +37,9 @@ export async function POST(req:NextRequest){
    const tp=Number(plan?.takeProfit);
    const validNumbers=[entry,stop,tp].every(Number.isFinite);
    const sideMatch=String(plan?.side||'NO TRADE')===requestedSide;
-   const fresh=Date.now()-new Date(String(cycle.generatedAt||'')).getTime()<=120000;
+   const generatedAt=Date.parse(String(cycle.generatedAt||''));
+   const ageMs=Date.now()-generatedAt;
+   const fresh=Number.isFinite(generatedAt)&&ageMs>=-30000&&ageMs<=120000;
    const minConfidence=65;
    const minRR=1.5;
    if(!fresh||!cycle.dataValid||plan?.status!=='SIGNAL'||!plan?.invalidation||!sideMatch||!validNumbers||confidence<minConfidence||rr<minRR) {
