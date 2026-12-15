@@ -27,6 +27,7 @@ class DroWebRtc(
     private var peer: PeerConnection? = null
     private var egl: EglBase? = null
     private var videoSource: VideoSource? = null
+    private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var turnServers: List<PeerConnection.IceServer> = emptyList()
     private var restartCount = 0
     private var pollingStarted = false
@@ -131,6 +132,7 @@ class DroWebRtc(
         try { capturer?.stopCapture() } catch (_: Exception) {}
         capturer?.dispose(); capturer = null
         videoSource?.dispose(); videoSource = null
+        surfaceTextureHelper?.dispose(); surfaceTextureHelper = null
         peer?.close(); peer = null
         synchronized(pendingRemoteCandidates) { pendingRemoteCandidates.clear() }
         synchronized(seenSignals) { seenSignals.clear() }
@@ -201,8 +203,8 @@ class DroWebRtc(
         captureHeight -= captureHeight % 2
         videoSource = peerFactory!!.createVideoSource(false)
         capturer = ScreenCapturerAndroid(projectionData, projectionCallback)
-        val helper = SurfaceTextureHelper.create("DRO-Screen", egl!!.eglBaseContext)
-        capturer!!.initialize(helper, context, videoSource!!.capturerObserver)
+        surfaceTextureHelper = SurfaceTextureHelper.create("DRO-Screen", egl!!.eglBaseContext)
+        capturer!!.initialize(surfaceTextureHelper, context, videoSource!!.capturerObserver)
         capturer!!.startCapture(captureWidth, captureHeight, 15)
         val track = peerFactory!!.createVideoTrack("dro-screen", videoSource)
         peer!!.addTrack(track, listOf("dro-screen-stream"))
@@ -228,6 +230,7 @@ class DroWebRtc(
         try { capturer?.stopCapture() } catch (_: Exception) {}
         capturer?.dispose(); capturer = null
         videoSource?.dispose(); videoSource = null
+        surfaceTextureHelper?.dispose(); surfaceTextureHelper = null
         peer?.close(); peer = null
         synchronized(pendingRemoteCandidates) { pendingRemoteCandidates.clear() }
         synchronized(seenSignals) { seenSignals.clear() }
@@ -362,6 +365,7 @@ class DroWebRtc(
         try { capturer?.stopCapture() } catch (_: Exception) {}
         capturer?.dispose(); capturer = null
         videoSource?.dispose(); videoSource = null
+        surfaceTextureHelper?.dispose(); surfaceTextureHelper = null
         peer?.close(); peer = null
         peerFactory?.dispose(); peerFactory = null
         egl?.release(); egl = null
