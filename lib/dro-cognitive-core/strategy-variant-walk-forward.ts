@@ -222,11 +222,53 @@ function cachedRsi(cache: IndicatorCache, closes: number[], period: number, inde
 function cachedAtr(cache: IndicatorCache, candles: VariantCandle[], period: number, index: number): number | null {
   return cachedIndicator(cache.atr, period, index, () => atr(candles, period, index), cache.volumePrefix.length - 1);
 }
+function buildRollingExtrema(
+  candles: VariantCandle[],
+  period: number,
+  field: 'high' | 'low',
+): Float64Array {
+  const output = new Float64Array(candles.length);
+  output.fill(Number.NaN);
+  // Monotonic index deque: each candle enters and leaves once, so the complete
+  // rolling series is O(n), rather than rescanning up to period candles.
+  const deque = new Int32Array(candles.length);
+  let head = 0;
+  let tail = 0;
+  for (let index = 0; index < candles.length; index++) {
+    const oldestAllowed = index - period + 1;
+    while (head < tail && deque[head] < oldestAllowed) head++;
+    const value = candles[index][field];
+    while (head < tail) {
+      const lastValue = candles[deque[tail - 1]][field];
+      if (field === 'high' ? lastValue > value : lastValue < value) break;
+      tail--;
+    }
+    deque[tail++] = index;
+    if (index >= period - 1) output[index] = candles[deque[head]][field];
+  }
+  return output;
+}
+
+function cachedRollingExtremum(
+  cache: Map<number, Float64Array>,
+  candles: VariantCandle[],
+  period: number,
+  end: number,
+  field: 'high' | 'low',
+): number {
+  let values = cache.get(period);
+  if (!values) {
+    values = buildRollingExtrema(candles, period, field);
+    cache.set(period, values);
+  }
+  return values[end];
+}
+
 function cachedHighest(cache: IndicatorCache, candles: VariantCandle[], period: number, end: number): number {
-  return cachedIndicator(cache.highest, period, end, () => highest(candles, end - period + 1, end), cache.volumePrefix.length - 1)!;
+  return cachedRollingExtremum(cache.highest, candles, period, end, 'high');
 }
 function cachedLowest(cache: IndicatorCache, candles: VariantCandle[], period: number, end: number): number {
-  return cachedIndicator(cache.lowest, period, end, () => lowest(candles, end - period + 1, end), cache.volumePrefix.length - 1)!;
+  return cachedRollingExtremum(cache.lowest, candles, period, end, 'low');
 }
 
 function signal(blueprint: StrategyBlueprint, candles: VariantCandle[], closes: number[], cache: IndicatorCache, index: number): 'LONG' | 'SHORT' | null {
