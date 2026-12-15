@@ -36,7 +36,7 @@ async function request(c: ExchangeCredentials, path: string, method: Method, par
   const raw = await response.text();
   let data: any;
   try { data = raw ? JSON.parse(raw) : {}; } catch { data = { raw }; }
-  if (!response.ok || (typeof data?.code === 'number' && data.code !== 200)) {
+  if (!response.ok || (data?.code !== undefined && Number(data.code) !== 200)) {
     const message = typeof data?.msg === 'string' ? data.msg : typeof data?.message === 'string' ? data.message : 'HTTP ' + response.status;
     throw new Error('TOOBIT_' + String(data?.code || response.status) + ': ' + message);
   }
@@ -58,6 +58,7 @@ const adapter: ExchangeAdapter = {
   async testConnection(c) {
     try {
       assertFutures(c);
+      await request(c, '/api/v1/time', 'GET');
       await request(c, '/api/v1/futures/balance', 'GET', { category: 'USDT' }, true);
       const permissions: ExchangePermissions = {
         marketData: true, accountRead: true, trading: false, withdrawals: false,
@@ -96,16 +97,24 @@ const adapter: ExchangeAdapter = {
   async getPositions(c) { assertFutures(c); return dataOf(await request(c, '/api/v1/futures/positions', 'GET', { category: 'USDT' }, true)); },
   async createOrder(c, input) {
     assertFutures(c);
-    if (process.env.TOOBIT_LIVE_TRADING_ENABLED !== 'true') throw new Error('Toobit order execution is disabled. Complete execution and protection validation before enabling it.');
+    if (process.env.TOOBIT_LIVE_TRADING_ENABLED !== 'true' || process.env.TOOBIT_LIVE_TRADING_ACK !== 'I_UNDERSTAND_LIVE_RISK') throw new Error('Toobit live order execution is locked. Both explicit server-side safeguards must be configured after execution and protection validation.');
     const p = { ...input } as Record<string, unknown>;
     const side = String(p.side || '').toUpperCase();
     if (!['BUY_OPEN', 'SELL_OPEN', 'BUY_CLOSE', 'SELL_CLOSE'].includes(side)) throw new Error('Toobit Futures side must be BUY_OPEN, SELL_OPEN, BUY_CLOSE or SELL_CLOSE.');
     const type = String(p.type || 'LIMIT').toUpperCase();
     if (!['LIMIT', 'STOP'].includes(type)) throw new Error('Unsupported Toobit Futures order type.');
-    if (!p.newClientOrderId) throw new Error('A unique newClientOrderId is required for safe order reconciliation.');
+    if (!p.newClientOrderId || String(p.newClientOrderId).length > 36) throw new Error('A unique newClientOrderId (maximum 36 characters) is required for safe order reconciliation.');
+    const quantity = Number(p.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) throw new Error('Order quantity must be a positive finite number of contracts.');
+    const priceType = String(p.priceType || 'INPUT').toUpperCase();
+    if (!['INPUT', 'MARKET'].includes(priceType)) throw new Error('priceType must be INPUT or MARKET.');
+    if (type === 'LIMIT' && priceType === 'INPUT' && (!Number.isFinite(Number(p.price)) || Number(p.price) <= 0)) throw new Error('A positive limit price is required for INPUT priceType.');
+    if (type === 'STOP' && (!Number.isFinite(Number(p.stopPrice)) || Number(p.stopPrice) <= 0)) throw new Error('A positive stopPrice is required for STOP orders.');
+    if (type === 'STOP' && p.timeInForce) throw new Error('timeInForce is supported only for LIMIT orders.');
     p.symbol = futuresSymbol(String(p.symbol || ''));
-    p.side = side; p.type = type;
-    if (type === 'LIMIT' && !p.priceType) p.priceType = 'INPUT';
+    p.side = side; p.type = type; p.priceType = priceType;
+    if (type === 'LIMIT' && !p.timeInForce) p.timeInForce = 'GTC';
+    if (p.timeInForce && !['GTC', 'FOK', 'IOC', 'POST_ONLY'].includes(String(p.timeInForce))) throw new Error('Unsupported Toobit timeInForce.');
     return dataOf(await request(c, '/api/v1/futures/order', 'POST', { ...p, category: 'USDT' }, true));
   },
   async cancelOrder(c, symbol, orderId, clientOrderId) {
