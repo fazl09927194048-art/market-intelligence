@@ -12,19 +12,21 @@ export async function POST(request: NextRequest) {
   const parsed = await readBoundedJsonBody<Record<string, unknown>>(request, 16_384);
   if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: parsed.status });
   const body = parsed.value;
-  if (!body.code || !body.deviceId) {
-    return NextResponse.json({ ok: false, error: 'PAIRING_CODE_AND_DEVICE_ID_REQUIRED' }, { status: 400 });
+  const pairingCode=typeof body.code==='string'?body.code.trim().toUpperCase():'';
+  const deviceId=typeof body.deviceId==='string'?body.deviceId.trim():'';
+  if (!/^[A-F0-9]{8}$/.test(pairingCode) || !/^[A-Za-z0-9._:-]{8,120}$/.test(deviceId)) {
+    return NextResponse.json({ ok: false, error: 'VALID_8_CHARACTER_PAIRING_CODE_AND_DEVICE_ID_REQUIRED' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
   try {
     const result = await pairDevice({
-      code: String(body.code),
-      deviceId: String(body.deviceId),
+      code: pairingCode,
+      deviceId,
       name: String(body.name || 'Android'),
       platform: String(body.platform || 'android'),
       publicKey: typeof body.publicKey === 'string' ? body.publicKey.slice(0, 8_000) : undefined,
     });
     return NextResponse.json({ ok: true, ...result }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
-    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : 'PAIRING_FAILED' }, { status: 400 });
+    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : 'PAIRING_FAILED' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
 }
