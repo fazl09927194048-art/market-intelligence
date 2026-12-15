@@ -219,3 +219,19 @@ This is the latest branch/PR audit and supersedes earlier branch counts and PR m
 - [ ] Only after a reviewed candidate exists, refresh PR mergeability and request explicit approval before merge/deploy.
 
 No branch was merged, rebased, cherry-picked or deployed as part of this audit. No Testnet or LIVE order was sent.
+
+
+### First overlap code review — 2026-12-15 19:28 UTC+03:30
+
+The following paths were compared at source level, not just by filename.
+
+- `lib/exchange/binance.ts`: PR #3 is older than integration. It does not contain the dedicated Futures position-mode query or bounded paginated fill retrieval now present in integration. Do not copy PR #3's whole adapter over integration.
+- `app/api/trading/close/route.ts`: integration has stronger safeguards than PR #3, including explicit preview-only CONFIRM semantics, caller idempotency reservation before exchange submission, and ambiguous-outcome recovery/reconciliation. Preserve integration as the base; port no older route wholesale.
+- `app/api/trading/order/route.ts`: integration adds a valid market-reference-price requirement for base-quantity MARKET orders before notional/risk validation. PR #3 does not have this guard. Preserve integration behavior.
+- `lib/trade-lifecycle.ts`: both branches include parent-position partial-close reconciliation and protective-order handling. Integration additionally accounts for cumulative quote deltas, incremental exit prices, allocated entry fees and close fees. Preserve the integration accounting implementation; regression-test the parent/child close lifecycle against PR #3's intended behavior.
+- `android/app/build.gradle.kts`: integration already has Java/Kotlin 17 and the WebRTC dependencies from PR #3, but its version is still 2 / 1.0.1 while PR #3 specifies 4 / 1.2.0. Version bump must be deliberate and only after APK build/release verification.
+- `android/app/src/main/AndroidManifest.xml`: integration currently launches `MainActivity` and does not register PR #3's `DigitalLabActivity`, `DROChatActivity`, `DROSettingsActivity` or `DROWebsiteActivity`. PR #3's launcher/activities and backup-exclusion XML are distinct Android UI functionality and must be preserved/ported after validating their runtime/API assumptions. Keep the existing overlay, accessibility and ScreenCapture services.
+- `android/app/src/main/java/com/xxx/superapp/DroWebRtc.kt`: PR #2 adds session restart detection, signal de-duplication, portrait/landscape capture sizing and cleanup. Integration has a separate pending-remote-ICE-candidate queue/flush implementation. These are complementary behaviors; the correct reconciliation is a tested combined implementation, not a file replacement.
+- `app/api/phone-control/webrtc/route.ts`: integration rejects array payloads and accepts the current nested signal payload while retaining compatibility with the legacy body shape. PR #2 requires the nested `payload` shape and rejects the legacy form. Preserve integration's compatibility behavior and add tests for both supported client payload forms.
+
+This review identifies two concrete Android preservation tasks (Digital Lab activities/resources and combined WebRTC lifecycle behavior) and confirms that the older PR #3 trading/exchange files should not overwrite the hardened integration versions. No application source files have been overwritten as part of this review.
