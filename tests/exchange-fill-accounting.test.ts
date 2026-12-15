@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aggregateBinanceFills } from '../lib/exchange/fill-accounting';
+import { fetchAllBinanceOrderFills } from '../lib/exchange/fill-pagination';
 
 test('aggregates execution quantity, weighted average, realized PnL and commissions by asset', () => {
   const result = aggregateBinanceFills([
@@ -45,4 +46,73 @@ test('does not mark a full page complete because older fills may be truncated', 
   const result = aggregateBinanceFills(rows);
   assert.equal(result.complete, false);
   assert.ok(result.blockers.some(reason => reason.includes('pagination')));
+});
+
+test('aggregates all pages when Binance pagination is explicitly complete', async () => {
+  const calls: Array<number | undefined> = [];
+  const page = async (fromId: number | undefined, limit: number) => {
+    calls.push(fromId);
+    assert.equal(limit, 2);
+    if (fromId === undefined) return [
+      { id: 10, qty: '1', price: '2', commission: '0.01', commissionAsset: 'USDT' },
+      { id: 11, qty: '1', price: '3', commission: '0.01', commissionAsset: 'USDT' },
+    ];
+    if (fromId === 12) return [
+      { id: 12, qty: '2', price: '4', commission: '0.02', commissionAsset: 'BNB' },
+    ];
+    throw new Error('Unexpected cursor');
+  };
+  const paged = await fetchAllBinanceOrderFills(page, { pageLimit: 2, maxPages: 4 });
+  assert.equal(paged.complete, true);
+  assert.equal(paged.pagesFetched, 2);
+  assert.deepEqual(calls, [undefined, 12]);
+  const result = aggregateBinanceFills(paged);
+  assert.equal(result.complete, true);
+  assert.equal(result.fillCount, 3);
+  assert.equal(result.executedQuantity, 4);
+  assert.equal(result.quoteQuantity, 13);
+  assert.equal(result.averagePrice, 3.25);
+  assert.deepEqual(result.commissionsByAsset, { USDT: 0.02, BNB: 0.02 });
+});
+
+test('keeps paginated fills incomplete when a later page fails', async () => {
+  const paged = await fetchAllBinanceOrderFills(async (fromId) => {
+    if (fromId === undefined) return [
+      { id: 1, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
+      { id: 2, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
+    ];
+    throw new Error('network interrupted');
+  }, { pageLimit: 2, maxPages: 4 });
+  assert.equal(paged.complete, false);
+  assert.equal(paged.rows.length, 2);
+  assert.ok(paged.blockers.some(reason => reason.includes('could not be retrieved')));
+  assert.equal(aggregateBinanceFills(paged).complete, false);
+});
+
+test('stops pagination at its configured page cap rather than claiming completeness', async () => {
+  const paged = await fetchAllBinanceOrderFills(async (fromId) => {
+    const start = fromId ?? 0;
+    return [
+      { id: start, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
+      { id: start + 1, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
+    ];
+  }, { pageLimit: 2, maxPages: 2 });
+  assert.equal(paged.complete, false);
+  assert.equal(paged.pagesFetched, 2);
+  assert.ok(paged.blockers.some(reason => reason.includes('Maximum fill pagination')));
+  assert.equal(aggregateBinanceFills(paged).complete, false);
+});
+
+test('rejects repeated trade ids across pages', async () => {
+  const paged = await fetchAllBinanceOrderFills(async (fromId) => fromId === undefined
+    ? [
+      { id: 5, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
+      { id: 6, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
+    ]
+    : [
+      { id: 6, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
+      { id: 7, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
+    ], { pageLimit: 2, maxPages: 4 });
+  assert.equal(paged.complete, false);
+  assert.ok(paged.blockers.some(reason => reason.includes('repeated')));
 });
