@@ -1,0 +1,121 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { runTestnetOrderHarness, type TestnetHarnessAdapter, type TestnetHarnessInput } from '../lib/exchange/testnet-order-harness';
+
+const market = { filters: [
+  { filterType: 'PRICE_FILTER', minPrice: '0.1', maxPrice: '1000000', tickSize: '0.1' },
+  { filterType: 'LOT_SIZE', minQty: '0.001', maxQty: '100', stepSize: '0.001' },
+  { filterType: 'MARKET_LOT_SIZE', minQty: '0.001', maxQty: '50', stepSize: '0.001' },
+  { filterType: 'MIN_NOTIONAL', notional: '5' },
+] };
+
+function input(overrides: Partial<TestnetHarnessInput> = {}): TestnetHarnessInput {
+  return {
+    environment: 'TESTNET', accountType: 'FUTURES', preflightReady: true,
+    positionMode: 'ONE_WAY', idempotencyKey: 'cert-run-00000001',
+    symbol: 'BTCUSDT', side: 'BUY', entryType: 'MARKET', quantity: 0.01,
+    referencePrice: 60000, stopPrice: 59000, takeProfitPrice: 62000, market,
+    ...overrides,
+  };
+}
+
+function harnessAdapter(entryStatus = 'FILLED', executedQty = '0.01') {
+  const submitted: Array<Record<string, unknown>> = [];
+  let canceled = false;
+  const adapter: TestnetHarnessAdapter = {
+    async createOrder(params) {
+      submitted.push(params);
+      if (params.clientOrderId === submitted[0]?.clientOrderId) {
+        return { orderId: 101, clientOrderId: params.clientOrderId, status: entryStatus, executedQty, avgPrice: '60000' };
+      }
+      return { orderId: 200 + submitted.length, clientOrderId: params.clientOrderId, status: 'NEW' };
+    },
+    async getOrderStatus(_symbol, _orderId, clientOrderId) {
+      if (clientOrderId === submitted[0]?.clientOrderId) {
+        return { orderId: 101, clientOrderId, status: canceled ? 'CANCELED' : entryStatus, executedQty, avgPrice: '60000' };
+      }
+      throw new Error('unexpected status lookup');
+    },
+    async getOpenOrders() {
+      return submitted.slice(1).map((order, index) => ({
+        orderId: 201 + index, clientOrderId: order.clientOrderId,
+        type: order.type, status: 'NEW', closePosition: true,
+      }));
+    },
+    async cancelOrder() { canceled = true; return { ok: true }; },
+  };
+  return { adapter, submitted };
+}
+
+test('rejects LIVE and Spot before reserving idempotency or submitting orders', async () => {
+  const mock = harnessAdapter();
+  let reserved = false;
+  await assert.rejects(() => runTestnetOrderHarness(input({ environment: 'LIVE' }), {
+    adapter: mock.adapter, reserveIdempotency: async () => { reserved = true; return true; }, persist: async () => {},
+  }), /rejects every non-TESTNET/);
+  await assert.rejects(() => runTestnetOrderHarness(input({ accountType: 'SPOT' }), {
+    adapter: mock.adapter, reserveIdempotency: async () => true, persist: async () => {},
+  }), /Futures only/);
+  assert.equal(reserved, false);
+  assert.equal(mock.submitted.length, 0);
+});
+
+test('submits a Testnet entry and verifies both exchange-active protections', async () => {
+  const mock = harnessAdapter();
+  const events: string[] = [];
+  const result = await runTestnetOrderHarness(input(), {
+    adapter: mock.adapter,
+    reserveIdempotency: async () => true,
+    persist: async event => { events.push(event.state); },
+  });
+  assert.equal(result.state, 'PROTECTED');
+  assert.equal(result.executedQuantity, 0.01);
+  assert.equal(mock.submitted.length, 3);
+  assert.equal(mock.submitted[1].type, 'STOP_MARKET');
+  assert.equal(mock.submitted[2].type, 'TAKE_PROFIT_MARKET');
+  assert.equal(mock.submitted[1].closePosition, true);
+  assert.equal(events.includes('PROTECTED'), true);
+});
+
+test('cancels the unfilled entry remainder before protecting the actual partial fill', async () => {
+  const mock = harnessAdapter('PARTIALLY_FILLED', '0.004');
+  const result = await runTestnetOrderHarness(input(), {
+    adapter: mock.adapter, reserveIdempotency: async () => true, persist: async () => {},
+  });
+  assert.equal(result.state, 'PROTECTED');
+  assert.equal(result.executedQuantity, 0.004);
+  assert.equal(mock.submitted.length, 3);
+});
+
+test('duplicate idempotency key never submits another exchange order', async () => {
+  const mock = harnessAdapter();
+  const result = await runTestnetOrderHarness(input(), {
+    adapter: mock.adapter, reserveIdempotency: async () => false, persist: async () => {},
+  });
+  assert.equal(result.state, 'DUPLICATE_REQUEST');
+  assert.equal(mock.submitted.length, 0);
+});
+
+test('ambiguous entry submission is marked for reconciliation and is not retried', async () => {
+  let creates = 0;
+  const adapter: TestnetHarnessAdapter = {
+    async createOrder() { creates++; throw new Error('network timeout'); },
+    async getOrderStatus() { throw new Error('not found yet'); },
+    async getOpenOrders() { return []; },
+    async cancelOrder() { return {}; },
+  };
+  const result = await runTestnetOrderHarness(input(), {
+    adapter, reserveIdempotency: async () => true, persist: async () => {},
+  });
+  assert.equal(result.state, 'RECONCILIATION_REQUIRED');
+  assert.equal(creates, 1);
+});
+
+test('rejects invalid preflight, hedge mode and reversed protection prices', async () => {
+  const mock = harnessAdapter();
+  const deps = { adapter: mock.adapter, reserveIdempotency: async () => true, persist: async () => {} };
+  await assert.rejects(() => runTestnetOrderHarness(input({ preflightReady: false }), deps), /preflight must pass/);
+  await assert.rejects(() => runTestnetOrderHarness(input({ positionMode: 'HEDGE' }), deps), /ONE_WAY/);
+  await assert.rejects(() => runTestnetOrderHarness(input({ stopPrice: 61000, takeProfitPrice: 62000 }), deps), /correct sides/);
+  assert.equal(mock.submitted.length, 0);
+});
