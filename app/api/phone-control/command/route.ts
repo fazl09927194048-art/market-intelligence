@@ -3,7 +3,7 @@ import {getCurrentUser} from '@/lib/auth';
 import {createAction} from '@/lib/dro-phone-control';
 import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 
-function plan(message:string){
+export function planPhoneCommand(message:string){
  const m=message.trim().toLowerCase();
  if(/\bback\b/.test(m)||/برگرد|عقب/.test(m))return {actionType:'BACK',payload:{}};
  if(/\bhome\b/.test(m)||/خانه|صفحه اصلی/.test(m))return {actionType:'HOME',payload:{}};
@@ -27,7 +27,7 @@ export async function POST(req:NextRequest){
  const message=String(b?.message||'').trim().slice(0,2000);
  if(!message)return NextResponse.json({ok:false,error:'MESSAGE_REQUIRED'},{status:400});
  if(!b?.sessionId||typeof b.sessionId!=='string'||b.sessionId.length>128)return NextResponse.json({ok:false,error:'SESSION_REQUIRED'},{status:400});
- const p=plan(message);
+ const p=planPhoneCommand(message);
  if(!p)return NextResponse.json({ok:true,planned:false,text:'این فرمان هنوز در فهرست فرمان‌های پشتیبانی‌شده نیست؛ برای جلوگیری از اجرای اشتباه، آن را ارسال نکردم.'});
  if(b.confirmed!==true)return NextResponse.json({ok:false,requiresConfirmation:true,planned:true,plan:p,text:'این فرمان کنترل گوشی است. برای اجرا تأیید کن.'},{status:409});
  try{
