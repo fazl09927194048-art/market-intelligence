@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
     const direction = String(row.direction).toUpperCase();
     const entry = row.entry === null ? null : Number(row.entry);
     if ((direction !== 'LONG' && direction !== 'SHORT') || entry === null || !Number.isFinite(entry) || entry <= 0) {
-      return { outcome: 'NEUTRAL', actualDirection: 'NO TRADE' };
+      return null;
     }
 
     const createdAt = Date.parse(row.createdAt);
