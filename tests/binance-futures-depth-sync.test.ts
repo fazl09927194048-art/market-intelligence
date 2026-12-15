@@ -99,3 +99,24 @@ test('requires both sides and positive levels in a snapshot', () => {
   });
   assert.equal(view.status, 'recovery_required');
 });
+
+test('fails closed when the synchronized depth stream exceeds its freshness budget',()=>{
+ const sync=new BinanceFuturesDepthSynchronizer();
+ sync.applySnapshot(snapshot(),10_000);
+ sync.push(event(),10_100);
+ assert.equal(sync.checkFreshness(14_000,5_000).status,'synchronized');
+ const stale=sync.checkFreshness(15_101,5_000);
+ assert.equal(stale.status,'recovery_required');
+ assert.deepEqual(stale.bids,[]);
+ assert.equal(stale.lastReceivedAtMs,null);
+ assert.match(stale.reason??'',/stale/i);
+});
+
+test('rejects future local receipt timestamps during freshness checks',()=>{
+ const sync=new BinanceFuturesDepthSynchronizer();
+ sync.applySnapshot(snapshot(),20_000);
+ sync.push(event(),20_100);
+ const view=sync.checkFreshness(20_000,5_000);
+ assert.equal(view.status,'recovery_required');
+ assert.match(view.reason??'',/future/i);
+});
