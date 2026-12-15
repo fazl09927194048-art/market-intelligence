@@ -32,3 +32,11 @@ export function calculateUnallocatedEntryFees(totalFees:number,alreadyAllocated:
  const allocated=Number.isFinite(alreadyAllocated)?Math.max(0,alreadyAllocated):0;
  return Math.max(0,total-allocated);
 }
+
+export function calculateTargetEntryFeeAllocation(totalFees:number,closedQuantity:number,filledEntryQuantity:number){
+ const total=Number.isFinite(totalFees)?Math.max(0,totalFees):0;
+ const closed=Number.isFinite(closedQuantity)?Math.max(0,closedQuantity):0;
+ const filled=Number.isFinite(filledEntryQuantity)?Math.max(0,filledEntryQuantity):0;
+ if(total<=0||closed<=0||filled<=0)return 0;
+ return total*Math.min(closed,filled)/filled;
+}
