@@ -133,7 +133,7 @@ async function fetchOpenAlgoOrders(c: ExchangeCredentials, symbol: string | unde
       seen.add(id);
       rows.push({ ...row, symbol: normalizeToobitSymbol(row.symbol), orderId: id,
         contractQuantity: Number(row.origQty ?? 0), quantityUnit: 'CONTRACTS',
-        protectionFamily: stopCategory });
+        protectionFamily: stopCategory, stopCategory });
     }
     if (blockers.length) break;
     if (batch.length < limit) { complete = true; break; }
