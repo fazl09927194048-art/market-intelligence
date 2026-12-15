@@ -99,7 +99,9 @@ export async function POST(request: Request) {
       maximumWindows,
       minimumQualifiedWindows: 2,
     }) : null;
-    const report = runStrategyVariantWalkForward({
+    // Avoid running the full-history 512-variant pass when the caller requested
+    // disjoint multi-window research; each window already runs its own evaluator.
+    const report = multiWindow ? null : runStrategyVariantWalkForward({
       candles,
       now,
       config: researchConfig,
@@ -111,7 +113,7 @@ export async function POST(request: Request) {
       sourceHealth: { 'Persisted Binance USD-M Futures OHLCV': 'healthy' },
       liveOrdersCreated: false,
       selectionEnabled: false,
-      selectionBlockedReason: report.funding.coverageComplete
+      selectionBlockedReason: funding.coverageComplete
         ? 'INDEPENDENT_TEST_REVIEW_AND_EXECUTION_GOVERNANCE_REQUIRED'
         : 'HISTORICAL_FUNDING_COVERAGE_INCOMPLETE',
     }, { headers: { 'Cache-Control': 'no-store' } });
