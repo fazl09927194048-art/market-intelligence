@@ -190,8 +190,9 @@ function signal(blueprint: StrategyBlueprint, candles: VariantCandle[], closes: 
   const priorHigh = highest(candles, index - p.slowPeriod, index - 1);
   const priorLow = lowest(candles, index - p.slowPeriod, index - 1);
   const volumeStart = Math.max(0, index - p.slowPeriod);
-  const priorBars = candles.slice(volumeStart, index);
-  const averageVolume = priorBars.reduce((sum, c) => sum + c.volume, 0) / Math.max(1, priorBars.length);
+  let priorVolume = 0;
+  for (let volumeIndex = volumeStart; volumeIndex < index; volumeIndex++) priorVolume += candles[volumeIndex].volume;
+  const averageVolume = priorVolume / Math.max(1, index - volumeStart);
   const volumeConfirmed = current.volume >= averageVolume * (1 + p.entryThreshold);
   const normalizedDistance = rangeAtr / current.close;
 
@@ -264,6 +265,7 @@ function calculateMetrics(trades: Trade[]): VariantMetrics {
 function evaluateBlueprint(input: {
   blueprint: StrategyBlueprint;
   candles: VariantCandle[];
+  closes: number[];
   boundaries: { trainEnd: number; validationEnd: number; length: number };
   horizon: number;
   fee: number;
@@ -274,7 +276,7 @@ function evaluateBlueprint(input: {
   fundingEvents?: HistoricalFundingEvent[];
   fundingCoverage?: FundingCoverage[];
 }): VariantWalkForwardRow {
-  const { blueprint, candles, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct, fundingEvents, fundingCoverage } = input;
+  const { blueprint, candles, closes, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct, fundingEvents, fundingCoverage } = input;
   const auxiliary = blueprint.requiredEvidence.filter(x => x !== 'closed_ohlcv');
   const unsupported = blueprint.executionStatus === 'RESEARCH_ONLY';
   const supportedOhlcvFamilies: StrategyLibraryFamily[] = [
@@ -293,7 +295,6 @@ function evaluateBlueprint(input: {
   const trades: Trade[] = [];
   let nextAllowed = 0;
   let purgedTrainSignals = 0, purgedValidationSignals = 0;
-  const closes = candles.map(c => c.close);
   const warmup = Math.max(40, blueprint.parameters.slowPeriod + 2);
   for (let i = warmup; i < candles.length - horizon - 1; i++) {
     if (i < nextAllowed) continue;
@@ -588,8 +589,11 @@ export function runStrategyVariantWalkForward(input: {
     throw new Error('Not enough candles for the requested purged train, validation and holdout test partitions.');
   }
   const boundaries = { trainEnd, validationEnd, length: candles.length };
+  // Share the immutable close-price projection across all 512 variants. Building
+  // it inside evaluateBlueprint duplicated O(candles × variants) allocations.
+  const closes = candles.map(candle => candle.close);
   const results = DRO_STRATEGY_LIBRARY.map(blueprint => evaluateBlueprint({
-    blueprint, candles, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct,
+    blueprint, candles, closes, boundaries, horizon, fee, slippage, stopAtrMultiple, minimumSamples, maximumDrawdownPct,
     fundingEvents: config.fundingEvents ?? [], fundingCoverage: config.fundingCoverage ?? [],
   }));
   const researchRanked = results.filter(row => row.researchScore !== null)
