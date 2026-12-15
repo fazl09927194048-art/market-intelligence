@@ -1,8 +1,10 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {consumeRateLimit} from '@/lib/request-guard';
 import {getSessionUserId} from '@/lib/exchange/session';
 import {ensureExchangeSchema,db} from '@/lib/exchange/db';
 export const dynamic='force-dynamic';
 export async function GET(req:NextRequest){
+ const rate=consumeRateLimit(req,'trading-trade-list',120); if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  try{
   const userId=await getSessionUserId(); await ensureExchangeSchema();
   const p=req.nextUrl.searchParams, state=p.get('state'), symbol=p.get('symbol')?.toUpperCase(), limit=Math.min(100,Math.max(1,Number(p.get('limit')||50)));
