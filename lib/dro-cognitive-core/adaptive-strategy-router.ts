@@ -41,6 +41,7 @@ export type StrategyCandidate = {
   id: string;
   name: string;
   family: string;
+  correlationGroup: string;
   direction: StrategyDirection;
   fitScore: number;
   readiness: 'READY' | 'BLOCKED';
@@ -55,9 +56,11 @@ export type StrategySelection = {
   status: 'SELECTED' | 'NO_STRATEGY' | 'NO_TRADE';
   selected: StrategyCandidate | null;
   candidates: StrategyCandidate[];
+  independentCandidates: StrategyCandidate[];
+  correlatedAlternatives: { strategyId: string; correlatedWith: string }[];
   marketContext: { regime: string; trend: string; volatilityHigh: boolean; riskScore: number; multiTimeframeConflict: boolean };
   abstentionReasons: string[];
-  policy: { minimumFitScore: number; minimumSamplesForHistory: number; maxHistoryWeight: number; opposingStrategyConflictMargin: number; testSetMayInfluenceSelection: false };
+  policy: { minimumFitScore: number; minimumSamplesForHistory: number; maxHistoryWeight: number; opposingStrategyConflictMargin: number; testSetMayInfluenceSelection: false; correlationAdjustedSelection: true };
   strategyLibrary: { version: 'dro-strategy-library-v1'; totalBlueprints: number; archetypes: number; supportedArchetypes: number; researchOnlyArchetypes: number; variantSelection: 'PENDING_VARIANT_BACKTEST' };
 };
 type Definition = {
@@ -94,6 +97,14 @@ const defs:Definition[]=[
  {id:'news-event-filter',name:'News/Event Reaction',family:'event',requires:['newsAvailable'],direction:c=>c.breakingNews?'NEUTRAL':c.scenarioDirection,fit:c=>!c.newsAvailable?0:c.breakingNews?10:55,why:c=>[c.breakingNews?'Breaking event: wait for volatility and spread normalization.':'News is contextual; it does not create a trade direction alone.']},
  {id:'range-fade',name:'Range Fade',family:'range',requires:['trend','rsi'],direction:c=>c.trend==='SIDEWAYS'&&c.rsi!==null&&c.rsi<35?'LONG':c.trend==='SIDEWAYS'&&c.rsi!==null&&c.rsi>65?'SHORT':'NEUTRAL',fit:c=>c.trend==='SIDEWAYS'&&c.rsi!==null?72:15,why:c=>['Requires a confirmed range boundary and rejection; avoid during expansion.']},
 ];
+const correlationGroupFor=(family:string):string=>({
+ trend:'price-momentum',momentum:'price-momentum',
+ reversion:'oscillator-range',range:'oscillator-range',
+ microstructure:'order-flow',orderflow:'order-flow',
+ derivatives:'derivatives-positioning',
+ breakout:'volatility-breakout',liquidations:'liquidation-flow',
+ 'multi-timeframe':'multi-timeframe-confluence',event:'event-context',
+}[family]??family);
 const evidenceName:Record<keyof StrategyContext,string>={regime:'market regime',trend:'price trend',rsi:'RSI',volatilityHigh:'volatility state',volumeExpansion:'volume expansion',priceOutsideBand:'Bollinger/range position',orderBookAvailable:'order book',orderBookImbalance:'order-book imbalance',tradesAvailable:'trade flow',fundingAvailable:'funding rate',fundingRate:'funding rate value',openInterestChangeAvailable:'open-interest change series',openInterestChangePct:'open-interest change percentage',liquidationFeedAvailable:'liquidation stream',newsAvailable:'news feed',breakingNews:'event status',multiTimeframeConflict:'multi-timeframe alignment',scenarioDirection:'scenario direction',riskScore:'risk score'};
 export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:string;interval:string;history?:StrategyTrackRecord[];minimumFitScore?:number}):StrategySelection{
  const c=input.context, minimumFitScore=clamp(Number.isFinite(input.minimumFitScore)?(input.minimumFitScore as number):55,0,100);
@@ -109,7 +120,7 @@ export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:str
  if(!String(input.symbol||'').trim()||!String(input.interval||'').trim())invalidContext.push('symbol and interval are required');
  if(invalidContext.length){
   const invalidRisk=invalidContext.some(x=>x.startsWith('risk score'));
-  return {version:'dro-adaptive-strategy-router-v1',status:'NO_TRADE',selected:null,candidates:[],marketContext:{regime:String(c.regime??'UNKNOWN'),trend:String(c.trend??'UNKNOWN'),volatilityHigh:c.volatilityHigh===true,riskScore:invalidRisk?100:clamp(Number.isFinite(c.riskScore)?c.riskScore:100,0,100),multiTimeframeConflict:true},abstentionReasons:['Invalid strategy context; ranking is disabled: '+invalidContext.join('; ')+'.'],policy:{minimumFitScore,minimumSamplesForHistory:30,maxHistoryWeight:.4,opposingStrategyConflictMargin:8,testSetMayInfluenceSelection:false},strategyLibrary:{version:'dro-strategy-library-v1',totalBlueprints:DRO_STRATEGY_LIBRARY_SIZE,archetypes:new Set(DRO_STRATEGY_LIBRARY.map(x=>x.family)).size,supportedArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='SUPPORTED_FAMILY').map(x=>x.family)).size,researchOnlyArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='RESEARCH_ONLY').map(x=>x.family)).size,variantSelection:'PENDING_VARIANT_BACKTEST'}};
+  return {version:'dro-adaptive-strategy-router-v1',status:'NO_TRADE',selected:null,candidates:[],independentCandidates:[],correlatedAlternatives:[],marketContext:{regime:String(c.regime??'UNKNOWN'),trend:String(c.trend??'UNKNOWN'),volatilityHigh:c.volatilityHigh===true,riskScore:invalidRisk?100:clamp(Number.isFinite(c.riskScore)?c.riskScore:100,0,100),multiTimeframeConflict:true},abstentionReasons:['Invalid strategy context; ranking is disabled: '+invalidContext.join('; ')+'.'],policy:{minimumFitScore,minimumSamplesForHistory:30,maxHistoryWeight:.4,opposingStrategyConflictMargin:8,testSetMayInfluenceSelection:false,correlationAdjustedSelection:true},strategyLibrary:{version:'dro-strategy-library-v1',totalBlueprints:DRO_STRATEGY_LIBRARY_SIZE,archetypes:new Set(DRO_STRATEGY_LIBRARY.map(x=>x.family)).size,supportedArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='SUPPORTED_FAMILY').map(x=>x.family)).size,researchOnlyArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='RESEARCH_ONLY').map(x=>x.family)).size,variantSelection:'PENDING_VARIANT_BACKTEST'}};
  }
  const candidates:StrategyCandidate[]=defs.map(d=>{
   const missingEvidence=d.requires.filter(k=>{const v=c[k];return v===null||v===undefined||v===false||v==='UNKNOWN'||v==='INSIDE'&&k==='priceOutsideBand'||typeof v==='number'&&!Number.isFinite(v);}).map(k=>evidenceName[k]);
@@ -130,7 +141,7 @@ export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:str
   const selectionScore=clamp(regimeFit+historyAdjustment-riskPenalty-conflictPenalty-eventPenalty,0,100);
   const direction=ready?d.direction(c):'NEUTRAL';
   const reasons=[...d.why(c),...(samples?[`Validation evidence: ${samples} matured samples; shrinkage ${shrinkage.toFixed(2)}.`]:['No eligible regime-matched validation history; neutral prior retained.']),...(missingEvidence.length?['Missing: '+missingEvidence.join(', ')+'.']:[])];
-  return {id:d.id,name:d.name,family:d.family,direction,fitScore:Math.round(fit),readiness:(ready?'READY':'BLOCKED') as 'READY'|'BLOCKED',requiredEvidence:d.requires.map(k=>evidenceName[k]),missingEvidence,reasons,historicalEvidence:{samples,expectancyPct:expectancy,profitFactor:pf,maxDrawdownPct:dd,shrinkage:Number(shrinkage.toFixed(3))},selectionScore:Number(selectionScore.toFixed(2))};
+  return {id:d.id,name:d.name,family:d.family,correlationGroup:correlationGroupFor(d.family),direction,fitScore:Math.round(fit),readiness:(ready?'READY':'BLOCKED') as 'READY'|'BLOCKED',requiredEvidence:d.requires.map(k=>evidenceName[k]),missingEvidence,reasons,historicalEvidence:{samples,expectancyPct:expectancy,profitFactor:pf,maxDrawdownPct:dd,shrinkage:Number(shrinkage.toFixed(3))},selectionScore:Number(selectionScore.toFixed(2))};
  }).sort((a,b)=>b.selectionScore-a.selectionScore);
  const eligible=candidates.filter(x=>x.readiness==='READY'&&x.fitScore>=minimumFitScore&&x.direction!=='NEUTRAL').sort((a,b)=>b.selectionScore-a.selectionScore);
  const abstentionReasons:string[]=[];
@@ -138,9 +149,17 @@ export function selectAdaptiveStrategy(input:{context:StrategyContext;symbol:str
  if(c.riskScore>=80)abstentionReasons.push('Risk score is critically high.');
  if(c.breakingNews)abstentionReasons.push('Breaking news blocks new strategy selection until conditions stabilize.');
  if(c.multiTimeframeConflict)abstentionReasons.push('Multi-timeframe conflict blocks directional strategy selection.');
- const selected=eligible[0]??null;
- const opposing=selected?eligible.find(candidate=>candidate.direction!==selected.direction&&candidate.selectionScore>=selected.selectionScore-8):undefined;
+ const independentCandidates:StrategyCandidate[]=[];
+ const correlatedAlternatives:{strategyId:string;correlatedWith:string}[]=[];
+ const bestByCorrelationGroup=new Map<string,StrategyCandidate>();
+ for(const candidate of eligible){
+  const existing=bestByCorrelationGroup.get(candidate.correlationGroup);
+  if(!existing){bestByCorrelationGroup.set(candidate.correlationGroup,candidate);independentCandidates.push(candidate);}
+  else correlatedAlternatives.push({strategyId:candidate.id,correlatedWith:existing.id});
+ }
+ const selected=independentCandidates[0]??null;
+ const opposing=selected?independentCandidates.find(candidate=>candidate.direction!==selected.direction&&candidate.selectionScore>=selected.selectionScore-8):undefined;
  if(opposing)abstentionReasons.push('Competing evidence-ready strategies disagree: '+selected!.name+' '+selected!.direction+' ('+selected!.selectionScore+') vs '+opposing.name+' '+opposing.direction+' ('+opposing.selectionScore+'); score gap is within the 8-point conflict margin.');
  const blocked=abstentionReasons.length>0;
- return {version:'dro-adaptive-strategy-router-v1',status:blocked?'NO_TRADE':selected?'SELECTED':'NO_STRATEGY',selected:blocked?null:selected,candidates,marketContext:{regime:c.regime,trend:c.trend,volatilityHigh:c.volatilityHigh,riskScore:c.riskScore,multiTimeframeConflict:c.multiTimeframeConflict},abstentionReasons,policy:{minimumFitScore,minimumSamplesForHistory:30,maxHistoryWeight:.4,opposingStrategyConflictMargin:8,testSetMayInfluenceSelection:false},strategyLibrary:{version:'dro-strategy-library-v1',totalBlueprints:DRO_STRATEGY_LIBRARY_SIZE,archetypes:new Set(DRO_STRATEGY_LIBRARY.map(x=>x.family)).size,supportedArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='SUPPORTED_FAMILY').map(x=>x.family)).size,researchOnlyArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='RESEARCH_ONLY').map(x=>x.family)).size,variantSelection:'PENDING_VARIANT_BACKTEST'}};
+ return {version:'dro-adaptive-strategy-router-v1',status:blocked?'NO_TRADE':selected?'SELECTED':'NO_STRATEGY',selected:blocked?null:selected,candidates,independentCandidates,correlatedAlternatives,marketContext:{regime:c.regime,trend:c.trend,volatilityHigh:c.volatilityHigh,riskScore:c.riskScore,multiTimeframeConflict:c.multiTimeframeConflict},abstentionReasons,policy:{minimumFitScore,minimumSamplesForHistory:30,maxHistoryWeight:.4,opposingStrategyConflictMargin:8,testSetMayInfluenceSelection:false},strategyLibrary:{version:'dro-strategy-library-v1',totalBlueprints:DRO_STRATEGY_LIBRARY_SIZE,archetypes:new Set(DRO_STRATEGY_LIBRARY.map(x=>x.family)).size,supportedArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='SUPPORTED_FAMILY').map(x=>x.family)).size,researchOnlyArchetypes:new Set(DRO_STRATEGY_LIBRARY.filter(x=>x.executionStatus==='RESEARCH_ONLY').map(x=>x.family)).size,variantSelection:'PENDING_VARIANT_BACKTEST'}};
 }
