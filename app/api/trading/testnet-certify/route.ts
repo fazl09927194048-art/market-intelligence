@@ -106,6 +106,7 @@ export async function POST(request: NextRequest) {
         getOrderStatus: (s, orderId, clientOrderId) => exchangeManager.status(exchange.record.name, exchange.credentials, s, orderId, clientOrderId),
         getOpenOrders: s => exchangeManager.openOrders(exchange.record.name, exchange.credentials, s),
         cancelOrder: (s, orderId, clientOrderId) => exchangeManager.cancel(exchange.record.name, exchange.credentials, s, orderId, clientOrderId),
+        getFills: (s, orderId) => exchangeManager.fills(exchange.record.name, exchange.credentials, s, orderId),
       },
       reserveIdempotency: async (_key, ids) => {
         const inserted = await db().query(
