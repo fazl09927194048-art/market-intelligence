@@ -114,5 +114,14 @@ test('rejects repeated trade ids across pages', async () => {
       { id: 7, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
     ], { pageLimit: 2, maxPages: 4 });
   assert.equal(paged.complete, false);
-  assert.ok(paged.blockers.some(reason => reason.includes('repeated')));
+  assert.ok(paged.blockers.some(reason => reason.includes('repeated') || reason.includes('strictly increasing')));
+});
+
+test('rejects descending trade ids inside one Binance page', async () => {
+  const paged = await fetchAllBinanceOrderFills(async () => [
+    { id: 8, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
+    { id: 7, qty: '1', price: '2', commission: '0', commissionAsset: 'USDT' },
+  ], { pageLimit: 3, maxPages: 2 });
+  assert.equal(paged.complete, false);
+  assert.ok(paged.blockers.some(reason => reason.includes('strictly increasing')));
 });
