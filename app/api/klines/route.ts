@@ -1,6 +1,10 @@
+import { consumeRateLimit } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
+  const rate=consumeRateLimit(request,'market-klines',120);
+  if(!rate.allowed)return NextResponse.json({error:'Too many requests. Please retry shortly.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
+
   const symbol = (request.nextUrl.searchParams.get('symbol') || 'BTCUSDT').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const interval = (request.nextUrl.searchParams.get('interval') || '15m').replace(/[^0-9a-zA-Z]/g, '');
   const limit = Math.min(500, Math.max(50, Number(request.nextUrl.searchParams.get('limit') || 200)));
