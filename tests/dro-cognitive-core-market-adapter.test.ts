@@ -50,3 +50,23 @@ test('invalid market batch receipt timestamps cannot be silently replaced with a
  assert.equal(p.records.find(x=>x.key==='futures.ohlcv')?.status,'INVALID');
  assert.equal(p.records.find(x=>x.key==='futures.trades')?.status,'INVALID');
 });
+
+
+test('adds synchronized Futures depth as short-lived source-timestamped evidence',()=>{
+ const d=data();
+ const depth={healthy:true,status:'synchronized',lastUpdateId:9001,lastReceivedAtMs:now-120,bids:[{price:100,quantity:2}],asks:[{price:101,quantity:3}]};
+ const p=buildMarketEvidencePacket({data:d,technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now,futuresDepth:depth});
+ const record=p.records.find(x=>x.key==='futures.orderbook');
+ assert.equal(record?.status,'VALID');
+ assert.equal(record?.processingDelayMs,120);
+ assert.equal(record?.value && (record.value as any).lastUpdateId,9001);
+});
+
+test('does not manufacture Futures depth evidence for unhealthy or stale collectors',()=>{
+ const d=data();
+ const base={healthy:true,status:'synchronized',lastUpdateId:9001,lastReceivedAtMs:now-120,bids:[{price:100,quantity:2}],asks:[{price:101,quantity:3}]};
+ const unhealthy=buildMarketEvidencePacket({data:d,technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now,futuresDepth:{...base,healthy:false}});
+ const stale=buildMarketEvidencePacket({data:d,technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now,futuresDepth:{...base,lastReceivedAtMs:now-6_000}});
+ assert.equal(unhealthy.records.some(x=>x.key==='futures.orderbook'),false);
+ assert.equal(stale.records.find(x=>x.key==='futures.orderbook')?.status,'STALE');
+});
