@@ -40,7 +40,8 @@ function harnessAdapter(entryStatus = 'FILLED', executedQty = '0.01') {
     async getOpenOrders() {
       return submitted.slice(1).map((order, index) => ({
         orderId: 201 + index, clientOrderId: order.clientOrderId,
-        type: order.type, status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true,\n        workingType: order.workingType, stopPrice: order.stopPrice,
+        type: order.type, status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true,
+        workingType: order.workingType, stopPrice: order.stopPrice,
       }));
     },
     async getFills(_symbol, orderId) {
