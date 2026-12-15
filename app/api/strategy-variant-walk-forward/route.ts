@@ -3,7 +3,7 @@ import { checkLearningWriteAccess } from '@/lib/learning-auth';
 import { consumeRateLimit, tooLarge } from '@/lib/request-guard';
 import { loadStoredHistoricalFuturesCandles } from '@/lib/historical-futures-data';
 import { loadStoredHistoricalFuturesFunding } from '@/lib/historical-futures-funding';
-import { runStrategyVariantWalkForward } from '@/lib/dro-cognitive-core/strategy-variant-walk-forward';
+import { runStrategyVariantMultiWindowResearch, runStrategyVariantWalkForward } from '@/lib/dro-cognitive-core/strategy-variant-walk-forward';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -35,7 +35,7 @@ export async function POST(request: Request) {
     if (new TextEncoder().encode(raw).byteLength > 4_096) return NextResponse.json(
       { ok: false, error: 'Request body is too large.' }, { status: 413, headers: { 'Cache-Control': 'no-store' } },
     );
-    const body = JSON.parse(raw) as { symbol?: unknown; interval?: unknown; limit?: unknown; horizonBars?: unknown };
+    const body = JSON.parse(raw) as { symbol?: unknown; interval?: unknown; limit?: unknown; horizonBars?: unknown; multiWindow?: unknown; windowSizeCandles?: unknown; maximumWindows?: unknown };
     if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json(
       { ok: false, error: 'A JSON object is required.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } },
     );
@@ -43,6 +43,14 @@ export async function POST(request: Request) {
     const interval = String(body.interval ?? '15m');
     const limit = Number(body.limit ?? 5_000);
     const horizonBars = Number(body.horizonBars ?? 12);
+    const multiWindow = body.multiWindow === true;
+    const windowSizeCandles = Number(body.windowSizeCandles ?? 600);
+    const maximumWindows = Number(body.maximumWindows ?? 4);
+    if (multiWindow && (!Number.isSafeInteger(windowSizeCandles) || windowSizeCandles < 600 || windowSizeCandles > 5_000 ||
+        !Number.isSafeInteger(maximumWindows) || maximumWindows < 2 || maximumWindows > 4)) return NextResponse.json(
+      { ok: false, error: 'Multi-window research requires windowSizeCandles 600..5000 and maximumWindows 2..4.' },
+      { status: 400, headers: { 'Cache-Control': 'no-store' } },
+    );
     if (!/^[A-Z0-9]{2,20}$/.test(symbol)) return NextResponse.json(
       { ok: false, error: 'Invalid Futures symbol.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } },
     );
@@ -61,8 +69,8 @@ export async function POST(request: Request) {
     if (!stored.configured) return NextResponse.json(
       { ok: false, error: 'Historical Futures database is unavailable.' }, { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
-    if (stored.candles.length < 180) return NextResponse.json(
-      { ok: false, error: 'At least 180 persisted, fully closed Futures candles are required.', receivedCandles: stored.candles.length },
+    if (stored.candles.length < (multiWindow ? windowSizeCandles * 2 : 180)) return NextResponse.json(
+      { ok: false, error: multiWindow ? 'Not enough persisted, fully closed Futures candles for two complete research windows.' : 'At least 180 persisted, fully closed Futures candles are required.', receivedCandles: stored.candles.length },
       { status: 422, headers: { 'Cache-Control': 'no-store' } },
     );
     const candles = stored.candles.map(({ quoteVolume: _quoteVolume, trades: _trades,
@@ -72,24 +80,34 @@ export async function POST(request: Request) {
       startTime: candles[0].openTime,
       endTime: candles[candles.length - 1].closeTime,
     });
+    const researchConfig = {
+      sourceId: 'binance-usdm-futures',
+      symbol,
+      interval,
+      horizonBars,
+      minimumValidationSamples: 30,
+      feeBpsPerSide: 5,
+      slippageBpsPerSide: 2,
+      fundingEvents: funding.events,
+      fundingCoverage: funding.coverage,
+    };
+    const multiWindowReport = multiWindow ? runStrategyVariantMultiWindowResearch({
+      candles,
+      now,
+      config: researchConfig,
+      windowSizeCandles,
+      maximumWindows,
+      minimumQualifiedWindows: 2,
+    }) : null;
     const report = runStrategyVariantWalkForward({
       candles,
       now,
-      config: {
-        sourceId: 'binance-usdm-futures',
-        symbol,
-        interval,
-        horizonBars,
-        minimumValidationSamples: 30,
-        feeBpsPerSide: 5,
-        slippageBpsPerSide: 2,
-        fundingEvents: funding.events,
-        fundingCoverage: funding.coverage,
-      },
+      config: researchConfig,
     });
     return NextResponse.json({
       ok: true,
       report,
+      multiWindowReport,
       sourceHealth: { 'Persisted Binance USD-M Futures OHLCV': 'healthy' },
       liveOrdersCreated: false,
       selectionEnabled: false,
