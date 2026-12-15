@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { getMarkets } from '@/lib/market';
-import { getAdvancedMarketData } from '@/lib/market-advanced';
+import { getAdvancedMarketData, applySynchronizedFuturesDepth } from '@/lib/market-advanced';
 import { analyzeTechnical } from '@/lib/technical';
 import { analyzeChartPatterns } from '@/lib/chart-patterns';
 import { buildSignal, buildForecast, applyChartVision, type ChartVisionContext } from '@/lib/signal';
@@ -28,7 +28,6 @@ import { loadStoredHistoricalFuturesOpenInterest } from '@/lib/historical-future
 import { buildChartContextCacheKey } from '@/lib/dro-cycle-cache-identity';
 import { createBoundedScheduler } from '@/lib/dro-analysis-scheduler';
 import { loadStoredFuturesDepthBook } from '@/lib/dro-futures-depth-store';
-import { applySynchronizedFuturesDepth } from '@/lib/market-advanced';
 
 type Story = { title: string; source: string; publishedAt: string; url: string; category: string };
 const FEEDS = [
@@ -128,14 +127,20 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
       futuresDepthEvidence = await loadStoredFuturesDepthBook({ symbol: safeSymbol });
       if (futuresDepthEvidence.healthy) {
         advanced = applySynchronizedFuturesDepth(advanced, futuresDepthEvidence);
+      } else {
+        advanced = {
+          ...advanced,
+          sourceHealth: { ...advanced.sourceHealth, 'Binance Futures Depth Stream': 'down' },
+          warnings: [...advanced.warnings, 'Synchronized Binance Futures depth stream is missing, stale or recovering; unsynchronized depth is excluded from evidence.'],
+        };
       }
     } catch {
       futuresDepthEvidence = null;
     }
   }
-  // Futures is the primary execution venue. Never silently substitute Spot depth
-  // into Futures technicals; Spot remains a separately labelled reference feed.
-  const candles = advanced.futures.candles.length >= 20 ? advanced.futures.candles : advanced.spot.candles;
+  // Futures is the primary execution venue. Never silently substitute Spot candles
+  // or depth into Futures technicals; Spot remains a separately labelled reference feed.
+  const candles = advanced.futures.candles;
   const activeOrderBook = advanced.futures.orderBook;
   const technical = analyzeTechnical(candles, activeOrderBook.bids, activeOrderBook.asks);
   const chartPatterns = analyzeChartPatterns(candles);
