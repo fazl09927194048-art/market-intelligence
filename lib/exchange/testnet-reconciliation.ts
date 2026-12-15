@@ -1,0 +1,85 @@
+export type ReconciliationOrderLookup = {
+  requestedClientOrderId: string;
+  order: Record<string, unknown> | null;
+  lookup: 'FOUND' | 'UNAVAILABLE_OR_NOT_FOUND';
+};
+
+export type ReconciliationAssessmentInput = {
+  intent: string;
+  clientOrderIds: { entry?: string; stop?: string; takeProfit?: string };
+  observations: ReconciliationOrderLookup[];
+  openOrders: Record<string, unknown>[];
+  openOrdersAvailable: boolean;
+  position: Record<string, unknown> | null;
+  positionsAvailable: boolean;
+};
+
+function clientId(row: Record<string, unknown>): string {
+  return String(row.clientOrderId ?? row.origClientOrderId ?? row.newClientOrderId ?? '');
+}
+function truthy(value: unknown): boolean {
+  return value === true || String(value).toLowerCase() === 'true';
+}
+
+export function assessTestnetReconciliation(input: ReconciliationAssessmentInput) {
+  const entry = input.observations[0]?.order ?? null;
+  const entrySide = String(entry?.side ?? '').toUpperCase();
+  const expectedExitSide = entrySide === 'BUY' ? 'SELL' : entrySide === 'SELL' ? 'BUY' : '';
+  const isProtection = (row: Record<string, unknown>, id: string | undefined, type: string) =>
+    Boolean(id) && clientId(row) === id &&
+    String(row.type ?? '').toUpperCase() === type &&
+    String(row.status ?? '').toUpperCase() === 'NEW' &&
+    String(row.side ?? '').toUpperCase() === expectedExitSide &&
+    String(row.positionSide ?? 'BOTH').toUpperCase() === 'BOTH' &&
+    truthy(row.closePosition);
+
+  const protections = input.intent === 'TESTNET_ORDER_HARNESS'
+    ? {
+        stopVisible: input.openOrdersAvailable && input.openOrders.some(row => isProtection(row, input.clientOrderIds.stop, 'STOP_MARKET')),
+        takeProfitVisible: input.openOrdersAvailable && input.openOrders.some(row => isProtection(row, input.clientOrderIds.takeProfit, 'TAKE_PROFIT_MARKET')),
+        expectedExitSide: expectedExitSide || null,
+      }
+    : null;
+
+  const rawAmount = input.position?.positionAmt;
+  const positionAmount = rawAmount === undefined || rawAmount === null ? 0 : Number(rawAmount);
+  const positionAmountValid = Number.isFinite(positionAmount);
+  const positionDirectionMatches = !positionAmountValid || positionAmount === 0 || !entrySide
+    ? null
+    : entrySide === 'BUY' ? positionAmount > 0 : positionAmount < 0;
+  const conclusive = input.observations.length > 0 &&
+    input.observations.every(item => item.lookup === 'FOUND') &&
+    input.openOrdersAvailable && input.positionsAvailable && positionAmountValid;
+  const livePosition = positionAmountValid && positionAmount !== 0;
+  const protectionMissing = input.intent === 'TESTNET_ORDER_HARNESS' && livePosition &&
+    protections !== null && (!protections.stopVisible || !protections.takeProfitVisible);
+
+  const executedQty = Number(entry?.executedQty ?? 0);
+  const entryStatus = String(entry?.status ?? '').toUpperCase();
+  const partialFill = Number.isFinite(executedQty) && executedQty > 0 &&
+    (entryStatus === 'PARTIALLY_FILLED' || entryStatus === 'CANCELED' || entryStatus === 'EXPIRED');
+
+  const state = !conclusive ? 'RECONCILIATION_REQUIRED'
+    : positionDirectionMatches === false ? 'POSITION_SIDE_MISMATCH'
+    : protectionMissing ? 'UNPROTECTED_POSITION'
+    : partialFill ? 'PARTIAL_FILL_REVIEW_REQUIRED'
+    : 'OBSERVATIONS_COMPLETE_REVIEW_REQUIRED';
+
+  return {
+    state,
+    conclusive,
+    protections,
+    position: {
+      amount: rawAmount === undefined || rawAmount === null ? '0' : String(rawAmount),
+      entryPrice: input.position?.entryPrice === undefined ? null : String(input.position.entryPrice),
+      leverage: input.position?.leverage === undefined ? null : String(input.position.leverage),
+      directionMatchesEntry: positionDirectionMatches,
+    },
+    entryFill: {
+      status: entryStatus || null,
+      executedQty: entry?.executedQty === undefined ? null : String(entry.executedQty),
+      averagePrice: entry?.avgPrice === undefined ? null : String(entry.avgPrice),
+      partialFill,
+    },
+  };
+}
