@@ -32,6 +32,11 @@ export function evaluatePredictionCandlePath(input: {
   if ((target !== null && (!Number.isFinite(target) || target <= 0)) ||
       (stop !== null && (!Number.isFinite(stop) || stop <= 0))) return null;
 
+  // Reject malformed plans: a reversed TP/SL would otherwise create false
+  // first-touch wins/losses and poison the learning dataset.
+  if (direction === 'LONG' && ((target !== null && target <= entry) || (stop !== null && stop >= entry))) return null;
+  if (direction === 'SHORT' && ((target !== null && target >= entry) || (stop !== null && stop <= entry))) return null;
+
   for (let i = 0; i < input.candles.length; i++) {
     const candle = input.candles[i];
     if (![candle.openTime, candle.closeTime, candle.high, candle.low, candle.close].every(Number.isFinite) ||
