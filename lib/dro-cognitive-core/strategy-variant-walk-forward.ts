@@ -6,6 +6,7 @@
  * TEST is a sealed reporting partition. Auxiliary-data families fail closed.
  * No exchange orders or live-trading actions are performed.
  */
+import { createHash } from 'node:crypto';
 import { calculateTradeFundingReturnPct, hasCompleteFundingCoverage, type HistoricalFundingEvent, type FundingCoverage } from '../historical-futures-funding';
 import {
   DRO_STRATEGY_LIBRARY,
@@ -72,7 +73,7 @@ export type VariantWalkForwardRow = {
 export type VariantWalkForwardReport = {
   version: 'dro-variant-walk-forward-v1';
   generatedAt: number;
-  source: { sourceId: string; symbol: string; interval: string; candleCount: number };
+  source: { sourceId: string; symbol: string; interval: string; candleCount: number; datasetFingerprint: string; splitId: string };
   partitions: { trainCandles: number; validationCandles: number; testCandles: number; purgedTrainSignals: number; purgedValidationSignals: number };
   execution: { entry: 'NEXT_CANDLE_OPEN'; ambiguousIntrabar: 'STOP_FIRST'; horizonBars: number; feeBpsPerSide: number; slippageBpsPerSide: number; stopAtrMultiple: number };
   policy: { totalVariants: number; distinctFamilies: number; familyAdjustedRanking: true; validationOnlySelection: true; testSetReportingOnly: true; minimumValidationSamples: number; maximumDrawdownPct: number; confidenceZScore: number; multipleComparisonCorrection: 'BONFERRONI_512_VARIANTS' };
@@ -421,6 +422,25 @@ export function runStrategyVariantWalkForward(input: {
       Math.abs(ratios.train + ratios.validation + ratios.test - 1) > 1e-9) {
     throw new Error('Walk-forward partition ratios must be positive and sum to one.');
   }
+  const datasetFingerprint = createHash('sha256').update(JSON.stringify({
+    sourceId: config.sourceId.trim(),
+    symbol: config.symbol.toUpperCase(),
+    interval: config.interval,
+    candles: candles.map(candle => [
+      candle.openTime, candle.closeTime, candle.open, candle.high,
+      candle.low, candle.close, candle.volume,
+    ]),
+  })).digest('hex');
+  // A split identity is immutable for a specific dataset and partition policy.
+  // Any appended/revised candle creates a new identity and cannot silently
+  // reuse validation outcomes from an earlier, shifting dataset window.
+  const splitId = createHash('sha256').update(JSON.stringify({
+    datasetFingerprint,
+    trainRatio: ratios.train,
+    validationRatio: ratios.validation,
+    testRatio: ratios.test,
+    horizonBars: horizon,
+  })).digest('hex');
   const trainEnd = Math.floor(candles.length * ratios.train);
   const validationEnd = Math.floor(candles.length * (ratios.train + ratios.validation));
   if (trainEnd < 60 || validationEnd - trainEnd < 30 || candles.length - validationEnd < horizon + 2) {
@@ -436,7 +456,7 @@ export function runStrategyVariantWalkForward(input: {
   const researchLeader = researchRanked[0] ?? null;
   return {
     version: 'dro-variant-walk-forward-v1', generatedAt: now,
-    source: { sourceId: config.sourceId.trim(), symbol: config.symbol.toUpperCase(), interval: config.interval, candleCount: candles.length },
+    source: { sourceId: config.sourceId.trim(), symbol: config.symbol.toUpperCase(), interval: config.interval, candleCount: candles.length, datasetFingerprint, splitId },
     partitions: {
       trainCandles: trainEnd, validationCandles: validationEnd - trainEnd, testCandles: candles.length - validationEnd,
       purgedTrainSignals: results.reduce((sum,row) => sum + row.purgedTrainSignals, 0),
