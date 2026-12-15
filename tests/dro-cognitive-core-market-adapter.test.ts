@@ -69,4 +69,6 @@ test('does not manufacture Futures depth evidence for unhealthy or stale collect
  const stale=buildMarketEvidencePacket({data:d,technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now,futuresDepth:{...base,lastReceivedAtMs:now-6_000}});
  assert.equal(unhealthy.records.some(x=>x.key==='futures.orderbook'),false);
  assert.equal(stale.records.find(x=>x.key==='futures.orderbook')?.status,'STALE');
+ const crossed=buildMarketEvidencePacket({data:d,technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now,futuresDepth:{...base,bids:[{price:102,quantity:1}],asks:[{price:101,quantity:1}]}});
+ assert.equal(crossed.records.some(x=>x.key==='futures.orderbook'),false);
 });
