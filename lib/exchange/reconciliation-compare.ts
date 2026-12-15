@@ -37,7 +37,7 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
   positions.push({symbol:(l||r)!.symbol,side:(l||r)!.side,localQuantity:expected,exchangeQuantity:actual,difference:actual-expected,tolerance,status,tradeIds:l?.tradeIds||[],entryPrice:r?.entryPrice??null,markPrice:r?.markPrice??null,unrealizedPnl:r?.unrealizedPnl??null});
  }
 
- const findOrder=(id:string|undefined)=>id?openOrders.find(o=>String(o.orderId??o.id??'')===String(id)):undefined;
+ const findOrder=(id:string|null|undefined)=>id?openOrders.find(o=>String(o.orderId??o.id??'')===String(id)):undefined;
  const isExpectedProtection=(order:any,trade:LocalTrade,kind:'STOP'|'TAKE_PROFIT')=>{
   if(!order)return false;
   const type=String(order.type||'').toUpperCase();
