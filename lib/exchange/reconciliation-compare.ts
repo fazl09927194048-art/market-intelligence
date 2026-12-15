@@ -20,13 +20,13 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
   const k=keyOf(t.symbol,side);const prior=local.get(k)||{symbol:t.symbol.toUpperCase(),side,quantity:0,tradeIds:[],trades:[]};
   prior.quantity+=qty;prior.tradeIds.push(t.id);prior.trades.push(t);local.set(k,prior);
  }
- const remote=new Map<string,{symbol:string;side:string;quantity:number;entryPrice:number|null;markPrice:number|null;unrealizedPnl:number|null}>();
+ const remote=new Map<string,{symbol:string;side:string;quantity:number;entryPrice:number|null;markPrice:number|null;unrealizedPnl:number|null;positionSide:string}>();
  for(const p of remotePositions){
   const symbol=String(p.symbol||'').toUpperCase();const amount=n(p.positionAmt);if(!symbol||Math.abs(amount)<=1e-12)continue;
   const rawSide=String(p.positionSide||'BOTH').toUpperCase();
   const side=rawSide==='LONG'?'LONG':rawSide==='SHORT'?'SHORT':amount>0?'LONG':'SHORT';
-  const k=keyOf(symbol,side);const prior=remote.get(k)||{symbol,side,quantity:0,entryPrice:null,markPrice:null,unrealizedPnl:null};
-  prior.quantity+=Math.abs(amount);
+  const k=keyOf(symbol,side);const prior=remote.get(k)||{symbol,side,quantity:0,entryPrice:null,markPrice:null,unrealizedPnl:null,positionSide:rawSide};
+  prior.quantity+=Math.abs(amount);\n  if(rawSide==='LONG'||rawSide==='SHORT')prior.positionSide=rawSide;
   prior.entryPrice=n(p.entryPrice)>0?n(p.entryPrice):prior.entryPrice;
   prior.markPrice=n(p.markPrice)>0?n(p.markPrice):prior.markPrice;
   prior.unrealizedPnl=Number.isFinite(Number(p.unRealizedProfit))?n(p.unRealizedProfit):prior.unrealizedPnl;
@@ -82,5 +82,5 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
  const expectedIds=new Set(expectedProtection);
  const untrackedProtectiveOrders=protectiveOrders.filter(o=>!expectedIds.has(String(o.orderId??o.id??''))).map(o=>({symbol:o.symbol,orderId:String(o.orderId??o.id??''),type:o.type,side:o.side,positionSide:o.positionSide||null}));
  const issues=[...positions.filter(p=>p.status!=='MATCHED').map(p=>({type:p.status,symbol:p.symbol,side:p.side,localQuantity:p.localQuantity,exchangeQuantity:p.exchangeQuantity,difference:p.difference})),...protectionIssues,...untrackedProtectiveOrders.map(o=>({...o,type:'UNTRACKED_PROTECTIVE_ORDER'}))];
- return {accountType:'FUTURES',readOnly:true,positions,protection:{checked:localTrades.filter(t=>Math.max(0,n(t.remaining_quantity)||Math.max(0,n(t.filled_quantity)-n(t.closed_quantity)))>1e-12).length,issues:protectionIssues,untrackedOrders:untrackedProtectiveOrders},summary:{localPositions:local.size,exchangePositions:remote.size,matched:positions.filter(p=>p.status==='MATCHED').length,issues:issues.length},issues};
+ return {accountType:'FUTURES',readOnly:true,positions,protection:{checked:localTrades.filter(t=>!t.parent_trade_id&&Math.max(0,n(t.remaining_quantity)||Math.max(0,n(t.filled_quantity)-n(t.closed_quantity)))>1e-12).length,issues:protectionIssues,untrackedOrders:untrackedProtectiveOrders},summary:{localPositions:local.size,exchangePositions:remote.size,matched:positions.filter(p=>p.status==='MATCHED').length,issues:issues.length},issues};
 }
