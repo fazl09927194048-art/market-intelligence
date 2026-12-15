@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "collector:liquidations": "tsx scripts/dro-liquidation-collector.ts",
-    "benchmark:strategies": "tsx scripts/benchmark-strategy-variants.ts"
+    "benchmark:strategies": "tsx scripts/benchmark-strategy-variants.ts",
+    "collector:futures-depth": "tsx scripts/dro-futures-depth-collector.ts"
   },
   "dependencies": {
     "next": "15.5.29",
