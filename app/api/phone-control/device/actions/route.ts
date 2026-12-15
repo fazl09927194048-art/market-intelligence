@@ -1,10 +1,13 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {getDeviceToken} from '@/lib/dro-phone-control';
 import {Pool} from 'pg';
+import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 let pool:Pool|null=null;
 function db(){if(!process.env.DATABASE_URL)return null;if(!pool)pool=new Pool({connectionString:process.env.DATABASE_URL,max:5,ssl:process.env.DATABASE_SSL==='false'?false:{rejectUnauthorized:false}});return pool}
 function token(req:NextRequest){const value=req.headers.get('authorization')||'';return value.startsWith('Bearer ')?value.slice(7).trim():''}
 export async function GET(req:NextRequest){
+ const rate=consumeRateLimit(req,'phone-device-actions-poll',90);
+ if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  const d=await getDeviceToken(token(req)); if(!d)return NextResponse.json({ok:false,error:'DEVICE_UNAUTHORIZED'},{status:401});
  const database=db(); if(!database)return NextResponse.json({ok:false,error:'DATABASE_NOT_CONFIGURED'},{status:503});
  const q=await database.query(`WITH claimed AS (
@@ -20,8 +23,12 @@ export async function GET(req:NextRequest){
  return NextResponse.json({ok:true,actions:q.rows});
 }
 export async function POST(req:NextRequest){
+ const rate=consumeRateLimit(req,'phone-device-actions-result',120);
+ if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  const d=await getDeviceToken(token(req)); if(!d)return NextResponse.json({ok:false,error:'DEVICE_UNAUTHORIZED'},{status:401});
- const b=await req.json().catch(()=>({}));if(!b?.actionId)return NextResponse.json({ok:false,error:'ACTION_ID_REQUIRED'},{status:400});
+ const parsed=await readBoundedJsonBody<Record<string,unknown>>(req,16_384);
+ if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
+ const b=parsed.value;if(!b?.actionId)return NextResponse.json({ok:false,error:'ACTION_ID_REQUIRED'},{status:400});
  const database=db();if(!database)return NextResponse.json({ok:false,error:'DATABASE_NOT_CONFIGURED'},{status:503});
  const state=String(b.state||'SUCCESS').toUpperCase();const allowed=['VERIFYING','SUCCESS','FAILED','TIMEOUT'];if(!allowed.includes(state))return NextResponse.json({ok:false,error:'INVALID_ACTION_STATE'},{status:400});
  const q=await database.query(`UPDATE remote_actions SET state=$2,updated_at=NOW() WHERE id=$1 AND user_id=$3 AND state IN ('EXECUTING','VERIFYING') AND phone_session_id IN (SELECT id FROM dro_phone_sessions WHERE device_id=$4 AND ended_at IS NULL AND emergency_stopped=FALSE AND mode<>'OBSERVE') RETURNING id`,[String(b.actionId),state,d.user_id,d.device_id]);
