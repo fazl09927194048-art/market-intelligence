@@ -118,7 +118,7 @@ export function buildMarketEvidencePacket(input:{
  if (depth && depth.healthy && depth.status === 'synchronized' &&
      depth.lastUpdateId !== null && Number.isSafeInteger(depth.lastUpdateId) && depth.lastUpdateId >= 0 &&
      depth.lastReceivedAtMs !== null && Number.isSafeInteger(depth.lastReceivedAtMs) &&
-     depth.lastReceivedAtMs > 0 && nowMs >= depth.lastReceivedAtMs && nowMs - depth.lastReceivedAtMs <= 5_000 &&
+     depth.lastReceivedAtMs > 0 && now >= depth.lastReceivedAtMs && now - depth.lastReceivedAtMs <= 5_000 &&
      validDepthLevels(depth.bids,true) && validDepthLevels(depth.asks,false) &&
      depth.bids[0].price < depth.asks[0].price) {
   rows.push({
