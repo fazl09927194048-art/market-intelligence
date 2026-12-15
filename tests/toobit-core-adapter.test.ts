@@ -147,3 +147,20 @@ test('fails closed when the shared engine requests Binance-only position mode or
     symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: 1, clientOrderId: 'dro-no-live-order',
   }), /TOOBIT_LIVE_EXECUTION_DISABLED/);
 });
+
+
+test('normalizes Toobit order status contract quantities before shared lifecycle reconciliation', async () => {
+  mockFetch(() => json({ code: 200, data: {
+    symbol: 'BTC-SWAP-USDT', side: 'BUY', positionSide: 'LONG',
+    orderId: 'order-77', origQty: '10', executedQty: '4', avgPrice: '100',
+    contractMultiplier: '0.001', status: 'PARTIALLY_FILLED',
+  } }));
+  const order = await adapter.getOrderStatus(credentials, 'BTCUSDT', 'order-77');
+  assert.equal(order.symbol, 'BTCUSDT');
+  assert.equal(order.status, 'PARTIALLY_FILLED');
+  assert.equal(order.contractQuantity, 10);
+  assert.equal(order.executedContracts, 4);
+  assert.equal(order.origQty, '0.01');
+  assert.equal(order.executedQty, '0.004');
+  assert.equal(order.quantityUnit, 'BASE_ASSET');
+});
