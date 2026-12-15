@@ -27,6 +27,7 @@ export function aggregateBinanceFills(rows: unknown, pageLimit = 1000): BinanceF
   let realizedPnl = 0;
   const commissionsByAsset: Record<string, number> = {};
   const seen = new Set<string>();
+  let validFillCount = 0;
 
   for (const [index, raw] of rows.entries()) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -52,6 +53,7 @@ export function aggregateBinanceFills(rows: unknown, pageLimit = 1000): BinanceF
     quoteQuantity += quote;
     realizedPnl += pnl;
     commissionsByAsset[asset] = (commissionsByAsset[asset] || 0) + commission;
+    validFillCount++;
   }
 
   if (rows.length === 0) blockers.push('No execution fills were returned.');
@@ -59,7 +61,7 @@ export function aggregateBinanceFills(rows: unknown, pageLimit = 1000): BinanceF
   const valid = blockers.length === 0 && executedQuantity > 0 && quoteQuantity > 0;
   return {
     complete: valid,
-    fillCount: seen.size,
+    fillCount: validFillCount,
     executedQuantity,
     quoteQuantity,
     averagePrice: executedQuantity > 0 ? quoteQuantity / executedQuantity : null,
