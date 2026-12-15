@@ -153,3 +153,69 @@ A major website update is ready only when:
 - The unverified APK download URL was removed from Settings and replaced with an explicit “APK RELEASE NOT PUBLISHED” state. Restore a download link only after a real signed APK asset is published and installation is verified.
 - Commits: Settings read-only cleanup `9c834222ff93f98f58ddf2e0603a4f89f8491e02`; APK link correction `0a4bf5b523056f22660e46f87e4a1ce5ab6da8bd`.
 - CI for `0a4bf5b` was queued at the time of this note; do not treat these latest UI changes as validated until the exact-head CI run completes successfully.
+
+
+## Branch reconciliation audit — 2026-12-15 19:25 UTC+03:30
+
+This is the latest branch/PR audit and supersedes earlier branch counts and PR mergeability notes above.
+
+### Exact GitHub state
+
+- Integration branch head: `7121675d0aa5d9f349b4439572210656e2f57bff`.
+- CI for that exact head: completed successfully (run `49581454990`).
+- PR #5: open, Draft, unmerged; head `7121675d0aa5d9f349b4439572210656e2f57bff`; GitHub currently reports `mergeable=true`.
+- PR #2: open, Draft, unmerged; head `f313f650e6a4b81d0c6ed60ae29116b62c9c87d9`; GitHub currently reports `mergeable=false`.
+- PR #3: open, non-Draft, unmerged; head `c7a1f0086a154ded8c18c72859edec5c3c4482a6`; GitHub currently reports `mergeable=false`.
+- Branch comparisons against `main`:
+  - `integration/dro-site-completion`: 784 commits ahead, 19 behind; 195 changed files in the comparison.
+  - `fix/phone-control-webrtc-v2` (PR #2): 20 ahead, 42 behind; 8 changed files.
+  - `feature/dro-digital-lab-v1` (PR #3): 86 ahead, 35 behind; 20 changed files.
+  - `feature/dro-phone-control`: 50 ahead, 57 behind; 22 changed files.
+- The unusually high integration commit count is a history divergence signal, not evidence that 784 independent product features were added. Review the actual tree diff and merge-base; do not use commit count as a feature count.
+
+### Exact file overlap
+
+- PR #2 and PR #5 overlap in 6 files:
+  - `android/app/build.gradle.kts`
+  - `android/app/src/main/java/com/xxx/superapp/DROAccessibilityService.kt`
+  - `android/app/src/main/java/com/xxx/superapp/DroWebRtc.kt`
+  - `app/api/phone-control/webrtc/route.ts`
+  - `app/phone-control/page.tsx`
+  - `lib/dro-phone-control.ts`
+- PR #3 and PR #5 overlap in 12 files:
+  - `android/app/build.gradle.kts`
+  - `android/app/src/main/java/com/xxx/superapp/DROAccessibilityService.kt`
+  - `app/api/trading/close/route.ts`
+  - `app/api/trading/order/route.ts`
+  - `app/api/watchlist/route.ts`
+  - `app/globals.css`
+  - `app/page.tsx`
+  - `lib/exchange/binance.ts`
+  - `lib/market.ts`
+  - `lib/shared-watchlist.ts`
+  - `lib/trade-command-engine.ts`
+  - `lib/trade-lifecycle.ts`
+- PR #2 and PR #3 overlap in 2 files: Android Gradle and DROAccessibilityService.
+- PR #2 has two files unique to its own diff: Android release workflow and ScreenCaptureService.
+- PR #3 has eight files unique to its own diff: Android build workflow, AndroidManifest, Chat/Settings/Website activities, DigitalLabActivity, backup rules and data-extraction rules.
+- PR #5 contains the broader current integration implementation, but overlap means it must not be assumed to contain every newer fix from PR #2 or every Android UI feature from PR #3. The exact patches must be reviewed and selectively reconciled.
+
+### Reconciliation decision
+
+1. Do not merge PR #2 or PR #3 directly into PR #5 or `main`; both are currently reported non-mergeable and significantly diverged.
+2. Keep PR #5 as the integration candidate while preserving the original PR branches unchanged as source references.
+3. For each overlapping path, compare the actual base, PR #2/#3 patch, and PR #5 file. Port only verified missing behavior into a dedicated reconciliation branch; do not replace whole files blindly.
+4. Prioritize Android build configuration and accessibility service first; then WebRTC/session lifecycle and phone-control API; then trading lifecycle/order safety, exchange adapter, market provider behavior, and shared watchlist persistence.
+5. Preserve PR #3's standalone Android activities and manifest/resources unless a code-level audit proves they are obsolete. Do not silently drop Digital Lab, Chat, Settings or Website screens.
+6. Before creating a reconciliation branch or changing PR targets, verify the current merge base and exact file contents. This audit has not merged, rebased, cherry-picked, retargeted or deployed any branch.
+
+### Remaining Stage 1 actions
+
+- [ ] Fetch and review full base/head versions for each of the 16 overlapping paths; inspect imports, signatures, schema changes and call sites, not just patch text.
+- [ ] Resolve the 6 PR #2/#5 overlaps with explicit behavior-level decisions and tests.
+- [ ] Resolve the 12 PR #3/#5 overlaps; add Android UI-only files to the candidate without dropping existing web/trading behavior.
+- [ ] Build Android debug and release variants after the final merged source is assembled; confirm signing and install on a real device.
+- [ ] Run full web CI and targeted phone-control, trading lifecycle, exchange adapter and shared-watchlist tests on the exact reconciliation head.
+- [ ] Only after a reviewed candidate exists, refresh PR mergeability and request explicit approval before merge/deploy.
+
+No branch was merged, rebased, cherry-picked or deployed as part of this audit. No Testnet or LIVE order was sent.
