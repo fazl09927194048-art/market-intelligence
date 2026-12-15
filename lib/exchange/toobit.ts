@@ -1,0 +1,243 @@
+import crypto from 'node:crypto';
+import type { ExchangeAdapter, ExchangeCredentials, ExchangePermissions } from './types';
+
+const BASE_URL = 'https://api.toobit.com';
+const RECV_WINDOW = 5000;
+type Method = 'GET' | 'POST' | 'DELETE';
+
+function assertFutures(c: ExchangeCredentials) {
+  if (c.accountType !== 'FUTURES') throw new Error('Toobit adapter supports USDT-M Futures accounts only.');
+  if (c.environment !== 'LIVE') throw new Error('Toobit API adapter is configured for LIVE read-only endpoints only; Testnet is not supported.');
+  if (!c.apiKey || !c.apiSecret) throw new Error('Toobit API credentials are missing.');
+}
+function encodeParams(params: Record<string, unknown>) {
+  return Object.entries(params).filter(([, value]) => value !== undefined && value !== null)
+    .map(([key, value]) => encodeURIComponent(key) + '=' + encodeURIComponent(String(value))).join('&');
+}
+async function request(c: ExchangeCredentials, path: string, method: Method, params: Record<string, unknown> = {}, signed = false) {
+  if (signed) assertFutures(c);
+  const payload: Record<string, unknown> = { ...params };
+  if (signed) { payload.timestamp = Date.now(); payload.recvWindow = RECV_WINDOW; }
+  const unsignedQuery = encodeParams(payload);
+  const signature = signed ? crypto.createHmac('sha256', c.apiSecret).update(unsignedQuery).digest('hex') : '';
+  const finalParams = signed ? unsignedQuery + '&signature=' + signature : unsignedQuery;
+  const url = BASE_URL + path + (method === 'GET' || method === 'DELETE' ? (finalParams ? '?' + finalParams : '') : '');
+  const init: RequestInit = {
+    method,
+    headers: { 'X-BB-APIKEY': c.apiKey, ...(method === 'POST' ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
+    cache: 'no-store',
+    signal: AbortSignal.timeout(12000),
+  };
+  if (method === 'POST') init.body = finalParams;
+  const response = await fetch(url, init);
+  const raw = await response.text();
+  let data: any;
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { raw }; }
+  if (!response.ok || (data?.code !== undefined && Number(data.code) !== 200)) {
+    const message = typeof data?.msg === 'string' ? data.msg : typeof data?.message === 'string' ? data.message : 'HTTP ' + response.status;
+    throw new Error('TOOBIT_' + String(data?.code || response.status) + ': ' + message);
+  }
+  return data;
+}
+function dataOf(value: any): any { return value && typeof value === 'object' && 'data' in value ? value.data : value; }
+export function toobitContractSymbol(input: string) {
+  const symbol = String(input || '').trim().toUpperCase();
+  if (/^[A-Z0-9]+-SWAP-USDT$/.test(symbol)) return symbol;
+  if (/^[A-Z0-9]+USDT$/.test(symbol)) return symbol.slice(0, -4) + '-SWAP-USDT';
+  throw new Error('Invalid Toobit USDT-M Futures symbol. Use BTCUSDT or BTC-SWAP-USDT format.');
+}
+export function normalizeToobitSymbol(input: unknown) {
+  const symbol = String(input || '').trim().toUpperCase();
+  return symbol.replace(/-SWAP-/g, '');
+}
+function normalizeOrder(row: any) {
+  const rawSide = String(row?.side || '').toUpperCase();
+  const side = rawSide.startsWith('BUY') ? 'BUY' : rawSide.startsWith('SELL') ? 'SELL' : rawSide;
+  const positionSide = rawSide.endsWith('_OPEN') || rawSide.endsWith('_CLOSE')
+    ? (rawSide.startsWith('BUY') ? 'LONG' : 'SHORT')
+    : String(row?.positionSide || '').toUpperCase();
+  const status = String(row?.status || '').toUpperCase();
+  return {
+    ...row,
+    symbol: normalizeToobitSymbol(row?.symbol),
+    side,
+    positionSide: positionSide || undefined,
+    reduceOnly: rawSide.endsWith('_CLOSE') || row?.reduceOnly === true,
+    status: status === 'ORDER_NEW' ? 'NEW' : status === 'ORDER_CANCELED' ? 'CANCELED' : status,
+    origQty: row?.origQty ?? row?.quantity,
+    executedQty: row?.executedQty ?? row?.executeQty ?? '0',
+    avgPrice: row?.avgPrice ?? '0',
+    clientOrderId: row?.clientOrderId ?? row?.newClientOrderId,
+  };
+}
+function normalizePosition(row: any) {
+  const direction = String(row?.side || '').toUpperCase();
+  const quantity = Number(row?.position);
+  const signed = Number.isFinite(quantity) ? Math.abs(quantity) * (direction === 'SHORT' ? -1 : 1) : NaN;
+  return {
+    ...row,
+    symbol: normalizeToobitSymbol(row?.symbol),
+    positionAmt: signed,
+    positionSide: direction === 'LONG' || direction === 'SHORT' ? direction : undefined,
+    entryPrice: row?.avgPrice,
+    markPrice: row?.markPrice ?? row?.lastPrice,
+    unRealizedProfit: row?.unrealizedPnL,
+    raw: row,
+  };
+}
+function arrayData(value: any): any[] {
+  const result = dataOf(value);
+  return Array.isArray(result) ? result : [];
+}
+
+const adapter: ExchangeAdapter = {
+  name: 'toobit',
+  async connect(c) { const result = await this.testConnection(c); if (!result.ok) throw new Error(result.message); },
+  async testConnection(c) {
+    try {
+      assertFutures(c);
+      await request(c, '/api/v1/time', 'GET');
+      await request(c, '/api/v1/futures/balance', 'GET', { category: 'USDT' }, true);
+      const permissions: ExchangePermissions = {
+        marketData: true,
+        accountRead: true,
+        trading: false,
+        withdrawals: false,
+        raw: { accountType: 'FUTURES', category: 'USDT', tradingPermissionVerified: false, executionEnabled: false, reason: 'Contract sizing, exchange-native protection and lifecycle certification are not complete.' },
+      };
+      return { ok: true, message: 'Toobit USDT-M Futures read-only connection verified. Live order execution remains disabled.', permissions };
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : 'Toobit connection failed.' };
+    }
+  },
+  async getAccount(c) {
+    assertFutures(c);
+    const [balance, positions] = await Promise.all([this.getBalance(c), this.getPositions(c)]);
+    return { exchange: 'toobit', accountType: 'FUTURES', category: 'USDT', balance, positions };
+  },
+  async getBalance(c) {
+    assertFutures(c);
+    return dataOf(await request(c, '/api/v1/futures/balance', 'GET', { category: 'USDT' }, true));
+  },
+  async getMarkets(c) {
+    assertFutures(c);
+    const raw = dataOf(await request(c, '/api/v1/exchangeInfo', 'GET'));
+    const contracts = Array.isArray(raw?.contracts) ? raw.contracts : [];
+    return {
+      ...raw,
+      symbols: contracts.filter((item: any) => String(item?.symbol || '').includes('-SWAP-')).map((item: any) => ({
+        ...item,
+        contractSymbol: item.symbol,
+        symbol: normalizeToobitSymbol(item.symbol),
+        quoteAsset: item.quoteAsset || 'USDT',
+        contractMultiplier: item.contractMultiplier,
+        marketType: 'USDT_M_PERPETUAL',
+        // Keep native contract filters unchanged. Missing MARKET_LOT_SIZE or a zero
+        // minimum notional must remain missing/invalid and therefore fail preflight.
+      })),
+    };
+  },
+  async getTicker(c, symbol) {
+    assertFutures(c);
+    const contract = toobitContractSymbol(symbol);
+    const rows = arrayData(await request(c, '/quote/v1/contract/ticker/24hr', 'GET', { symbol: contract }));
+    const row = rows.find((item: any) => String(item?.s || item?.symbol || '').toUpperCase() === contract) || rows[0];
+    if (!row) return null;
+    const last = row.c ?? row.lastPrice ?? row.price;
+    return { ...row, symbol: normalizeToobitSymbol(contract), lastPrice: last, price: last, bidPrice: row.b, askPrice: row.a, closeTime: row.t };
+  },
+  async getOrderBook(c, symbol, limit = 100) {
+    assertFutures(c);
+    const data = dataOf(await request(c, '/quote/v1/depth', 'GET', {
+      symbol: toobitContractSymbol(symbol), limit: Math.min(1000, Math.max(5, Math.floor(limit))),
+    }));
+    return { ...data, symbol: normalizeToobitSymbol(symbol), bids: data?.bids ?? data?.b ?? [], asks: data?.asks ?? data?.a ?? [], lastUpdateId: data?.lastUpdateId ?? data?.t };
+  },
+  async getOpenOrders(c, symbol) {
+    assertFutures(c);
+    const rows = arrayData(await request(c, '/api/v2/futures/open-orders', 'GET', {
+      ...(symbol ? { symbol: toobitContractSymbol(symbol) } : {}), category: 'USDT', limit: 1000,
+    }, true));
+    return rows.map(normalizeOrder);
+  },
+  async getOrderHistory(c, symbol, limit = 50) {
+    assertFutures(c);
+    const rows = arrayData(await request(c, '/api/v2/futures/history-orders', 'GET', {
+      ...(symbol ? { symbol: toobitContractSymbol(symbol) } : {}), category: 'USDT', limit: Math.min(1000, Math.max(1, Math.floor(limit))),
+    }, true));
+    return rows.map(normalizeOrder);
+  },
+  async getPositions(c) {
+    assertFutures(c);
+    const rows = arrayData(await request(c, '/api/v1/futures/positions', 'GET', { category: 'USDT' }, true));
+    return { accountType: 'FUTURES', exchange: 'toobit', positions: rows.map(normalizePosition) };
+  },
+  async getPositionMode(_c) {
+    // The shared interface models Binance's dualSidePosition flag. Toobit exposes
+    // different position semantics; never misreport those as Binance one-way mode.
+    throw new Error('Toobit position mode is not represented by the shared Binance dualSidePosition contract; live execution is blocked pending a native position-mode contract.');
+  },
+  async createOrder(_c, _input) {
+    throw new Error('TOOBIT_LIVE_EXECUTION_DISABLED: contract-multiplier sizing, precision/step validation, native SL/TP coverage and lifecycle reconciliation must pass certification before order submission is enabled.');
+  },
+  async cancelOrder(c, _symbol, orderId, clientOrderId) {
+    assertFutures(c);
+    if (!orderId && !clientOrderId) throw new Error('orderId or clientOrderId is required.');
+    return dataOf(await request(c, '/api/v2/futures/order', 'DELETE', {
+      ...(orderId ? { orderId } : { origClientOrderId: clientOrderId }), category: 'USDT',
+    }, true));
+  },
+  async getOrderStatus(c, _symbol, orderId, clientOrderId) {
+    assertFutures(c);
+    if (!orderId && !clientOrderId) throw new Error('orderId or clientOrderId is required.');
+    const data = dataOf(await request(c, '/api/v2/futures/order', 'GET', {
+      ...(orderId ? { orderId } : { origClientOrderId: clientOrderId }), category: 'USDT',
+    }, true));
+    return normalizeOrder(data);
+  },
+  async getOrderTrades(c, symbol, orderId) {
+    assertFutures(c);
+    if (!orderId) throw new Error('orderId is required for Toobit fill reconciliation.');
+    const contract = toobitContractSymbol(symbol);
+    const rows: any[] = [];
+    const seen = new Set<string>();
+    const blockers: string[] = [];
+    const pageLimit = 1000;
+    const maxPages = 20;
+    let cursor: string | undefined;
+    let complete = false;
+    for (let page = 0; page < maxPages; page++) {
+      const response = await request(c, '/api/v2/futures/user-trades', 'GET', {
+        symbol: contract, category: 'USDT', limit: pageLimit, ...(cursor ? { fromId: cursor } : {}),
+      }, true);
+      const batch = arrayData(response);
+      if (batch.length > pageLimit) { blockers.push('Toobit returned more rows than the requested page limit.'); break; }
+      if (batch.length === 0) { complete = true; break; }
+      let previous: bigint | null = null;
+      let minId: bigint | null = null;
+      for (const raw of batch) {
+        const idText = String(raw?.id ?? '').trim();
+        if (!/^\d+$/.test(idText)) { blockers.push('Toobit trade row has a missing or invalid 64-bit trade id.'); continue; }
+        const id = BigInt(idText);
+        if (seen.has(idText)) { blockers.push('Toobit fill pagination returned a duplicate trade id.'); continue; }
+        if (previous !== null && id >= previous) blockers.push('Toobit trade IDs are not strictly descending within a page.');
+        previous = id;
+        if (minId === null || id < minId) minId = id;
+        seen.add(idText);
+        if (String(raw?.orderId ?? '') === String(orderId)) {
+          rows.push({ ...raw, id: idText, orderId: String(raw.orderId), qty: raw.qty, commission: raw.commission, commissionAsset: raw.commissionAsset, realizedPnl: raw.realizedPnl });
+        }
+      }
+      if (blockers.length) break;
+      if (batch.length < pageLimit) { complete = true; break; }
+      if (minId === null) { blockers.push('Toobit fill page did not provide a usable pagination cursor.'); break; }
+      const nextCursor = minId.toString();
+      if (nextCursor === cursor) { blockers.push('Toobit fill pagination cursor did not advance.'); break; }
+      cursor = nextCursor;
+    }
+    if (!complete && blockers.length === 0) blockers.push('Toobit fill history reached the 20-page safety cap; completeness is unverified.');
+    return { rows, complete, blockers, pagesScanned: cursor ? Math.min(maxPages, Math.ceil(seen.size / pageLimit)) : (seen.size ? 1 : 0), source: 'TOOBIT_V2_USER_TRADES' };
+  },
+};
+
+export default adapter;
