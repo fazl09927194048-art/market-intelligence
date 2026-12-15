@@ -99,7 +99,7 @@ export async function GET(request: NextRequest) {
         try {
           const value = await exchangeManager.status(exchange.record.name, exchange.credentials, symbol, undefined, id);
           return { requestedClientOrderId: id, order: safeOrderView(value), lookup: 'FOUND' as const };
-        } catch {
+        } catch (error) {
           return { requestedClientOrderId: id, order: null, lookup: classifyOrderLookupError(error) };
         }
       }));
