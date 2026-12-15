@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { assessTestnetReconciliation } from '../lib/exchange/testnet-reconciliation';
+import { classifyBinanceOrderLookupError } from '../lib/exchange/order-lookup';
 
 const ids = { entry: 'ENTRY-1', stop: 'STOP-1', takeProfit: 'TP-1' };
 function base(overrides: Record<string, unknown> = {}) {
@@ -128,4 +129,11 @@ test('keeps transient exchange lookup failures unresolved', () => {
   }));
   assert.equal(result.conclusive, false);
   assert.equal(result.state, 'RECONCILIATION_REQUIRED');
+});
+
+test('classifies Binance order-not-found separately from ambiguous transport failures', () => {
+  assert.equal(classifyBinanceOrderLookupError(new Error('BINANCE_-2013: Order does not exist.')), 'NOT_FOUND');
+  assert.equal(classifyBinanceOrderLookupError(new Error('BINANCE_429: Too many requests')), 'UNAVAILABLE');
+  assert.equal(classifyBinanceOrderLookupError(new Error('The operation was aborted')), 'UNAVAILABLE');
+  assert.equal(classifyBinanceOrderLookupError('unexpected response'), 'UNAVAILABLE');
 });
