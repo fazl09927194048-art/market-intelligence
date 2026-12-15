@@ -27,6 +27,8 @@ import { analyzeDerivativesPressure, type DerivativesPressureReport } from '@/li
 import { loadStoredHistoricalFuturesOpenInterest } from '@/lib/historical-futures-open-interest';
 import { buildChartContextCacheKey } from '@/lib/dro-cycle-cache-identity';
 import { createBoundedScheduler } from '@/lib/dro-analysis-scheduler';
+import { loadStoredFuturesDepthBook } from '@/lib/dro-futures-depth-store';
+import { applySynchronizedFuturesDepth } from '@/lib/market-advanced';
 
 type Story = { title: string; source: string; publishedAt: string; url: string; category: string };
 const FEEDS = [
@@ -117,9 +119,24 @@ async function loadStrategyOpenInterestChange(symbol:string,interval:string,now=
 }
 async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:ChartContext,chartVision?:ChartVisionContext|null){
   await initializePersistentMemory();
-  const [market, advanced, news, multiTimeFrame] = await Promise.all([getMarkets(), getAdvancedMarketData(safeSymbol, safeInterval, 200), loadNews(), analyzeMultiTimeframe(safeSymbol, safeInterval)]);
+  let [market, advanced, news, multiTimeFrame] = await Promise.all([getMarkets(), getAdvancedMarketData(safeSymbol, safeInterval, 200), loadNews(), analyzeMultiTimeframe(safeSymbol, safeInterval)]);
+  let futuresDepthEvidence: Awaited<ReturnType<typeof loadStoredFuturesDepthBook>> | null = null;
+  const depthAllowlist = (process.env.DRO_FUTURES_DEPTH_SYMBOLS || 'BTCUSDT,ETHUSDT')
+    .split(',').map(value => value.trim().toUpperCase()).filter(Boolean);
+  if (depthAllowlist.includes(safeSymbol.toUpperCase())) {
+    try {
+      futuresDepthEvidence = await loadStoredFuturesDepthBook({ symbol: safeSymbol });
+      if (futuresDepthEvidence.healthy) {
+        advanced = applySynchronizedFuturesDepth(advanced, futuresDepthEvidence);
+      }
+    } catch {
+      futuresDepthEvidence = null;
+    }
+  }
+  // Futures is the primary execution venue. Never silently substitute Spot depth
+  // into Futures technicals; Spot remains a separately labelled reference feed.
   const candles = advanced.futures.candles.length >= 20 ? advanced.futures.candles : advanced.spot.candles;
-  const activeOrderBook = advanced.futures.orderBook.bids.length && advanced.futures.orderBook.asks.length ? advanced.futures.orderBook : advanced.spot.orderBook;
+  const activeOrderBook = advanced.futures.orderBook;
   const technical = analyzeTechnical(candles, activeOrderBook.bids, activeOrderBook.asks);
   const chartPatterns = analyzeChartPatterns(candles);
   const signal = applyChartVision(buildSignal(advanced, technical), chartVision);
@@ -147,7 +164,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
       collector: { connected: false, lastHeartbeatAt: -1, lastEventAt: null, queueDepth: 20_000, receivedEvents: 0 },
     });
   }
-  const evidencePacket = buildMarketEvidencePacket({data:advanced,technical,news:assetNews,scenarios,symbol:safeSymbol,timeframe:safeInterval,derivativesPressure:derivativesPressureSnapshot});
+  const evidencePacket = buildMarketEvidencePacket({data:advanced,technical,news:assetNews,scenarios,symbol:safeSymbol,timeframe:safeInterval,derivativesPressure:derivativesPressureSnapshot,futuresDepth:futuresDepthEvidence});
   const analystReadiness=applyAnalystEvidenceContracts(rawAnalysts,evidencePacket);
   const analysts=analystReadiness.opinions;
   const eligibleAnalysts=analystReadiness.eligible;
@@ -175,6 +192,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
     {id:'news',ok:newsImpact.sourceCount>=2 || newsImpact.level==='NONE',penalty:5,reason:'limited news coverage'},
     {id:'timeframe',ok:!multiTimeFrame.conflict,penalty:8,reason:'timeframe conflict detected'},
     {id:'event',ok:eventReaction.level!=='CRITICAL',penalty:15,reason:'critical event reaction'},
+    {id:'futures-depth',ok:futuresDepthEvidence?.healthy===true,penalty:5,reason:'live Futures depth stream is missing or stale'},
   ];
   const qualityPenalty=Math.min(55,qualityFactors.filter(x=>!x.ok).reduce((s,x)=>s+x.penalty,0));
   const confidenceBeforeGate=consensus.confidence;
