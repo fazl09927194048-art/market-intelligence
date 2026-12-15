@@ -1,7 +1,7 @@
 import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {convertFillsToQuoteFees,splitTradingSymbol} from '@/lib/trade-fees';
-import {normalizeRemoteStatus,lifecycleState,validTransition} from '@/lib/exchange/lifecycle-state';
+import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity} from '@/lib/exchange/lifecycle-state';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
 export type LifecycleSync={checked:number;updated:number;events:number;open:number;terminal:number;errors:string[];checkedAt:string};
@@ -28,7 +28,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
  const params:any[]=[userId,exchangeId];
  let where='o.user_id=$1 AND o.exchange_id=$2';
  if(symbol){params.push(symbol.toUpperCase());where+=' AND o.symbol=$3';}
- const rows=await db().query(`SELECT o.id,o.symbol,o.client_order_id,o.exchange_order_id,o.status,o.quantity,o.raw AS order_raw,t.id AS trade_id,t.state AS trade_state,t.filled_quantity,t.remaining_quantity,t.parent_trade_id FROM orders o LEFT JOIN trades t ON t.order_id=o.id WHERE ${where} ORDER BY CASE WHEN UPPER(o.status) IN ('NEW','PENDING_NEW','ACKNOWLEDGED','PARTIALLY_FILLED','SUBMITTING','UNKNOWN','RECONCILIATION_REQUIRED') THEN 0 ELSE 1 END ASC,o.updated_at ASC LIMIT 500`,params);
+ const rows=await db().query(`SELECT o.id,o.symbol,o.client_order_id,o.exchange_order_id,o.status,o.quantity,o.raw AS order_raw,t.id AS trade_id,t.state AS trade_state,t.filled_quantity,t.remaining_quantity,t.closed_quantity,t.parent_trade_id FROM orders o LEFT JOIN trades t ON t.order_id=o.id WHERE ${where} ORDER BY CASE WHEN UPPER(o.status) IN ('NEW','PENDING_NEW','ACKNOWLEDGED','PARTIALLY_FILLED','SUBMITTING','UNKNOWN','RECONCILIATION_REQUIRED') THEN 0 ELSE 1 END ASC,o.updated_at ASC LIMIT 500`,params);
  let updated=0,events=0,open=0,terminal=0; const errors:string[]=[];
  for(const row of rows.rows){
   try{
@@ -92,7 +92,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
     if(!validTransition(tradeState,nextTrade)) nextTrade='RECONCILIATION_REQUIRED';
     const avg=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
     const last=num(remote?.lastFillPrice??remote?.price);
-    const remaining=Math.max(0,requested-executed);
+    const remaining=remainingPositionQuantity(Boolean(row.parent_trade_id),requested,executed,num(row.closed_quantity)??0);
     await db().query(`UPDATE trades SET state=$1,filled_quantity=$2,remaining_quantity=$3,average_fill_price=COALESCE($4,average_fill_price),last_fill_price=COALESCE($5,last_fill_price),submitted_at=COALESCE(submitted_at,created_at),first_fill_at=CASE WHEN $2>0 AND first_fill_at IS NULL THEN now() ELSE first_fill_at END,filled_at=CASE WHEN $1='FILLED' THEN COALESCE(filled_at,now()) ELSE filled_at END,updated_at=now() WHERE id=$6`,[nextTrade,executed,remaining,avg,last,row.trade_id]);
     if(nextTrade==='CLOSED') await db().query("UPDATE trades SET closed_at=COALESCE(closed_at,now()),updated_at=now() WHERE id=$1",[row.trade_id]);
     if(nextTrade!==tradeState){
