@@ -35,6 +35,8 @@ export async function POST(request:Request){
       await sendEmail(user.email,code,user.name);
     } else {
       if(!user.phone) return NextResponse.json({ok:false,error:'برای این حساب شماره تلفن ثبت نشده است'},{status:400});
+      // Reserve the per-account cooldown before contacting Twilio, including concurrent sends.
+      await createVerificationCode(user.id,'phone');
       await sendPhone(user.phone);
     }
     return NextResponse.json({ok:true,channel});
