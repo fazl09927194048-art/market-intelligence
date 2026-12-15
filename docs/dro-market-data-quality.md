@@ -34,9 +34,9 @@ The derivatives service reads persisted OI, funding, liquidation, collector hear
 
 - Evidence records expose `processingDelayMs`, calculated from the evidence batch's local `fetchedAt` receipt timestamp to the analysis packet's creation time. For Binance candles and recent trades this is a batch-completion-to-analysis measure, not a per-endpoint socket latency measurement; it must not be presented as exchange-to-engine latency.
 - An invalid or missing market-batch receipt timestamp is preserved as invalid evidence. Analysis time is never substituted as a fabricated receipt time.
-- The USD-M Futures depth synchronizer is currently a pure, testable state machine. It requires a bridging diff event after the REST snapshot, enforces `pu` continuity, and invalidates the local book on sequence gaps, crossed books, malformed events, buffer overflow, or stale receipt time.
-- The depth synchronizer is not yet attached to a long-running WebSocket collector. Until a persistent worker is deployed and its heartbeat/sequence health is observed, REST depth remains a snapshot and must not be described as a synchronized live order book.
-- `checkFreshness(nowMs, maxAgeMs)` defaults to a 5-second budget and clears the book when the last local receipt is too old or in the future. Callers must run this guard on a timer in the eventual long-lived worker; merely constructing the synchronizer does not run a background timer.
+- The USD-M Futures depth synchronizer is attached to the `scripts/dro-futures-depth-collector.ts` WebSocket worker. It requires a bridging diff event after the REST snapshot, enforces `pu` continuity, and invalidates the local book on sequence gaps, crossed books, malformed events, buffer overflow, or stale receipt time.
+- The collector runs a one-second freshness guard and publishes authenticated health heartbeats every six seconds. The worker code is present and CI-tested, but it is not deployed or running in Render; until an operator verifies live heartbeat and sequence health, production must not be described as receiving synchronized live depth.
+- `checkFreshness(nowMs, maxAgeMs)` defaults to a 5-second budget and clears the book when the last local receipt is too old or in the future.
 
 
 ## USD-M Futures depth stream worker
@@ -48,8 +48,8 @@ The derivatives service reads persisted OI, funding, liquidation, collector hear
 - The worker subscribes to Binance USD-M `@depth@100ms` combined streams, buffers updates while requesting a 1,000-level REST snapshot, and applies the sequence-aware synchronizer. Any sequence gap, malformed event, crossed book, stale stream, or snapshot failure closes the connection and restarts bootstrap from a fresh snapshot.
 - Every 6 seconds it posts an HMAC-signed heartbeat. The server validates symbol allowlists, sequence status, receipt freshness, ordered top-of-book levels and non-crossed spread, then persists only the latest top 100 levels per side in `dro_futures_depth_books`.
 - A `recovery_required` status is persisted with empty levels and null sequence/receipt values. The API must never reinterpret this as a healthy or empty market.
-- The API endpoint is `POST /api/market/depth/ingest`; it requires the learning-write token, HMAC signature and `DATABASE_URL`. The authenticated read-only `GET /api/market/depth/ingest?symbol=BTCUSDT` reports persisted freshness and sequence health. Both endpoints are diagnostic persistence only and do not create orders or yet feed the live analysis router.
-- The worker is code-complete for CI validation but is not provisioned or running in Render. Production use requires an operator-created Background Worker, Node 22 runtime, private secrets and database connectivity. Do not add a Render worker or incur plan charges without explicit approval.
+- The API endpoint is `POST /api/market/depth/ingest`; it requires the learning-write token, HMAC signature and `DATABASE_URL`. The authenticated read-only `GET /api/market/depth/ingest?symbol=BTCUSDT` reports persisted freshness and sequence health. The analysis cycle consumes only healthy, fresh, synchronized books; neither endpoint creates or authorizes orders.
+- The worker is code-complete for CI validation but is not provisioned or running in Render. Production use requires an operator-created Background Worker, Node 22 runtime, private secrets and database connectivity. This repository change does not provision infrastructure, create charges or alter the production service.
 
 
 ### Futures depth consumption in analysis
@@ -60,4 +60,4 @@ The derivatives service reads persisted OI, funding, liquidation, collector hear
 - A separate `futures.orderbook` evidence record is emitted with the local receipt timestamp, sequence ID, top-of-book and aggregate displayed notional. Its evidence freshness budget is 5 seconds. The timestamp is local receipt time, not an exchange event timestamp.
 - Missing, stale, disconnected or recovering depth receives no valid depth evidence and applies a small analysis-quality penalty. It never becomes a neutral or healthy book.
 - Futures technical calculations now use Futures candles only. Spot candles and Spot order books are not substituted into Futures technical inputs. Spot remains an explicitly separate reference source.
-- This is analysis-only integration. It does not create, authorize or execute exchange orders. Since the Worker is not running on Render yet, persisted live depth may be absent and this path remains fail-closed.
+- This is analysis-only integration. It does not create, authorize or execute exchange orders. Since the Worker is not running on Render yet, persisted live depth may be absent and this path remains fail-closed. Database-loaded levels are revalidated for finite positive quantities, ordering and non-crossed spread; stale or malformed persisted rows are excluded. Heartbeats older than the currently persisted heartbeat are rejected rather than falsely reported as saved.
