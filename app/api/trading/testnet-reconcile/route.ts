@@ -41,7 +41,7 @@ function safeOrderView(value: unknown) {
     type: row.type === undefined ? null : String(row.type).toUpperCase(),
     positionSide: row.positionSide === undefined ? null : String(row.positionSide).toUpperCase(),
     closePosition: row.closePosition === undefined ? null : String(row.closePosition).toLowerCase() === 'true',
-    stopPrice: row.stopPrice === undefined ? null : String(row.stopPrice),
+    stopPrice: row.stopPrice === undefined ? null : String(row.stopPrice),\n    workingType: row.workingType === undefined ? null : String(row.workingType).toUpperCase(),
   };
 }
 
@@ -149,7 +149,7 @@ export async function GET(request: NextRequest) {
       }
       const assessment = assessTestnetReconciliation({
         intent: command.intent,
-        clientOrderIds: { entry: String(ids.entry ?? ''), stop: String(ids.stop ?? ''), takeProfit: String(ids.takeProfit ?? '') },
+        clientOrderIds: { entry: String(ids.entry ?? ''), stop: String(ids.stop ?? ''), takeProfit: String(ids.takeProfit ?? '') },\n        expectedProtectionPrices: { stop: Number(payload.stopPrice), takeProfit: Number(payload.takeProfitPrice) },
         observations,
         openOrders,
         openOrdersAvailable,
