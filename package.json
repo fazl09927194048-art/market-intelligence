@@ -8,7 +8,8 @@
     "start": "next start -p $PORT",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
-    "collector:liquidations": "tsx scripts/dro-liquidation-collector.ts"
+    "collector:liquidations": "tsx scripts/dro-liquidation-collector.ts",
+    "benchmark:strategies": "tsx scripts/benchmark-strategy-variants.ts"
   },
   "dependencies": {
     "next": "15.5.29",
