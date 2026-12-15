@@ -4,7 +4,7 @@ import { getExchange, ensureExchangeSchema, db } from '@/lib/exchange/db';
 import { exchangeManager } from '@/lib/exchange/manager';
 import { consumeRateLimit } from '@/lib/request-guard';
 import { assessTestnetReconciliation } from '@/lib/exchange/testnet-reconciliation';
-import { aggregateBinanceFills } from '@/lib/exchange/fill-accounting';
+import { aggregateBinanceFills, matchesBinanceOrderExecution } from '@/lib/exchange/fill-accounting';
 import { classifyBinanceOrderLookupError } from '@/lib/exchange/order-lookup';
 
 export const dynamic = 'force-dynamic';
@@ -156,6 +156,15 @@ export async function GET(request: NextRequest) {
         position,
         positionsAvailable,
       });
+      const executionAccountingRequired = Number(executionObservation?.order?.executedQty ?? 0) > 0;
+      const executionAccountingReconciled = !executionAccountingRequired ||
+        (executionAccounting !== null && matchesBinanceOrderExecution(
+          executionAccounting,
+          Number(executionObservation?.order?.executedQty),
+          Number(executionObservation?.order?.avgPrice),
+        ));
+      const conclusive = assessment.conclusive && executionAccountingReconciled;
+      const reconciliationState = conclusive ? assessment.state : 'RECONCILIATION_REQUIRED';
       reports.push({
         commandId: command.id, intent: command.intent, localState: command.status, symbol,
         exchangeEnvironment: 'TESTNET', orders: observations,
@@ -163,7 +172,8 @@ export async function GET(request: NextRequest) {
         protections: assessment.protections,
         position: positionsAvailable ? assessment.position : null,
         entryFill: assessment.entryFill, executionAccounting,
-        state: assessment.state, conclusive: assessment.conclusive, foundOrderLookups: foundOrders.length,
+        executionAccountingRequired, executionAccountingReconciled,
+        state: reconciliationState, conclusive, foundOrderLookups: foundOrders.length,
         note: 'Read-only inspection only. No order was submitted, canceled, or modified; local command state was not changed.',
       });
     }
