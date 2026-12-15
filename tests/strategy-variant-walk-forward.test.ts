@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DRO_STRATEGY_LIBRARY_SIZE } from '../lib/dro-cognitive-core/strategy-library';
-import { rankVariantFamilyLeaders, runStrategyVariantWalkForward, type VariantCandle, type VariantWalkForwardRow } from '../lib/dro-cognitive-core/strategy-variant-walk-forward';
+import { rankVariantFamilyLeaders, runStrategyVariantMultiWindowResearch, runStrategyVariantWalkForward, type VariantCandle, type VariantWalkForwardRow } from '../lib/dro-cognitive-core/strategy-variant-walk-forward';
 
 function risingCandles(count = 900): VariantCandle[] {
   const rows: VariantCandle[] = [];
@@ -157,6 +157,46 @@ test('archived funding mark-price cash flows change simulated net returns', () =
   const baselineTrade = trend.trades.find(trade => trade.exitAt === fundingEvents[0].fundingTime)!;
   const fundedTrade = fundedTrend.trades.find(trade => trade.exitAt === fundingEvents[0].fundingTime)!;
   assert.ok(fundedTrade.netReturnPct < baselineTrade.netReturnPct);
+});
+
+test('multi-window research uses disjoint immutable windows and validation-only family aggregation', () => {
+  const candles = risingCandles(1200);
+  const report = runStrategyVariantMultiWindowResearch({
+    candles,
+    config: {
+      ...config,
+      fundingCoverage: [{ startTime: 0, endTime: 1200 * 60_000 }],
+    },
+    now: 2_000_000_000_000,
+    windowSizeCandles: 600,
+    maximumWindows: 2,
+    minimumQualifiedWindows: 2,
+  });
+
+  assert.equal(report.version, 'dro-multi-window-walk-forward-v1');
+  assert.equal(report.policy.windowCount, 2);
+  assert.equal(report.policy.windowsAreDisjoint, true);
+  assert.equal(report.policy.aggregationUsesValidationOnly, true);
+  assert.equal(report.policy.testSetReportingOnly, true);
+  assert.equal(report.policy.selected, null);
+  assert.equal(report.windows.length, 2);
+  assert.ok(report.windows[0].endTime < report.windows[1].startTime,
+    'window candle ranges must not overlap');
+  assert.notEqual(report.windows[0].datasetFingerprint, report.windows[1].datasetFingerprint);
+  assert.notEqual(report.windows[0].splitId, report.windows[1].splitId);
+  assert.ok(report.windows.every(window => window.report.selected === null));
+  assert.ok(report.robustFamilies.every(family => family.qualifiedWindows >= 2));
+  assert.ok(report.warnings.some(warning => warning.includes('not statistically independent')));
+});
+
+test('multi-window research rejects insufficient history and unsafe policy values', () => {
+  assert.throws(() => runStrategyVariantMultiWindowResearch({
+    candles: risingCandles(900), config, now: 2_000_000_000_000, windowSizeCandles: 600,
+  }), /two complete, disjoint/);
+  assert.throws(() => runStrategyVariantMultiWindowResearch({
+    candles: risingCandles(1200), config, now: 2_000_000_000_000,
+    windowSizeCandles: 600, maximumWindows: 2, minimumQualifiedWindows: 3,
+  }), /policy is invalid/);
 });
 
 test('timeframe mismatch is rejected even when OHLCV candles are otherwise contiguous',()=>{
