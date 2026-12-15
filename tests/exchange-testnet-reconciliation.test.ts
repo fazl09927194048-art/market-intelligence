@@ -50,7 +50,7 @@ test('does not count protection with wrong side or without closePosition', () =>
 
 test('keeps unavailable order lookups unresolved even when other snapshots look healthy', () => {
   const result = assessTestnetReconciliation(base({
-    observations: [{ requestedClientOrderId: ids.entry, order: null, lookup: 'UNAVAILABLE_OR_NOT_FOUND' as const }],
+    observations: [{ requestedClientOrderId: ids.entry, order: null, lookup: 'UNAVAILABLE' as const }],
   }));
   assert.equal(result.conclusive, false);
   assert.equal(result.state, 'RECONCILIATION_REQUIRED');
@@ -112,4 +112,20 @@ test('does not flag a short position as direction-mismatched during a BUY reduce
   assert.equal(result.conclusive, true);
   assert.equal(result.position.directionMatchesEntry, true);
   assert.notEqual(result.state, 'POSITION_SIDE_MISMATCH');
+});
+
+test('keeps a definitive not-found lookup unresolved and never treats it as a safe retry signal', () => {
+  const result = assessTestnetReconciliation(base({
+    observations: [{ requestedClientOrderId: ids.entry, order: null, lookup: 'NOT_FOUND' as const }],
+  }));
+  assert.equal(result.conclusive, false);
+  assert.equal(result.state, 'RECONCILIATION_REQUIRED');
+});
+
+test('keeps transient exchange lookup failures unresolved', () => {
+  const result = assessTestnetReconciliation(base({
+    observations: [{ requestedClientOrderId: ids.entry, order: null, lookup: 'UNAVAILABLE' as const }],
+  }));
+  assert.equal(result.conclusive, false);
+  assert.equal(result.state, 'RECONCILIATION_REQUIRED');
 });
