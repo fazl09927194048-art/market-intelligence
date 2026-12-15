@@ -75,8 +75,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Read-only Testnet preflight failed; no order was submitted.', preflight, liveOrdersCreated: false }, { status: 409 });
     }
 
-    const account = await exchangeManager.account(exchange.record.name, exchange.credentials);
-    const positionMode = account?.dualSidePosition === false ? 'ONE_WAY' : 'HEDGE';
+    const modeResponse = await exchangeManager.positionMode(exchange.record.name, exchange.credentials);
+    const positionMode = modeResponse?.dualSidePosition === false ? 'ONE_WAY' : 'HEDGE';
     if (positionMode !== 'ONE_WAY') {
       return NextResponse.json({ ok: false, error: 'Testnet harness requires verified ONE_WAY position mode; no order was submitted.', liveOrdersCreated: false }, { status: 409 });
     }
