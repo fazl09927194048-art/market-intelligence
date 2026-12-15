@@ -146,3 +146,10 @@ A major website update is ready only when:
 5. Trading remains safely gated; Testnet validation is complete before any live-trading approval.
 6. Render deployment is verified against the intended commit, with health/log checks and rollback plan.
 7. User explicitly approves production deployment. Live trading and paid infrastructure require separate approval.
+
+### Follow-up implementation notes — 2026-12-15
+
+- Settings no longer presents the unconnected market-source selector, fake security checkboxes, unpersisted tracked-symbol editor, unconnected trading-profile selectors, or fake diagnostic success action as working controls. These are now clearly read-only or explicitly unavailable until backed by real services.
+- The unverified APK download URL was removed from Settings and replaced with an explicit “APK RELEASE NOT PUBLISHED” state. Restore a download link only after a real signed APK asset is published and installation is verified.
+- Commits: Settings read-only cleanup `9c834222ff93f98f58ddf2e0603a4f89f8491e02`; APK link correction `0a4bf5b523056f22660e46f87e4a1ce5ab6da8bd`.
+- CI for `0a4bf5b` was queued at the time of this note; do not treat these latest UI changes as validated until the exact-head CI run completes successfully.
