@@ -96,6 +96,32 @@ export function parseOrderBookLevel(row: unknown): OrderBookLevel | null {
   // REST depth snapshots must contain strictly positive price and size levels.
   return price !== null && price > 0 && quantity !== null && quantity > 0 ? { price, quantity } : null;
 }
+export function parseOrderBookSnapshot(payload: unknown): { bids: OrderBookLevel[]; asks: OrderBookLevel[]; lastUpdateId: number } {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Order-book snapshot payload is malformed.');
+  }
+  const row = payload as Record<string, unknown>;
+  const lastUpdateId = n(row.lastUpdateId);
+  if (lastUpdateId === null || !Number.isSafeInteger(lastUpdateId) || lastUpdateId < 0 ||
+      !Array.isArray(row.bids) || !Array.isArray(row.asks) || row.bids.length === 0 || row.asks.length === 0) {
+    throw new Error('Order-book snapshot is missing a valid sequence ID or either side of the book.');
+  }
+  const bids = row.bids.map(parseOrderBookLevel);
+  const asks = row.asks.map(parseOrderBookLevel);
+  if (bids.some(level => level === null) || asks.some(level => level === null)) {
+    throw new Error('Order-book snapshot contains an invalid price level.');
+  }
+  const validBids = bids as OrderBookLevel[];
+  const validAsks = asks as OrderBookLevel[];
+  for (let i = 1; i < validBids.length; i++) {
+    if (validBids[i - 1].price < validBids[i].price) throw new Error('Order-book bids are not sorted from highest to lowest.');
+  }
+  for (let i = 1; i < validAsks.length; i++) {
+    if (validAsks[i - 1].price > validAsks[i].price) throw new Error('Order-book asks are not sorted from lowest to highest.');
+  }
+  if (validBids[0].price >= validAsks[0].price) throw new Error('Order-book snapshot is crossed or locked.');
+  return { bids: validBids, asks: validAsks, lastUpdateId };
+}
 export function parseOpenInterestObservation(payload: unknown): { value: number | null; time: number | null } {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return { value: null, time: null };
   const row = payload as Record<string, unknown>;
@@ -122,11 +148,11 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
   const [spotPrice, spotCandles, orderBook, trades, futuresPrice, futuresCandles, futuresOrderBook, futuresTrades, funding, oi, liquidations, independentVenues] = await Promise.all([
     safe('Binance Spot Price', async () => n((await getJson(`${spotBase}/ticker/price?symbol=${symbol}`))?.price), null, warnings, sourceHealth),
     safe('Binance Spot OHLCV', async () => (await getJson(`${spotBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`)).map(parseCandleObservation).filter(Boolean) as Candle[], [], warnings, sourceHealth),
-    safe('Binance Spot Order Book', async () => { const data = await getJson(`${spotBase}/depth?symbol=${symbol}&limit=100`); return { bids: (data?.bids ?? []).map(parseOrderBookLevel).filter(Boolean) as OrderBookLevel[], asks: (data?.asks ?? []).map(parseOrderBookLevel).filter(Boolean) as OrderBookLevel[], lastUpdateId: n(data?.lastUpdateId) }; }, { bids: [], asks: [], lastUpdateId: null }, warnings, sourceHealth),
+    safe('Binance Spot Order Book', async () => { const data = await getJson(`${spotBase}/depth?symbol=${symbol}&limit=100`); return parseOrderBookSnapshot(data); }, { bids: [], asks: [], lastUpdateId: null }, warnings, sourceHealth),
     safe('Binance Spot Trades', async () => { const rows = await getJson(`${spotBase}/trades?symbol=${symbol}&limit=100`); const result: Trade[] = []; for (const row of Array.isArray(rows) ? rows : []) { const r = row as Record<string, unknown>; const id = n(r.id), price = n(r.price), quantity = n(r.qty), time = n(r.time); if (id === null || price === null || price <= 0 || quantity === null || quantity < 0 || time === null) continue; result.push({ id, price, quantity, time, isBuyerMaker: Boolean(r.isBuyerMaker) }); } return result; }, [], warnings, sourceHealth),
     safe('Binance Futures Price', async () => n((await getJson(`${futuresBase}/ticker/price?symbol=${symbol}`))?.price), null, warnings, sourceHealth),
     safe('Binance Futures OHLCV', async () => (await getJson(`${futuresBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`)).map(parseCandleObservation).filter(Boolean) as Candle[], [], warnings, sourceHealth),
-    safe('Binance Futures Order Book', async () => { const data = await getJson(`${futuresBase}/depth?symbol=${symbol}&limit=100`); return { bids: (data?.bids ?? []).map(parseOrderBookLevel).filter(Boolean) as OrderBookLevel[], asks: (data?.asks ?? []).map(parseOrderBookLevel).filter(Boolean) as OrderBookLevel[], lastUpdateId: n(data?.lastUpdateId) }; }, { bids: [], asks: [], lastUpdateId: null }, warnings, sourceHealth),
+    safe('Binance Futures Order Book', async () => { const data = await getJson(`${futuresBase}/depth?symbol=${symbol}&limit=100`); return parseOrderBookSnapshot(data); }, { bids: [], asks: [], lastUpdateId: null }, warnings, sourceHealth),
     safe('Binance Futures Trades', async () => { const rows = await getJson(`${futuresBase}/trades?symbol=${symbol}&limit=100`); const result: Trade[] = []; for (const row of Array.isArray(rows) ? rows : []) { const r = row as Record<string, unknown>; const id = n(r.id), price = n(r.price), quantity = n(r.qty), time = n(r.time); if (id === null || price === null || price <= 0 || quantity === null || quantity < 0 || time === null) continue; result.push({ id, price, quantity, time, isBuyerMaker: Boolean(r.isBuyerMaker) }); } return result; }, [], warnings, sourceHealth),
     safe<{ rate: number | null; time: number | null }>('Binance Futures Funding', async () => { const r = await getJson(`${futuresBase}/premiumIndex?symbol=${symbol}`); return { rate: n(r?.lastFundingRate), time: n(r?.nextFundingTime) }; }, { rate: null, time: null }, warnings, sourceHealth),
     safe<{ value: number | null; time: number | null }>('Binance Futures Open Interest', async () => parseOpenInterestObservation(await getJson(`${futuresBase}/openInterest?symbol=${symbol}`)), { value: null, time: null }, warnings, sourceHealth),
