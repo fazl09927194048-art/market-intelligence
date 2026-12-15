@@ -89,11 +89,13 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    if(fills.length>=1000) feeAccounting={...feeAccounting,complete:false,unresolvedAssets:[...new Set([...(feeAccounting.unresolvedAssets||[]),'FILL_PAGE_LIMIT_REACHED'])]};
    const priorRaw=row.order_raw&&typeof row.order_raw==='object'?row.order_raw:{};
    const priorFeeTotal=num((priorRaw as any).feeQuoteTotal)??0;
-   const feeQuoteTotal=Number(feeAccounting.quoteFees||0);
+   const reportedFeeQuoteTotal=Number(feeAccounting.quoteFees||0);
    const executed=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
    const requested=num(row.quantity)??0;
    if(executed>0&&fills.length===0) feeAccounting={...feeAccounting,complete:false,unresolvedAssets:['FILLS_NOT_RETURNED']};
-   // Never book a partial/incomplete fill page into realized PnL as if it were the full fee total.
+   // Persist only the last confirmed complete fee total. Partial pages are diagnostic
+   // data only and must not become the baseline for a later incremental fee delta.
+   const feeQuoteTotal=feeAccounting.complete?reportedFeeQuoteTotal:priorFeeTotal;
    const feeDelta=feeAccounting.complete?Math.max(0,feeQuoteTotal-priorFeeTotal):0;
    const nextRaw={...(remote&&typeof remote==='object'?remote:{}),fills,feeQuoteTotal,feeAccounting};
    const nextOrder=remoteStatus;
