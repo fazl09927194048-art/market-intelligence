@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planPhoneCommand } from '../app/api/phone-control/command/route';
+import { planPhoneCommand } from '../lib/phone-command-plan';
 
 test('maps scroll up and down to distinct directions',()=>{
  assert.deepEqual(planPhoneCommand('scroll up'),{actionType:'SCROLL',payload:{direction:'up',amount:0.7}});
