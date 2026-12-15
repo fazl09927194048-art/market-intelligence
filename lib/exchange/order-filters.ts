@@ -76,3 +76,27 @@ export function validateFuturesOrderFilters(input: FuturesOrderFilterInput) {
 
   return { valid: blockers.length === 0, blockers, notional: effectivePrice !== null && quantity > 0 ? quantity * effectivePrice : null };
 }
+
+
+export function validateFuturesTriggerPrice(market: Market | null | undefined, triggerPrice: number) {
+  const blockers: string[] = [];
+  const filters = Array.isArray(market?.filters) ? market!.filters as Filter[] : [];
+  const priceFilter = filters.find(filter => String(filter.filterType || '').toUpperCase() === 'PRICE_FILTER');
+  if (!Number.isFinite(triggerPrice) || triggerPrice <= 0) {
+    blockers.push('Trigger price must be positive and finite.');
+  }
+  if (!priceFilter) {
+    blockers.push('Price filter is missing for trigger order.');
+  } else {
+    const minPrice = number(priceFilter.minPrice);
+    const maxPrice = number(priceFilter.maxPrice);
+    const tick = number(priceFilter.tickSize);
+    if (minPrice === null || minPrice < 0 || maxPrice === null || maxPrice <= 0 || maxPrice < minPrice || tick === null || tick <= 0) {
+      blockers.push('Trigger price filter contains invalid bounds or tick size.');
+    } else {
+      if (triggerPrice < minPrice || triggerPrice > maxPrice) blockers.push('Trigger price is outside exchange min/max bounds.');
+      if (!aligned(triggerPrice, tick)) blockers.push('Trigger price is not aligned to the exchange tick size.');
+    }
+  }
+  return { valid: blockers.length === 0, blockers };
+}
