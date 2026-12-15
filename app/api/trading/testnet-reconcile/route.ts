@@ -78,7 +78,11 @@ export async function GET(request: NextRequest) {
       const clientIds = command.intent === 'TESTNET_PARTIAL_CLOSE'
         ? [closeClientId]
         : [String(ids.entry ?? ''), String(ids.stop ?? ''), String(ids.takeProfit ?? '')].filter(Boolean);
-      if (clientIds.length === 0 || clientIds.some(id => !id)) {\n        reports.push({ commandId: command.id, intent: command.intent, localState: command.status, symbol, state: 'LOCAL_CLIENT_IDS_MISSING', conclusive: false });\n        continue;\n      }\n      const observations = await Promise.all(clientIds.map(async id => {
+      if (clientIds.length === 0 || clientIds.some(id => !id)) {
+        reports.push({ commandId: command.id, intent: command.intent, localState: command.status, symbol, state: 'LOCAL_CLIENT_IDS_MISSING', conclusive: false });
+        continue;
+      }
+      const observations = await Promise.all(clientIds.map(async id => {
         try {
           const value = await exchangeManager.status(exchange.record.name, exchange.credentials, symbol, undefined, id);
           return { requestedClientOrderId: id, order: safeOrderView(value), lookup: 'FOUND' as const };
