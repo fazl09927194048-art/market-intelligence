@@ -286,3 +286,29 @@ All six PR #2 / PR #5 overlap files have now been reviewed at behavior level. No
 - Web CI for `dbac301c` succeeded, including tests, typecheck, strategy benchmark, build and route smoke tests.
 
 No production deploy, PR #5 merge, Testnet order or LIVE order occurred.
+
+
+### PR #3 remaining web/trading overlap review — 2026-12-15 20:05 UTC+03:30
+
+Reviewed the remaining PR #3 / integration shared files:
+
+- `app/page.tsx`: integration is the stronger version. It retains custom watchlist add/remove, PWA install flow, and live market updates, while adding Futures WebSocket as the primary feed and a Spot fallback. PR #3 only uses the Spot WebSocket endpoint. Do not copy PR #3's homepage over integration.
+- `app/globals.css`: both versions define the same relevant CSS class set, including Phone Control, settings, watchlist, image scan, Deep Scan, analyst and DRO chat styles. No missing PR #3-only class was identified.
+- `app/api/watchlist/route.ts`: both versions enforce same-origin mutations, JSON content type, request-size limits, authenticated changes, rate limiting, symbol validation and no-store responses. Integration uses the shared request/rate-limit helpers; no PR #3-only behavior needs porting.
+- `lib/shared-watchlist.ts`: both versions implement the same shared-database symbol list and 20-symbol limit; integration is the current canonical implementation. No wholesale replacement needed.
+- `lib/market.ts`: provider validation, freshness/quality metadata, and multi-provider market snapshot logic are equivalent; the files are functionally aligned. No port needed.
+- `lib/trade-command-engine.ts`: PR #3 contains older direct Futures close/protection execution paths. Integration intentionally blocks autonomous Futures close/protection in this natural-language executor and directs Futures closes to the dedicated reduceOnly endpoint. Integration also blocks Spot bracket protection until atomic OCO/equivalent behavior is verified and uses command idempotency before close submission. These are deliberate safety constraints; do not copy PR #3's broader execution paths.
+
+Together with the earlier overlap review, all 12 PR #3 / PR #5 shared paths have now received a behavior-level review. The only PR #3-only Android activities/resources were preserved in PR #6; no older trading/exchange code was copied.
+
+### Current Stage 1 state
+
+- PR #2 overlap review: complete; integration has equal or stronger behavior across all 6 shared files.
+- PR #3 overlap review: complete; integration's current web, market, watchlist, exchange and trading safety behavior is retained; unique Android UI files are preserved by PR #6.
+- PR #6 branch comparison: 19 commits ahead, 0 behind integration after the explicit two-parent ancestry reconciliation.
+- PR #6 is still Draft and not merged. GitHub last reported it mergeable, with checks pending/unstable.
+- Android PR validation on commit `93263aca` succeeded for Debug and Release APKs. A newer PR validation run for the ancestry-reconciled head is still in progress.
+- Web CI on the ancestry-reconciled head `49c1d95d` succeeded; the documentation-only follow-up is running its own CI.
+- Remaining Stage 1 work: final latest-head Android CI, review PR #3's Android-only build workflow/manifest assumptions, run real-device install and screen-capture/Phone Control acceptance checks, then complete the PR #5/PR #6 integration plan.
+
+No production deployment, PR #5 merge, PR #6 merge, Testnet order or LIVE order occurred.
