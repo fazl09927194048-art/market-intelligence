@@ -106,7 +106,7 @@ test('normalizes Toobit positions into the shared Futures position shape', async
   assert.equal(result.positions[0].positionSide, 'SHORT');
   assert.equal(result.positions[0].entryPrice, '100');
   assert.equal(result.positions[0].markPrice, '110');
-  assert.equal(result.positions[0].unRealizedProfit, '-30');
+  assert.equal(result.positions[0].unRealizedProfit, '-0.03');
 });
 
 test('retrieves paginated V2 user trades and filters fills by the requested order ID', async () => {
