@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { validateFuturesOrderFilters, validateFuturesTriggerPrice } from './order-filters';
+import { aggregateBinanceFills, type BinanceFillAccounting } from './fill-accounting';
 
 type JsonRecord = Record<string, unknown>;
 type EntryStatus = 'NEW' | 'PARTIALLY_FILLED' | 'FILLED' | 'CANCELED' | 'REJECTED' | 'EXPIRED';
@@ -23,6 +24,7 @@ export type TestnetHarnessEvent = {
   executedQuantity?: number;
   averagePrice?: number;
   reason?: string;
+  fillAccounting?: BinanceFillAccounting;
 };
 
 export type TestnetHarnessAdapter = {
@@ -30,6 +32,7 @@ export type TestnetHarnessAdapter = {
   getOrderStatus(symbol: string, orderId?: string, clientOrderId?: string): Promise<unknown>;
   getOpenOrders(symbol: string): Promise<unknown>;
   cancelOrder(symbol: string, orderId?: string, clientOrderId?: string): Promise<unknown>;
+  getFills?(symbol: string, orderId: string): Promise<unknown>;
 };
 
 export type TestnetHarnessInput = {
@@ -211,10 +214,32 @@ export async function runTestnetOrderHarness(input: TestnetHarnessInput, deps: {
     if (!stopVerified || !targetVerified) {
       return emit({ state: 'UNPROTECTED_POSITION', symbol, clientOrderIds: ids, exchangeOrderIds: { entry: entryOrderId }, executedQuantity, averagePrice, reason: 'Exchange-side stop-loss and take-profit were not both visible in open orders.' });
     }
+    // Verify protection before the slower fills lookup; accounting never delays protection.
+    let fillAccounting: BinanceFillAccounting;
+    if (!entryOrderId || !deps.adapter.getFills) {
+      fillAccounting = {
+        complete: false, fillCount: 0, executedQuantity, quoteQuantity: 0,
+        averagePrice: null, realizedPnl: 0, commissionsByAsset: {},
+        blockers: ['Execution fill lookup is unavailable; fee accounting remains pending.'],
+      };
+    } else {
+      try {
+        fillAccounting = aggregateBinanceFills(await deps.adapter.getFills(symbol, entryOrderId));
+        if (fillAccounting.complete && Math.abs(fillAccounting.executedQuantity - executedQuantity) > Math.max(1e-10, executedQuantity * 1e-8)) {
+          fillAccounting = { ...fillAccounting, complete: false, blockers: [...fillAccounting.blockers, 'Aggregated trade quantity does not match the acknowledged order executed quantity.'] };
+        }
+      } catch {
+        fillAccounting = {
+          complete: false, fillCount: 0, executedQuantity, quoteQuantity: 0,
+          averagePrice: null, realizedPnl: 0, commissionsByAsset: {},
+          blockers: ['Exchange fill lookup failed; fee accounting remains pending.'],
+        };
+      }
+    }
     return emit({
       state: 'PROTECTED', symbol, clientOrderIds: ids,
       exchangeOrderIds: { entry: entryOrderId, stop: String(record(rows.find(row => isOpenProtection(row, ids.stop, 'STOP_MARKET'))).orderId ?? ''), takeProfit: String(record(rows.find(row => isOpenProtection(row, ids.takeProfit, 'TAKE_PROFIT_MARKET'))).orderId ?? '') },
-      executedQuantity, averagePrice,
+      executedQuantity, averagePrice, fillAccounting,
     });
   } catch {
     return emit({ state: 'UNPROTECTED_POSITION', symbol, clientOrderIds: ids, exchangeOrderIds: { entry: entryOrderId }, executedQuantity, averagePrice, reason: 'Protection submission or verification failed; position requires immediate reconciliation.' });
