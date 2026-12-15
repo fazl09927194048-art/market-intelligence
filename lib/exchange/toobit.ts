@@ -250,7 +250,9 @@ const adapter: ExchangeAdapter = {
     const maxPages = 20;
     let cursor: string | undefined;
     let complete = false;
+    let pagesScanned = 0;
     for (let page = 0; page < maxPages; page++) {
+      pagesScanned++;
       const response = await request(c, '/api/v2/futures/user-trades', 'GET', {
         symbol: contract, category: 'USDT', limit: pageLimit, ...(cursor ? { fromId: cursor } : {}),
       }, true);
@@ -280,7 +282,7 @@ const adapter: ExchangeAdapter = {
       cursor = nextCursor;
     }
     if (!complete && blockers.length === 0) blockers.push('Toobit fill history reached the 20-page safety cap; completeness is unverified.');
-    return { rows, complete, blockers, pagesScanned: cursor ? Math.min(maxPages, Math.ceil(seen.size / pageLimit)) : (seen.size ? 1 : 0), source: 'TOOBIT_V2_USER_TRADES' };
+    return { rows, complete, blockers, pagesScanned, source: 'TOOBIT_V2_USER_TRADES' };
   },
 };
 
