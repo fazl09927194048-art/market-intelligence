@@ -10,7 +10,7 @@ export async function GET(request: NextRequest) {
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
     const started = performance.now();
-    const response = await fetch(`https://data-api.binance.vision/api/v3/depth?symbol=${encodeURIComponent(symbol)}&limit=${limit}`, { signal: controller.signal, cache: 'no-store', headers: { accept: 'application/json' } });
+    const response = await fetch(`https://fapi.binance.com/fapi/v1/depth?symbol=${encodeURIComponent(symbol)}&limit=${limit}`, { signal: controller.signal, cache: 'no-store', headers: { accept: 'application/json' } });
     if (!response.ok) throw new Error(`Order book ${response.status}`);
     const book = await response.json() as { lastUpdateId?: number; bids?: string[][]; asks?: string[][] };
     const bids = (book.bids || []).map(([price, quantity]) => ({ price: Number(price), quantity: Number(quantity), value: Number(price) * Number(quantity) }));
@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
     const sellValue = asks.reduce((sum, x) => sum + x.value, 0);
     const total = buyValue + sellValue;
     const buyPct = total ? buyValue / total * 100 : 0;
-    return NextResponse.json({ symbol, bids, asks, buyValue, sellValue, buyPct, sellPct: 100 - buyPct, imbalance: buyValue - sellValue, lastUpdateId: book.lastUpdateId, latencyMs: Math.round(performance.now() - started), source: 'Binance', fetchedAt: new Date().toISOString() }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ symbol, bids, asks, buyValue, sellValue, buyPct, sellPct: 100 - buyPct, imbalance: buyValue - sellValue, lastUpdateId: book.lastUpdateId, latencyMs: Math.round(performance.now() - started), source: 'Binance USD-M Futures', marketType: 'FUTURES', fetchedAt: new Date().toISOString() }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : 'Order book unavailable' }, { status: 503 });
   } finally { clearTimeout(timer); }
