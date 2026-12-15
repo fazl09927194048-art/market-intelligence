@@ -125,12 +125,26 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ ok: false, state: 'RECONCILIATION_REQUIRED', liveOrdersCreated: false, testnetOrdersMayHaveBeenCreated: true }, { status: 409 });
     }
 
-    const fills = await exchangeManager.fills(exchange.record.name, exchange.credentials, symbol, orderId);
+    let fills: unknown;
+    let updatedOrder: any;
+    let updatedPositions: any;
+    try {
+      [fills, updatedOrder, updatedPositions] = await Promise.all([
+        exchangeManager.fills(exchange.record.name, exchange.credentials, symbol, orderId),
+        exchangeManager.status(exchange.record.name, exchange.credentials, symbol, orderId, clientOrderId),
+        exchangeManager.positions(exchange.record.name, exchange.credentials),
+      ]);
+    } catch {
+      await persist('RECONCILIATION_REQUIRED', {
+        orderId, acknowledgementStatus: status,
+        reason: 'Close order was submitted but fills/order/position reconciliation could not be completed.',
+      });
+      return NextResponse.json({
+        ok: false, state: 'RECONCILIATION_REQUIRED', orderId,
+        liveOrdersCreated: false, testnetOrdersMayHaveBeenCreated: true,
+      }, { status: 409 });
+    }
     const accounting = aggregateBinanceFills(fills);
-    const [updatedOrder, updatedPositions] = await Promise.all([
-      exchangeManager.status(exchange.record.name, exchange.credentials, symbol, orderId, clientOrderId),
-      exchangeManager.positions(exchange.record.name, exchange.credentials),
-    ]);
     const updatedPositionRows = Array.isArray(updatedPositions?.positions) ? updatedPositions.positions : [];
     const updatedPosition = updatedPositionRows.find((row: Record<string, unknown>) => String(row.symbol || '').toUpperCase() === symbol);
     const afterAmount = num(updatedPosition?.positionAmt);
