@@ -390,3 +390,28 @@ A further cross-layer review found that the analysis engine was Futures-first, b
 - These changes are code-reviewed and CI-pending; do not treat them as production-verified or real-exchange-tested.
 
 No merge, production deployment, Testnet order, LIVE order or release publication was performed.
+
+
+### Auth, API abuse and safety-UI audit — 2026-12-15 21:18 UTC+03:30
+
+#### Additional concrete findings fixed
+
+1. **Concurrent verification sends could bypass the 60-second cooldown.** Email verification used a check-then-insert flow without a lock, while Twilio SMS did not use the per-account cooldown at all. Added an `auth_verification_sends` table and transaction-scoped advisory locks per user/channel. Both email and SMS now reserve a cooldown atomically before delivery.
+2. **Concurrent OTP checks could exceed the five-attempt limit.** Verification now locks the active code row with `FOR UPDATE`, commits failed-attempt increments before returning the error, and consumes the code atomically on success. Hash comparison uses `timingSafeEqual`.
+3. **Auth and phone-control request bodies were not consistently bounded.** Login, registration, verification, pairing, session management, device heartbeats/actions and WebRTC signaling now use bounded JSON parsing. WebRTC and device polling/result endpoints also have route-level rate limits.
+4. **Trading endpoints lacked consistent abuse/body controls.** Order, close, protection and reconciliation requests now have rate limits and bounded bodies. The trading emergency-stop endpoint now requires same-origin JSON, a strict boolean `enabled`, a small body cap and a rate limit.
+5. **Emergency-stop UI could remain optimistically toggled after an API failure.** The Settings UI now rolls back the displayed state on HTTP/API failure and reflects the server-confirmed value on success.
+6. **Market data endpoints could be polled without route-level limits.** Added limits to market snapshot, price, klines, orderbook, trades, global metrics and intelligence endpoints. Symbol/interval/limit query validation was tightened on the Futures chart routes.
+7. **Advanced market status could report LIVE when only Spot data was available.** The advanced endpoint now requires a healthy Futures price and at least 20 Futures candles; the UI only labels the feed LIVE when those Futures health checks pass.
+8. **Auth health-check pools could remain open on query failure.** The endpoint now closes the temporary pool in a `finally` block, has a request limit and no longer returns raw database error codes.
+9. **Encrypted device-token preferences were not excluded from Android backup.** Added `dro_secure.xml` to cloud backup and device-transfer exclusions because the Android Keystore encryption key is not restored with backed-up ciphertext.
+10. **Authenticated user response caching was not explicitly disabled.** `/api/auth/me` now sends `Cache-Control: no-store`.
+
+#### Latest validation
+
+- Current source head at time of note: `58b98eeb2664c01ae37e40264414ce7b99144a86`.
+- Web CI [49599206899](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49599206899) is in progress (dependency installation stage).
+- Android validation [49599222744](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49599222744) is in progress (Android SDK setup stage).
+- Earlier web CI [49596657125](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49596657125) passed before the later API/auth/Phone Control hardening changes; do not treat it as validation of this latest head.
+
+No production deployment, merge, Testnet order, LIVE order or release publication was performed.
