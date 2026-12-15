@@ -183,6 +183,7 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
   const database = db();
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
+  if (typeof password !== 'string' || password.length < 1 || password.length > 128) throw new Error('اطلاعات ورود نادرست است');
   const normalized = identifier.includes('@') ? normalizeEmail(identifier) : normalizePhone(identifier);
   const { rows } = await database.query(
     `SELECT id,name,email,phone,password_hash,email_verified,phone_verified,created_at,last_login_at
@@ -289,7 +290,10 @@ export async function verifyVerificationCode(userId:string, channel:'email'|'pho
     if(!row) throw new Error('کد تأیید یافت نشد');
     if(new Date(row.expires_at).getTime()<=Date.now()) throw new Error('کد تأیید منقضی شده است');
     if(Number(row.attempts)>=5) throw new Error('تعداد تلاش‌ها تمام شده است');
-    if(verificationCodeHash(code)!==row.code_hash) {
+    const candidateHash=Buffer.from(verificationCodeHash(code),'hex');
+    const storedHash=Buffer.from(String(row.code_hash),'hex');
+    const matches=candidateHash.length===storedHash.length&&timingSafeEqual(candidateHash,storedHash);
+    if(!matches) {
       await client.query('UPDATE auth_verification_codes SET attempts=attempts+1 WHERE id=$1',[row.id]);
       await client.query('COMMIT');
       committed=true;
