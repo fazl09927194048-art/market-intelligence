@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCandleObservation, parseOpenInterestObservation, parseOrderBookLevel, parseOrderBookSnapshot, selectPrimaryMicrostructure } from '../lib/market-advanced';
+import { parseCandleObservation, parseOpenInterestObservation, parseOrderBookLevel, parseOrderBookSnapshot, selectPrimaryMicrostructure, applySynchronizedFuturesDepth } from '../lib/market-advanced';
 
 test('uses the exchange observation timestamp for open interest', () => {
   const observedAt = 1_797_120_000_000;
@@ -76,4 +76,30 @@ test('rejects incomplete, unordered, crossed, or malformed depth snapshots', () 
   assert.throws(() => parseOrderBookSnapshot({ lastUpdateId: 1, bids: [['100', '1']], asks: [['100', '1']] }));
   assert.throws(() => parseOrderBookSnapshot({ lastUpdateId: 1, bids: [['99', '0']], asks: [['102', '1']] }));
   assert.throws(() => parseOrderBookSnapshot({ lastUpdateId: 1.5, bids: [['99', '1']], asks: [['102', '1']] }));
+});
+
+
+test('uses only fresh, healthy, symbol-matched synchronized Futures depth', () => {
+  const data = {
+    symbol: 'BTCUSDT',
+    spot: { price: 100, candles: [], orderBook: { bids: [{ price: 99, quantity: 9 }], asks: [{ price: 101, quantity: 9 }], lastUpdateId: 1 }, trades: [] },
+    futures: { price: 100, candles: [], orderBook: { bids: [{ price: 98, quantity: 1 }], asks: [{ price: 102, quantity: 1 }], lastUpdateId: 2 }, trades: [], fundingRate: null, fundingTime: null, openInterest: null, openInterestTime: null, liquidations: [] },
+    microstructure: { spreadPct: null, orderBookImbalance: null, buyNotional: 0, sellNotional: 0, deltaNotional: 0, tradeCount: 0, liquidationBuyNotional: 0, liquidationSellNotional: 0, liquidationNetNotional: 0 },
+    derivatives: { basisPct: null }, sourceHealth: {}, warnings: [], fetchedAt: new Date(1_800_000_000_000).toISOString(),
+  } as any;
+  const depth = {
+    symbol: 'BTCUSDT', healthy: true, status: 'synchronized', lastUpdateId: 99,
+    lastReceivedAtMs: 1_800_000_000_000 - 100,
+    bids: [{ price: 99.5, quantity: 2 }, { price: 99, quantity: 3 }],
+    asks: [{ price: 100.5, quantity: 4 }, { price: 101, quantity: 5 }],
+  };
+  const applied = applySynchronizedFuturesDepth(data, depth, 1_800_000_000_000);
+  assert.equal(applied.futures.orderBook.lastUpdateId, 99);
+  assert.deepEqual(applied.futures.orderBook.bids, depth.bids);
+  assert.equal(applied.microstructure.spreadPct, 100 * (100.5 - 99.5) / 99.5);
+  assert.equal(applied.sourceHealth['Binance Futures Depth Stream'], 'healthy');
+  assert.equal(applySynchronizedFuturesDepth(data, { ...depth, healthy: false }, 1_800_000_000_000), data);
+  assert.equal(applySynchronizedFuturesDepth(data, { ...depth, symbol: 'ETHUSDT' }, 1_800_000_000_000), data);
+  assert.equal(applySynchronizedFuturesDepth(data, depth, 1_800_000_000_000 + 5_001), data);
+  assert.equal(applySynchronizedFuturesDepth(data, { ...depth, bids: [{ price: 101, quantity: 1 }] }, 1_800_000_000_000), data);
 });
