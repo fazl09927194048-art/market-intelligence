@@ -5,9 +5,13 @@ export async function GET(request: NextRequest) {
   const rate=consumeRateLimit(request,'market-klines',120);
   if(!rate.allowed)return NextResponse.json({error:'Too many requests. Please retry shortly.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
 
-  const symbol = (request.nextUrl.searchParams.get('symbol') || 'BTCUSDT').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const interval = (request.nextUrl.searchParams.get('interval') || '15m').replace(/[^0-9a-zA-Z]/g, '');
-  const limit = Math.min(500, Math.max(50, Number(request.nextUrl.searchParams.get('limit') || 200)));
+  const rawSymbol = (request.nextUrl.searchParams.get('symbol') || 'BTCUSDT').toUpperCase();
+  const symbol = /^[A-Z0-9]{2,20}$/.test(rawSymbol) ? rawSymbol : 'BTCUSDT';
+  const rawInterval = request.nextUrl.searchParams.get('interval') || '15m';
+  const allowedIntervals = new Set(['1m','3m','5m','15m','30m','1h','2h','4h','6h','8h','12h','1d','3d','1w','1M']);
+  const interval = allowedIntervals.has(rawInterval) ? rawInterval : '15m';
+  const parsedLimit = Number(request.nextUrl.searchParams.get('limit') || 200);
+  const limit = Math.min(500, Math.max(50, Number.isFinite(parsedLimit) ? Math.floor(parsedLimit) : 200));
   const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 3500);
   try {
     const r = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`, { signal: controller.signal, cache: 'no-store' });
