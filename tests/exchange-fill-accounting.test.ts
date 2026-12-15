@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregateBinanceFills } from '../lib/exchange/fill-accounting';
+import { aggregateBinanceFills, matchesBinanceOrderExecution } from '../lib/exchange/fill-accounting';
 import { fetchAllBinanceOrderFills } from '../lib/exchange/fill-pagination';
 
 test('aggregates execution quantity, weighted average, realized PnL and commissions by asset', () => {
@@ -127,7 +127,6 @@ test('rejects descending trade ids inside one Binance page', async () => {
 });
 
 test('order execution is reconciled only when complete fill quantity and weighted price match', () => {
-  const { matchesBinanceOrderExecution } = require('../lib/exchange/fill-accounting') as typeof import('../lib/exchange/fill-accounting');
   const complete = aggregateBinanceFills([
     { id: 1, qty: '0.4', price: '100', quoteQty: '40', commission: '0.01', commissionAsset: 'USDT', realizedPnl: '0' },
     { id: 2, qty: '0.6', price: '110', quoteQty: '66', commission: '0.01', commissionAsset: 'USDT', realizedPnl: '1' },
