@@ -24,6 +24,7 @@ export type DepthSyncView = {
   asks: OrderBookLevel[];
   bufferedEvents: number;
   reason: string | null;
+  lastReceivedAtMs: number | null;
 };
 
 const DEFAULT_MAX_BUFFERED_EVENTS = 2_000;
@@ -77,6 +78,7 @@ export class BinanceFuturesDepthSynchronizer {
   private asks = new Map<number, number>();
   private buffer: BinanceFuturesDepthEvent[] = [];
   private reason: string | null = null;
+  private lastReceivedAtMs: number | null = null;
   private readonly maxBufferedEvents: number;
   private readonly maxLevels: number;
 
@@ -89,7 +91,7 @@ export class BinanceFuturesDepthSynchronizer {
     }
   }
 
-  push(payload: unknown): DepthSyncView {
+  push(payload: unknown, receivedAtMs = Date.now()): DepthSyncView {
     let event: BinanceFuturesDepthEvent;
     try {
       event = parseBinanceFuturesDepthEvent(payload);
@@ -97,7 +99,9 @@ export class BinanceFuturesDepthSynchronizer {
       return this.invalidate(error instanceof Error ? error.message : 'Malformed depth event.');
     }
 
+    if (!Number.isFinite(receivedAtMs) || receivedAtMs <= 0) return this.invalidate('Invalid local depth-event receipt timestamp.');
     if (this.status === 'recovery_required') return this.view();
+    this.lastReceivedAtMs = receivedAtMs;
     if (this.status !== 'synchronized') {
       if (this.buffer.length >= this.maxBufferedEvents) {
         return this.invalidate('Depth event buffer limit exceeded; a new snapshot is required.');
@@ -114,7 +118,8 @@ export class BinanceFuturesDepthSynchronizer {
     return this.view();
   }
 
-  applySnapshot(snapshot: BinanceDepthSnapshot): DepthSyncView {
+  applySnapshot(snapshot: BinanceDepthSnapshot, receivedAtMs = Date.now()): DepthSyncView {
+    if (!Number.isFinite(receivedAtMs) || receivedAtMs <= 0) return this.invalidate('Invalid local snapshot receipt timestamp.');
     if (!snapshot || !Number.isSafeInteger(snapshot.lastUpdateId) || snapshot.lastUpdateId < 0 ||
         !Array.isArray(snapshot.bids) || !Array.isArray(snapshot.asks) ||
         snapshot.bids.length === 0 || snapshot.asks.length === 0) {
@@ -129,6 +134,7 @@ export class BinanceFuturesDepthSynchronizer {
     this.bids = nextBids;
     this.asks = nextAsks;
     this.lastUpdateId = snapshot.lastUpdateId;
+    this.lastReceivedAtMs = receivedAtMs;
     this.status = 'awaiting_snapshot';
     this.reason = null;
     this.buffer = this.buffer.filter(event => event.u > snapshot.lastUpdateId);
@@ -140,10 +146,25 @@ export class BinanceFuturesDepthSynchronizer {
   reset(): DepthSyncView {
     this.status = 'buffering';
     this.lastUpdateId = null;
+    this.lastReceivedAtMs = null;
     this.bids.clear();
     this.asks.clear();
     this.buffer = [];
     this.reason = null;
+    this.lastReceivedAtMs = null;
+    return this.view();
+  }
+
+  /** Mark the local book unusable when its last stream/snapshot receipt exceeds the freshness budget. */
+  checkFreshness(nowMs = Date.now(), maxAgeMs = 5_000): DepthSyncView {
+    if (!Number.isFinite(nowMs) || !Number.isFinite(maxAgeMs) || maxAgeMs < 0) {
+      return this.invalidate('Invalid depth freshness-check parameters.');
+    }
+    if (this.status !== 'synchronized' || this.lastReceivedAtMs === null) return this.view();
+    const ageMs = nowMs - this.lastReceivedAtMs;
+    if (ageMs < 0 || ageMs > maxAgeMs) {
+      return this.invalidate(ageMs < 0 ? 'Depth receipt timestamp is in the future.' : 'Depth stream is stale; a fresh snapshot and stream synchronization are required.');
+    }
     return this.view();
   }
 
@@ -157,6 +178,7 @@ export class BinanceFuturesDepthSynchronizer {
         .sort((a, b) => a.price - b.price).slice(0, this.maxLevels),
       bufferedEvents: this.buffer.length,
       reason: this.reason,
+      lastReceivedAtMs: this.lastReceivedAtMs,
     };
   }
 
