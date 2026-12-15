@@ -324,3 +324,45 @@ Reviewed the preserved native Settings and Website screens.
 - The Settings screen documents that local chat/journal history remains on-device and does not store exchange API keys.
 
 Latest Android Settings commits: `7964a1c` and `2982439`. Fresh CI is required for these latest edits; no build-success claim is made for them yet.
+
+
+### Full-branch audit continuation — 2026-12-15 20:54 UTC+03:30
+
+Audited the recursive tree at branch head during this review: 322 tracked files, including 80 API route files, 100 library files, 22 Android files, 53 test files and 4 GitHub Actions workflows. This is a staged risk-based audit; it is not a claim that every line in all 322 files has been manually verified.
+
+#### Concrete issues found and fixed on the PR #6 branch
+
+1. **WebRTC schema DDL ran on every poll.** `lib/phone-webrtc.ts` previously executed `CREATE TABLE/INDEX IF NOT EXISTS` on each signal GET/POST. It now memoizes a single in-flight schema initialization promise and retries initialization only after a failure.
+2. **WebRTC signals could be lost before the peer processed them.** The server previously deleted signals immediately after reading them. Signaling now retains messages until the receiving web or Android peer acknowledges the signal IDs. Both clients acknowledge processed/previously seen messages and leave unprocessed messages available for retry. Old unacknowledged rows are bounded by a 10-minute cleanup window.
+3. **Re-pairing did not revoke previous Android device tokens.** `pairDevice` now revokes prior device sessions for that device inside the pairing transaction before issuing the replacement token.
+4. **Android WebRTC leaked SurfaceTextureHelper resources on reconnect/restart.** `DroWebRtc.kt` now retains the helper and disposes it together with the capturer/video source during session restart, peer reconnect and service shutdown.
+5. **Accessibility actions ignored the configured DRO server.** `DROAccessibilityService.kt` had a hard-coded production URL for action polling and result reporting, while Settings/Pairing/Chat/WebRTC used the configured server. It now reads the same `dro_control.server_url` preference and rejects non-HTTPS URLs. This closes a real custom-server mismatch.
+6. **Verification endpoints lacked route-level rate limits.** Email/SMS verification send and verification-check endpoints now apply per-process request limits and return HTTP 429 with Retry-After. The helper is process-local, so a shared/distributed limiter remains a production-hardening item for multi-instance deployments.
+
+#### High-risk areas reviewed in this continuation
+
+- Phone-control pair/session/WebRTC/action/heartbeat/config API routes and the Android WebRTC/accessibility clients.
+- Trading order, close, protection, emergency-stop and Testnet certification paths; Binance adapter, Testnet preflight and reconciliation helpers.
+- Auth registration/login and email/SMS verification routes.
+- Android manifest and primary app screens/settings/site/chat.
+- CI and Android validation workflow triggers.
+
+#### Known limitations / findings not yet closed
+
+- WebRTC TURN configuration is optional. Without a configured TURN relay, some carrier/NAT networks may fail to establish a peer connection even when STUN works. Real-network/device acceptance remains required.
+- The Android signing public key is provisioned and sent during pairing but is not yet used for request signatures/challenge-response. Device authorization currently relies on the random bearer token stored encrypted with Android Keystore.
+- Request rate limiting currently uses process memory; it is not globally consistent across multiple Render instances and depends on trustworthy proxy IP headers. Replace with shared storage and verify proxy header behavior before scaling.
+- Real Android hardware testing remains outstanding: permission flow, custom server, pairing/token rotation, TURN, live stream, reconnect, accessibility gestures, text entry, OBSERVE mode and emergency stop.
+- Trading live entry remains deliberately blocked pending exchange-side SL/TP protection verification. CONFIRM remains preview-only. No Testnet or LIVE order was sent in this audit.
+- Full branch review continues; areas still requiring focused review include the complete market-provider/freshness pipeline, analyst/evidence contracts, learning scheduler persistence, all remaining API routes, and UI controls/call-site wiring.
+
+#### Latest branch and CI snapshot at time of note
+
+- Branch: `reconciliation/stage-1-pr-overlap`
+- Latest commit: `b9ba97e145da8fb235da52a011da8d481a71dc5b`
+- PR #6 remains Draft, open and unmerged; branch is 34 commits ahead / 0 behind integration at the last compare before this addendum.
+- Android build validation run [49595230011](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49595230011) is in progress.
+- Web CI run [49595214213](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49595214213) is in progress.
+- Previous exact-head Android run [49592531834](https://github.com/fazl09927194048-art/market-intelligence/actions/runs/49592531834) passed before the WebRTC acknowledgement, token-rotation, helper-lifecycle, accessibility-server and verification-rate-limit changes.
+
+No merge, production deployment, Testnet order, LIVE order or release publication was performed.
