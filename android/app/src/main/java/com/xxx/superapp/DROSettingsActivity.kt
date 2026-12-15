@@ -71,7 +71,7 @@ class DROSettingsActivity : AppCompatActivity() {
             }
         }
         conn.addView(save, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(8) })
-        conn.addView(button("آزمایش اتصال و API بازار", false) { testConnection(conn) }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
+        conn.addView(button("آزمایش اتصال و API بازار", false) { testConnection(conn, url.text.toString()) }, LinearLayout.LayoutParams(-1, dp(48)).apply { topMargin = dp(6) })
 
         val sync = card(content, "همگام‌سازی با وب‌سایت")
         add(sync, "• بازار اپ از /api/market خوانده می‌شود؛ نمادهای تازه‌ای که API سایت برگرداند، در اپ هم ظاهر می‌شوند.\n• چت اپ از /api/chat استفاده می‌کند و به موتور داخلی DRO متصل است.\n• تغییر منطق یا داده‌های API در سایت نیاز به انتشار APK جدید ندارد.\n• تغییر صرفاً ظاهری در وب‌سایت، خودکار ظاهر بومی اندروید را تغییر نمی‌دهد.\n• دفترچه و تاریخچه چت محلی روی همین دستگاه نگه‌داری می‌شوند.", 12f, muted)
@@ -84,8 +84,12 @@ class DROSettingsActivity : AppCompatActivity() {
         setContentView(root)
     }
 
-    private fun testConnection(parent: LinearLayout) {
-        val base = prefs.getString("server_url", "https://market-intelligence-840b.onrender.com").orEmpty().trimEnd('/')
+    private fun testConnection(parent: LinearLayout, candidateUrl: String) {
+        val base = candidateUrl.trim().trimEnd('/')
+        if (!base.startsWith("https://")) {
+            Toast.makeText(this, "برای امنیت، آدرس آزمایش باید HTTPS باشد.", Toast.LENGTH_LONG).show()
+            return
+        }
         worker.execute {
             var conn: HttpURLConnection? = null
             try {
