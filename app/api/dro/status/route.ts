@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getMarketService } from '@/lib/market-provider';
+import { getAdvancedMarketData } from '@/lib/market-advanced';
 import { getConversationStorageStatus, getPersistentMetrics } from '@/lib/dro-learning-db';
 import { consumeRateLimit } from '@/lib/request-guard';
 
@@ -25,21 +26,39 @@ export async function GET(request: Request) {
     warnings: ['Market status has not been checked.'],
   };
   let marketOk = false;
+  let futuresStatus: Record<string, unknown> = { available: false, dataValid: false, warnings: ['Futures primary feed has not been checked.'] };
   try {
     const result = await getMarketService();
     const live = result.markets.filter(item => item.quality === 'live');
-    marketOk = live.length > 0;
+    const futures = await getAdvancedMarketData('BTCUSDT','15m',50);
+    const futuresReady = futures.futures.price !== null && futures.futures.candles.length >= 20 &&
+      futures.sourceHealth['Binance Futures Price'] === 'healthy' &&
+      futures.sourceHealth['Binance Futures OHLCV'] === 'healthy';
+    marketOk = live.length > 0 && live.length === result.markets.length && futuresReady;
+    futuresStatus = {
+      available: futures.futures.price !== null || futures.futures.candles.length > 0,
+      dataValid: futuresReady,
+      symbol: 'BTCUSDT',
+      sourceHealth: {
+        price: futures.sourceHealth['Binance Futures Price'],
+        ohlcv: futures.sourceHealth['Binance Futures OHLCV'],
+      },
+      candleCount: futures.futures.candles.length,
+    };
     market = {
       available: result.markets.length > 0,
       provider: result.selectedProvider,
-      dataValid: result.markets.length > 0 && live.length === result.markets.length,
+      dataValid: result.markets.length > 0 && live.length === result.markets.length && futuresReady,
       marketCount: result.markets.length,
       fetchedAt: result.fetchedAt,
       sourceHealth: result.sourceHealth,
-      warnings: result.warnings,
+      futures: futuresStatus,
+      warnings: [...result.warnings, ...(futuresReady ? [] : ['Futures primary feed is unavailable, stale or degraded.'])],
     };
   } catch {
-    market = { available: false, provider: 'unavailable', dataValid: false, warnings: ['Market provider check failed.'] };
+    marketOk = false;
+    futuresStatus = { available: false, dataValid: false, warnings: ['Futures primary feed check failed.'] };
+    market = { available: false, provider: 'unavailable', dataValid: false, futures: futuresStatus, warnings: ['Market provider check failed.'] };
   }
 
   let database: Record<string, unknown> = {
