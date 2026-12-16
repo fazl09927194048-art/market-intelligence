@@ -29,10 +29,9 @@ function jsonResponse(data: unknown) {
   });
 }
 
-test('paginates all Toobit open orders and advances with the last orderId', async () => {
+test('paginates all Toobit open orders and advances from the smallest orderId', async () => {
   const originalFetch = globalThis.fetch;
   const requestedCursors: string[] = [];
-  // Toobit's legacy Futures cursor semantics return order IDs below the cursor.
   // Model newest-to-oldest ordering and continue from the smallest ID in the page.
   const firstPage = Array.from({ length: 1000 }, (_, i) => order(String(2000 - i)));
   const secondPage = [order('1000')];
@@ -56,7 +55,7 @@ test('blocks open-order reconciliation when a row has no orderId', async () => {
     (globalThis as any).fetch = async () => jsonResponse([{ ...order(''), orderId: undefined }]);
     await assert.rejects(
       () => adapter.getOpenOrders(credentials),
-      /TOOBIT_OPEN_ORDERS_MISSING_ID/,
+      /TOOBIT_OPEN_ORDERS_INVALID_ID/,
     );
   } finally {
     globalThis.fetch = originalFetch;
