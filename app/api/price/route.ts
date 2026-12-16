@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
   const unique = [...new Set(symbols.length ? symbols : DEFAULT_SYMBOLS)];
   const now = Date.now();
   if (cache && isPriceCacheUsable(cache.at, now, 800) && unique.every(s => cache!.data[s])) {
-    return NextResponse.json({ ...cache.data, serverAt: new Date().toISOString(), cached: true, latencyMs: 0 }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ ...cache.data, serverAt: new Date().toISOString(), cached: true, stale: false, dataValid: true, latencyMs: 0 }, { headers: { 'Cache-Control': 'no-store' } });
   }
 
   try {
@@ -54,6 +54,6 @@ export async function GET(request: NextRequest) {
         error: 'Live price provider temporarily unavailable; showing the last successful snapshot.'
       }, { status: 200, headers: { 'Cache-Control': 'no-store', 'X-Data-Stale': 'true' } });
     }
-    return NextResponse.json({ error: error instanceof Error ? error.message : 'Live price unavailable', serverAt: new Date().toISOString(), cached: false }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'Live price unavailable', serverAt: new Date().toISOString(), cached: false, stale: false, dataValid: false }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
 }
