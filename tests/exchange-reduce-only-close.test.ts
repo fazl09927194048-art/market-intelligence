@@ -78,7 +78,7 @@ test('fails closed when Hedge Mode position leg is absent or BOTH', () => {
     const result = buildFuturesReduceOnlyClosePlan({
       symbol: 'BTCUSDT', positionAmount: 0.02, requestedQuantity: 0.005,
       referencePrice: 60000, market, positionMode: 'HEDGE', positionSide,
-    });
+    } as any);
     assert.equal(result.ok, false);
     assert.ok(result.blockers.some(x => x.includes('explicit LONG or SHORT')));
   }
