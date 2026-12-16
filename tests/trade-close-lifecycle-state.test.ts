@@ -40,3 +40,17 @@ test('canceled entry with a partial fill retains a manageable partial position',
  assert.equal(lifecycleState('CANCELED','CANCELED',0.4,1,false),'PARTIALLY_FILLED');
  assert.equal(validTransition('CANCELED','PARTIALLY_FILLED'),true);
 });
+
+
+test('partial close remains pending only after prior protection cancellation is confirmed', () => {
+  assert.equal(protectionStateAfterPartialClose(true), 'PROTECTION_PENDING');
+  assert.equal(protectionStateAfterPartialClose(false), 'RECONCILIATION_REQUIRED');
+});
+
+test('acknowledged protection orders remain recognized as active during reconciliation', () => {
+  assert.equal(isActiveProtectionStatus('NEW'), true);
+  assert.equal(isActiveProtectionStatus('PENDING_NEW'), true);
+  assert.equal(isActiveProtectionStatus('ACKNOWLEDGED'), true);
+  assert.equal(isActiveProtectionStatus('FILLED'), false);
+  assert.equal(isActiveProtectionStatus('CANCELED'), false);
+});
