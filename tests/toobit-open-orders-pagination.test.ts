@@ -32,8 +32,10 @@ function jsonResponse(data: unknown) {
 test('paginates all Toobit open orders and advances with the last orderId', async () => {
   const originalFetch = globalThis.fetch;
   const requestedCursors: string[] = [];
-  const firstPage = Array.from({ length: 1000 }, (_, i) => order(String(i + 1)));
-  const secondPage = [order('1001')];
+  // Toobit's legacy Futures cursor semantics return order IDs below the cursor.
+  // Model newest-to-oldest ordering and continue from the smallest ID in the page.
+  const firstPage = Array.from({ length: 1000 }, (_, i) => order(String(1000 - i)));
+  const secondPage = [order('0')];
   try {
     (globalThis as any).fetch = async (input: string | URL | Request) => {
       const url = new URL(String(input));
@@ -42,7 +44,7 @@ test('paginates all Toobit open orders and advances with the last orderId', asyn
     };
     const result = await adapter.getOpenOrders(credentials);
     assert.equal(result.length, 1001);
-    assert.deepEqual(requestedCursors, ['', '1000']);
+    assert.deepEqual(requestedCursors, ['', '1']);
   } finally {
     globalThis.fetch = originalFetch;
   }
