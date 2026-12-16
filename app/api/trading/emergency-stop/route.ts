@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getSessionUserId } from '@/lib/exchange/session';
 import { setEmergencyStop, audit } from '@/lib/exchange/db';
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
+import { isSameOriginRequest } from '@/lib/origin-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,16 +15,8 @@ export async function POST(request: Request) {
     });
   }
 
-  const origin = request.headers.get('origin');
-  if (!origin) {
-    return NextResponse.json({ ok: false, error: 'ORIGIN_REQUIRED' }, { status: 403 });
-  }
-  try {
-    if (new URL(origin).host.toLowerCase() !== new URL(request.url).host.toLowerCase()) {
-      return NextResponse.json({ ok: false, error: 'CROSS_ORIGIN_BLOCKED' }, { status: 403 });
-    }
-  } catch {
-    return NextResponse.json({ ok: false, error: 'INVALID_ORIGIN' }, { status: 403 });
+  if (!isSameOriginRequest(request)) {
+    return NextResponse.json({ ok: false, error: 'CROSS_ORIGIN_BLOCKED' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
   }
 
   if (!(request.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
