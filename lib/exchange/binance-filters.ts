@@ -3,9 +3,15 @@ export type BinanceMarket = { symbol?: string; status?: string; filters?: Binanc
 
 function decimalParts(value: unknown): { integer: bigint; scale: number } | null {
   const raw = String(value ?? '').trim();
-  if (!/^\d+(?:\.\d+)?$/.test(raw)) return null;
-  const [whole, fraction = ''] = raw.split('.');
-  return { integer: BigInt(whole + fraction), scale: fraction.length };
+  const match = /^(\d+)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(raw);
+  if (!match) return null;
+  const fraction = match[2] || '';
+  const exponent = Number(match[3] || 0);
+  if (!Number.isSafeInteger(exponent) || Math.abs(exponent) > 30) return null;
+  let integer = BigInt(match[1] + fraction);
+  let scale = fraction.length - exponent;
+  if (scale < 0) { integer *= 10n ** BigInt(-scale); scale = 0; }
+  return { integer, scale };
 }
 function compareDecimal(a: unknown, b: unknown): number | null {
   const x = decimalParts(a), y = decimalParts(b);
