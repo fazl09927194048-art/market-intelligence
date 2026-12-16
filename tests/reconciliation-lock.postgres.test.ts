@@ -70,6 +70,10 @@ test('PostgreSQL session termination releases the lock and allows recovery',inte
  try{
   const first=withSessionAdvisoryLock(async()=>{
    const client=await ownerPool.connect();
+   // A forcibly terminated PostgreSQL backend emits a PoolClient 'error'.
+   // Consume that expected socket error so node:test does not report it as
+   // an uncaught exception; the lock runner still observes unlock failure.
+   client.on('error',()=>{});
    const pid=await client.query('SELECT pg_backend_pid() AS pid');
    backendPid=Number(pid.rows[0]?.pid);
    return client;
