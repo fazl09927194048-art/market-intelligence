@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { validateFuturesKlineRows, validateOrderBookLevels } from '../lib/market-feed-validation';
 
-const kline = (overrides: Record<number, unknown> = []) => {
+const kline = (overrides: Record<number, unknown> = {}) => {
   const row: unknown[] = [60_000, '100', '110', '95', '105', '12', 119_999, '1260', 42, '5', '525', '0'];
   for (const [index, value] of Object.entries(overrides)) row[Number(index)] = value;
   return row;
