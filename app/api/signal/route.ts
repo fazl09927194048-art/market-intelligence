@@ -72,6 +72,6 @@ export async function GET(request: NextRequest) {
       dataValid: false,
       signal: { signal: 'NO TRADE', score: 0, confidence: 0, entry: null, stopLoss: null, takeProfits: [], riskReward: null, dataFresh: false },
       error: 'Futures signal service is temporarily unavailable.',
-    }, { status: 503, headers: NO_STORE });
+    }, { status: 503, headers: RESPONSE_HEADERS });
   }
 }
