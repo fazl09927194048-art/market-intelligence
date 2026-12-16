@@ -46,6 +46,10 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
     }else throw firstError;
    }
    const remoteStatus=normalizeRemoteStatus(remote?.status||remote?.orderStatus,row.status);
+   if(row.parent_trade_id&&String(row.client_order_id||'').startsWith('FLI_CMD_')&&(remote?.status||remote?.orderStatus)){
+    const commandStatus=['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(remoteStatus)?'REJECTED':'SUBMITTED';
+    await db().query("UPDATE trade_commands SET status=$1,updated_at=now() WHERE trade_id=$2 AND status='SUBMISSION_UNKNOWN' AND intent IN ('CLOSE_POSITION','PARTIAL_CLOSE')",[commandStatus,row.parent_trade_id]);
+   }
    const executed=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
    const requested=num(row.quantity)??0;
    const nextOrder=remoteStatus;
