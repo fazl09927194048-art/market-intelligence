@@ -5,6 +5,7 @@ import { exchangeManager } from '@/lib/exchange/manager';
 import { evaluateTestnetPreflight, evaluateTestnetSymbolFlatness } from '@/lib/exchange/testnet-preflight';
 import { runTestnetOrderHarness } from '@/lib/exchange/testnet-order-harness';
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
+import { isSameOriginRequest } from '@/lib/origin-guard';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -13,12 +14,7 @@ function number(value: unknown): number | undefined {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : undefined;
 }
-function sameOrigin(request: NextRequest): boolean {
-  const origin = request.headers.get('origin');
-  if (!origin) return true;
-  try { return new URL(origin).host.toLowerCase() === request.nextUrl.host.toLowerCase(); }
-  catch { return false; }
-}
+
 
 /**
  * Explicit, separately gated Testnet certification endpoint.
@@ -26,7 +22,7 @@ function sameOrigin(request: NextRequest): boolean {
  */
 export async function POST(request: NextRequest) {
   try {
-    if (!sameOrigin(request)) return NextResponse.json({ ok: false, error: 'Cross-origin requests are blocked.' }, { status: 403 });
+    if (!isSameOriginRequest(request)) return NextResponse.json({ ok: false, error: 'Cross-origin requests are blocked.' }, { status: 403 });
     if (process.env.DRO_TESTNET_ORDER_HARNESS_ENABLED !== 'true') {
       return NextResponse.json({ ok: false, error: 'Testnet order harness is disabled by the server.' }, { status: 503 });
     }
