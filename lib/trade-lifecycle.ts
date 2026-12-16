@@ -85,7 +85,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
     feeAccounting={...feeAccounting,complete:false,unresolvedAssets:['FILL_EXECUTION_MISMATCH']};
    }
    const executed=hasExecution&&executionVerified?reportedExecuted:0;
-   const lifecycleOrderStatus=hasExecution&&!executionVerified?'RECONCILIATION_REQUIRED':remoteStatus;
+   const lifecycleOrderStatus=(['FILLED','PARTIALLY_FILLED'].includes(remoteStatus)&&(!hasExecution||!executionVerified))?'RECONCILIATION_REQUIRED':remoteStatus;
    // Persist only the last confirmed complete fee total. Partial pages are diagnostic
    // data only and must not become the baseline for a later incremental fee delta.
    const feeQuoteTotal=feeAccounting.complete?reportedFeeQuoteTotal:priorFeeTotal;
