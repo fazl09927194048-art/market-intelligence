@@ -1,6 +1,6 @@
 import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
-import {convertFillsToQuoteFees,splitTradingSymbol,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation} from '@/lib/trade-fees';
+import {convertFillsToQuoteFees,splitTradingSymbol,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation,calculateIncrementalFeeDelta} from '@/lib/trade-fees';
 import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity,protectionStateAfterPartialClose,isActiveProtectionStatus} from '@/lib/exchange/lifecycle-state';
 import {aggregateExecutionFills,matchesExecutionFillTotals,resolveReportedAverageFillPrice} from '@/lib/exchange/fill-accounting';
 
@@ -98,7 +98,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    // Persist only the last confirmed complete fee total. Partial pages are diagnostic
    // data only and must not become the baseline for a later incremental fee delta.
    const feeQuoteTotal=feeAccounting.complete?reportedFeeQuoteTotal:priorFeeTotal;
-   const feeDelta=feeAccounting.complete?Math.max(0,feeQuoteTotal-priorFeeTotal):0;
+   const feeDelta=calculateIncrementalFeeDelta(feeQuoteTotal,priorFeeTotal,Boolean(feeAccounting.complete));
    const nextRaw={...(remote&&typeof remote==='object'?remote:{}),fills,feeQuoteTotal,feeAccounting};
    const nextOrder=lifecycleOrderStatus;
    const currentOrder=String(row.status||'UNKNOWN').toUpperCase();

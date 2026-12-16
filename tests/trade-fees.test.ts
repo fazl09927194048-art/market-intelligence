@@ -82,6 +82,14 @@ test('allocates net maker rebates proportionally as negative fees and preserves 
  assert.equal(calculateTargetEntryFeeAllocation(-1,0.4,1),-0.4);
 });
 
+
+test('preserves negative incremental exit-fee deltas when maker rebates exceed commission',()=>{
+ const {calculateIncrementalFeeDelta}=require('../lib/trade-fees') as typeof import('../lib/trade-fees');
+ assert.equal(calculateIncrementalFeeDelta(-0.5,0,true),-0.5);
+ assert.equal(calculateIncrementalFeeDelta(0.25,0.1,true),0.15);
+ assert.equal(calculateIncrementalFeeDelta(-0.5,0,false),0);
+});
+
 test('recomputes cumulative entry-fee allocation as partial closes accumulate',()=>{
  assert.equal(calculateTargetEntryFeeAllocation(1,0.4,1),0.4);
  assert.equal(calculateTargetEntryFeeAllocation(1,0.7,1),0.7);

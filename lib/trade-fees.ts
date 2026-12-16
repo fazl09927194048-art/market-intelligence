@@ -43,6 +43,15 @@ export function calculateUnallocatedEntryFees(totalFees:number,alreadyAllocated:
  return total-allocated;
 }
 
+
+export function calculateIncrementalFeeDelta(currentFeeTotal:number,previousFeeTotal:number,complete:boolean){
+ if(!complete)return 0;
+ const current=Number.isFinite(currentFeeTotal)?currentFeeTotal:0;
+ const previous=Number.isFinite(previousFeeTotal)?previousFeeTotal:0;
+ // A negative delta is valid when a newly reported maker rebate reduces net fees.
+ return current-previous;
+}
+
 export function calculateTargetEntryFeeAllocation(totalFees:number,closedQuantity:number,filledEntryQuantity:number){
  const total=Number.isFinite(totalFees)?totalFees:0;
  const closed=Number.isFinite(closedQuantity)?Math.max(0,closedQuantity):0;
