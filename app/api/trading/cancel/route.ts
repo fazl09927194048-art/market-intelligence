@@ -18,6 +18,7 @@ export async function POST(req:NextRequest){
   if(!/^[A-Z0-9]{2,20}$/.test(symbol)||!exchangeId||exchangeId.length>128||(!orderId&&!clientOrderId)||orderId&&orderId.length>128||clientOrderId&&clientOrderId.length>128)
    return NextResponse.json({ok:false,error:'Valid exchangeId, symbol and orderId or clientOrderId are required.'},{status:400});
   const x=await getExchange(userId,exchangeId);
+  if(!x.record.permissions?.trading) return NextResponse.json({ok:false,error:'Trading permission is disabled on this API key; order cancellation was blocked.'},{status:403,headers:{'Cache-Control':'no-store'}});
   let current:any=null;
   try{current=await exchangeManager.status(x.record.name,x.credentials,symbol,orderId,clientOrderId)}catch{return NextResponse.json({ok:false,error:'Order details could not be verified; cancellation was blocked to preserve any active protection.'},{status:503,headers:{'Cache-Control':'no-store'}})}
   const type=String(current?.type||current?.origType||'').toUpperCase();
