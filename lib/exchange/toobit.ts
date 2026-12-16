@@ -248,10 +248,41 @@ const adapter: ExchangeAdapter = {
   },
   async getOpenOrders(c, symbol) {
     assertFutures(c);
-    const rows = toobitArrayData(await request(c, '/api/v2/futures/open-orders', 'GET', {
-      ...(symbol ? { symbol: toobitContractSymbol(symbol) } : {}), category: 'USDT', limit: 1000,
-    }, true));
-    return rows.map(normalizeOrder);
+    const rows: any[] = [];
+    const seen = new Set<string>();
+    const pageLimit = 1000;
+    const maxPages = 20;
+    let cursor: string | undefined;
+    let complete = false;
+    for (let page = 0; page < maxPages; page++) {
+      const batch = toobitArrayData(await request(c, '/api/v2/futures/open-orders', 'GET', {
+        ...(symbol ? { symbol: toobitContractSymbol(symbol) } : {}),
+        category: 'USDT', limit: pageLimit, ...(cursor ? { orderId: cursor } : {}),
+      }, true));
+      if (batch.length > pageLimit) {
+        throw new Error('TOOBIT_OPEN_ORDERS_PAGE_OVERFLOW: Exchange returned more rows than requested; reconciliation is blocked.');
+      }
+      for (const raw of batch) {
+        const id = String(raw?.orderId ?? '').trim();
+        if (!id) throw new Error('TOOBIT_OPEN_ORDERS_MISSING_ID: An open order has no orderId; reconciliation is blocked.');
+        if (seen.has(id)) throw new Error('TOOBIT_OPEN_ORDERS_DUPLICATE_ID: Pagination returned a duplicate orderId; reconciliation is blocked.');
+        seen.add(id);
+        rows.push(normalizeOrder(raw));
+      }
+      if (batch.length < pageLimit) {
+        complete = true;
+        break;
+      }
+      const nextCursor = String(batch[batch.length - 1]?.orderId ?? '').trim();
+      if (!nextCursor || nextCursor === cursor) {
+        throw new Error('TOOBIT_OPEN_ORDERS_CURSOR_STALLED: Pagination cursor did not advance; reconciliation is blocked.');
+      }
+      cursor = nextCursor;
+    }
+    if (!complete) {
+      throw new Error('TOOBIT_OPEN_ORDERS_PAGE_CAP: Open-order pagination reached the 20-page safety cap; completeness is unverified.');
+    }
+    return rows;
   },
   async getOrderHistory(c, symbol, limit = 50) {
     assertFutures(c);
