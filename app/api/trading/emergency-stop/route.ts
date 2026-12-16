@@ -1,5 +1,6 @@
 import {NextResponse} from 'next/server';
-import {getSessionUserId,setEmergencyStop,audit,withUserTradingControlLock} from '@/lib/exchange/db';
+import {setEmergencyStop,audit,withUserTradingControlLock} from '@/lib/exchange/db';
+import {getSessionUserId} from '@/lib/exchange/session';
 export const dynamic='force-dynamic';
 export async function POST(req:Request){
  try{
