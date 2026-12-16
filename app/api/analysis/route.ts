@@ -20,6 +20,8 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       symbol: data.symbol,
       technical,
+      candleSource:usingFutures ? 'BINANCE_USDM_FUTURES' : 'BINANCE_SPOT_FALLBACK',
+      marketDataMode:usingFutures ? 'FUTURES_PRIMARY' : 'SPOT_FALLBACK',
       market: { spotPrice:data.spot.price, futuresPrice:data.futures.price, fundingRate:data.futures.fundingRate, openInterest:data.futures.openInterest },
       sourceHealth:data.sourceHealth,
       warnings:[...marketWarnings,...data.warnings,...technical.warnings],
