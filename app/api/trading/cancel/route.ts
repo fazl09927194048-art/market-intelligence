@@ -10,6 +10,7 @@ async function postCancelUnlocked(req:NextRequest){
  const b=await req.json();
  const x=await getExchange(userId,String(b.exchangeId));
  const symbol=String(b.symbol||'').toUpperCase();
+ if(!x.record.permissions?.trading)return NextResponse.json({ok:false,error:'Trading permission is disabled on this API key.'},{status:403});
  const result=await exchangeManager.cancel(x.record.name,x.credentials,symbol,b.orderId?String(b.orderId):undefined,b.clientOrderId?String(b.clientOrderId):undefined);
  await audit({userId,action:'CANCEL_ORDER',exchange:x.record.name,symbol,orderId:b.orderId,source:'DRO_TOOL',result:'Cancellation requested; exchange status returned',status:String(result.status||'UNKNOWN')});
  return NextResponse.json({ok:true,order:result},{headers:{'Cache-Control':'no-store'}});
