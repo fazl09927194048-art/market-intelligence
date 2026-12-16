@@ -74,7 +74,7 @@ export function buildMarketEvidencePacket(input:{
  const lastClosed=closedCandles[closedCandles.length-1];
  if(lastClosed&&health(futuresHealth)!=='down'){
   rows.push({key:'futures.ohlcv',source:'binance-usdm-klines',providerId:'binance',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:marketReceivedAt,value:{open:lastClosed.open,high:lastClosed.high,low:lastClosed.low,close:lastClosed.close,volume:lastClosed.volume,openTime:lastClosed.openTime,closeTime:lastClosed.closeTime},sourceStatus:health(futuresHealth),provenance:['Binance USD-M Futures Kline','Closed candle only']});
-  rows.push({key:'futures.volume',source:'binance-usdm-klines',providerId:'binance',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:now,value:lastClosed.volume,unit:'base_asset',sourceStatus:health(futuresHealth),provenance:['Volume field from the same closed Futures candle']});
+  rows.push({key:'futures.volume',source:'binance-usdm-klines',providerId:'binance',symbol,timeframe,observedAt:lastClosed.closeTime,receivedAt:marketReceivedAt,value:lastClosed.volume,unit:'base_asset',sourceStatus:health(futuresHealth),provenance:['Volume field from the same closed Futures candle']});
  }
  const tradeHealth=health(data.sourceHealth['Binance Futures Trades']);
  const latestTrade=data.futures.trades.filter(t=>validTime(t.time)!==null).sort((a,b)=>b.time-a.time)[0];
