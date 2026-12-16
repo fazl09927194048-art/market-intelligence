@@ -279,7 +279,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
 export async function runExchangeReconciliation(userId:string,exchangeId:string,symbol?:string){
  return withExchangeReconciliationLock(userId,exchangeId,async()=>{
   const lifecycle=await reconcileOrderLifecycleUnlocked(userId,exchangeId,symbol);
-  const valuation=await syncActiveTradeValuations(userId,exchangeId,symbol);
+  const valuation=await syncActiveTradeValuationsUnlocked(userId,exchangeId,symbol);
   const exits=await evaluateTradeExits(userId,exchangeId,symbol);
   return {lifecycle,valuation,exits};
  });
@@ -308,7 +308,7 @@ export async function createTradeForOrder(input:{userId:string;exchangeId:string
  return tradeId;
 }
 
-export async function syncActiveTradeValuations(userId:string,exchangeId:string,symbol?:string){
+async function syncActiveTradeValuationsUnlocked(userId:string,exchangeId:string,symbol?:string){
  await ensureExchangeSchema();
  const x=await getExchange(userId,exchangeId);
  const params:any[]=[userId,exchangeId]; let where="user_id=$1 AND exchange_id=$2 AND parent_trade_id IS NULL AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')";
@@ -339,4 +339,9 @@ export async function syncActiveTradeValuations(userId:string,exchangeId:string,
   }catch(e){}
  }
  return {checked:rows.rows.length,updated,alerts,checkedAt:new Date().toISOString()};
+}
+
+/** Public valuation sync is serialized with lifecycle reconciliation for the same exchange. */
+export async function syncActiveTradeValuations(userId:string,exchangeId:string,symbol?:string){
+ return withExchangeReconciliationLock(userId,exchangeId,()=>syncActiveTradeValuationsUnlocked(userId,exchangeId,symbol));
 }
