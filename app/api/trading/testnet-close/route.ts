@@ -8,13 +8,13 @@ import { aggregateBinanceFills, matchesBinanceOrderExecution } from '@/lib/excha
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 import { isSameOriginRequest } from '@/lib/origin-guard';
 import { assessTestnetCloseProtection } from '@/lib/exchange/testnet-close-protection';
+import { parseExchangeNumber } from '@/lib/exchange/strict-number';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
 
 function num(value: unknown): number | null {
-  const n = Number(value);
-  return Number.isFinite(n) ? n : null;
+  return parseExchangeNumber(value);
 }
 
 
