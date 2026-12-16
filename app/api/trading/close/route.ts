@@ -27,7 +27,7 @@ async function postCloseUnlocked(req:NextRequest){
   const x=await getExchange(userId,exchangeId);
   if(x.record.name!=='binance') return NextResponse.json({ok:false,error:'Close-position execution is currently implemented for Binance.'},{status:501});
   if(!x.record.permissions?.trading) return NextResponse.json({ok:false,error:'Trading permission is disabled on this API key.'},{status:403});
-  const pendingClose=await db().query("SELECT id,status FROM orders WHERE user_id=$1 AND exchange_id=$2 AND symbol=$3 AND side='SELL' AND status NOT IN ('FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH') AND created_at>now()-interval '10 minutes' LIMIT 1",[userId,exchangeId,symbol]);
+  const pendingClose=await db().query("SELECT id,status,client_order_id FROM orders WHERE user_id=$1 AND exchange_id=$2 AND symbol=$3 AND side='SELL' AND type='MARKET' AND left(client_order_id,10)='FLI_CLOSE_' AND status NOT IN ('FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH') LIMIT 1",[userId,exchangeId,symbol]);
   if(pendingClose.rows[0]) return NextResponse.json({ok:false,error:'A previous close order for this symbol is still unresolved. Reconcile before retrying.',code:'CLOSE_RECONCILIATION_REQUIRED'},{status:409,headers:{'Cache-Control':'no-store'}});
 
   const baseAsset=symbol.replace(/USDT$|USDC$|BUSD$|FDUSD$/,'');
@@ -47,10 +47,22 @@ async function postCloseUnlocked(req:NextRequest){
 
   await ensureExchangeSchema();
   const clientOrderId='FLI_CLOSE_'+crypto.randomBytes(12).toString('hex');
-  const result=await exchangeManager.createOrder(x.record.name,x.credentials,{symbol,side:'SELL',type:'MARKET',quantity:available.toString(),newOrderRespType:'FULL',clientOrderId});
+  // Persist the client order id before contacting the exchange. If the network times out
+  // after exchange acceptance, reconciliation can recover the remote order by this id.
+  const reservation=await db().query("INSERT INTO orders(user_id,exchange_id,symbol,side,type,quantity,price,client_order_id,exchange_order_id,status,raw) VALUES($1,$2,$3,'SELL','MARKET',$4,NULL,$5,NULL,'SUBMITTING',$6) RETURNING id",[userId,exchangeId,symbol,available,clientOrderId,{submission:'reserved_before_exchange_call'}]);
+  await db().query("INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)",[reservation.rows[0].id,'CREATED','SUBMITTING','CLOSE_SUBMISSION_RESERVED',{clientOrderId}]);
+  let result:any;
+  try {
+   result=await exchangeManager.createOrder(x.record.name,x.credentials,{symbol,side:'SELL',type:'MARKET',quantity:available.toString(),newOrderRespType:'FULL',clientOrderId});
+  } catch(error) {
+   const message=error instanceof Error?error.message:'Exchange submission outcome is unknown.';
+   await db().query("UPDATE orders SET status='SUBMISSION_UNKNOWN',raw=$1,updated_at=now() WHERE id=$2",[{submission:'unknown',clientOrderId,error:message},reservation.rows[0].id]);
+   await db().query("INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)",[reservation.rows[0].id,'SUBMITTING','SUBMISSION_UNKNOWN','CLOSE_SUBMISSION_OUTCOME_UNKNOWN',{error:message}]);
+   return NextResponse.json({ok:true,mode:'AUTONOMOUS',action:'CLOSE_POSITION',symbol,quantity:available,clientOrderId,reconciliationRequired:true,message:'Exchange submission outcome is unknown. The reserved client order id is retained; reconcile its status before any retry.'},{status:202,headers:{'Cache-Control':'no-store'}});
+  }
   const status=String(result.status||'ACKNOWLEDGED').toUpperCase();
-  const inserted=await db().query("INSERT INTO orders(user_id,exchange_id,symbol,side,type,quantity,price,client_order_id,exchange_order_id,status,raw) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",[userId,exchangeId,symbol,'SELL','MARKET',available,Number(result.avgPrice||result.price)||null,clientOrderId,String(result.orderId||''),status,result]);
-  await db().query("INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)",[inserted.rows[0].id,'CREATED',status,'CLOSE_SUBMITTED',result]);
+  const inserted=await db().query("UPDATE orders SET exchange_order_id=$1,status=$2,price=$3,raw=$4,updated_at=now() WHERE id=$5 RETURNING id",[String(result.orderId||''),status,Number(result.avgPrice||result.price)||null,result,reservation.rows[0].id]);
+  await db().query("INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)",[inserted.rows[0].id,'SUBMITTING',status,'CLOSE_SUBMITTED',result]);
   const tradeId=await createTradeForOrder({userId,exchangeId,orderId:inserted.rows[0].id,exchangeOrderId:String(result.orderId||''),clientOrderId,symbol,side:'SELL',executionMode:'AUTONOMOUS',quantity:available});
   await db().query("UPDATE trades SET state='CLOSING',closed_quantity=0,exit_reason=$1,updated_at=now() WHERE id=$2",[intent.reason,tradeId]);
   await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)",[tradeId,'CREATED','CLOSING','CLOSE_SUBMITTED','DRO_TOOL',intent.reason,result]);
