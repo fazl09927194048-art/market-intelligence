@@ -63,8 +63,10 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
     const tradeState=String(row.trade_state||'UNKNOWN').toUpperCase();
     let nextTrade=lifecycleState(nextOrder,tradeState,executed,requested,String(row.client_order_id||'').startsWith('FLI_CLOSE_'));
     if(!validTransition(tradeState,nextTrade)) nextTrade='RECONCILIATION_REQUIRED';
-    const avg=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
-    const last=num(remote?.lastFillPrice??remote?.price);
+    const avgRaw=num(remote?.avgPrice??remote?.averageFillPrice);
+    const lastRaw=num(remote?.lastFillPrice??remote?.lastExecutedPrice);
+    const avg=avgRaw!==undefined&&avgRaw>0?avgRaw:null;
+    const last=lastRaw!==undefined&&lastRaw>0?lastRaw:null;
     const fee=num(remote?.commission??remote?.fees);
     const remaining=Math.max(0,requested-executed);
     await db().query(`UPDATE trades SET state=$1,filled_quantity=$2,remaining_quantity=$3,average_fill_price=COALESCE($4,average_fill_price),last_fill_price=COALESCE($5,last_fill_price),fees=COALESCE($6,fees),submitted_at=COALESCE(submitted_at,created_at),first_fill_at=CASE WHEN $2>0 AND first_fill_at IS NULL THEN now() ELSE first_fill_at END,filled_at=CASE WHEN $1='FILLED' THEN COALESCE(filled_at,now()) ELSE filled_at END,exchange_order_id=COALESCE($8,exchange_order_id),updated_at=now() WHERE id=$7`,[nextTrade,executed,remaining,avg,last,fee,row.trade_id,remote?.orderId!==undefined?String(remote.orderId):null]);
