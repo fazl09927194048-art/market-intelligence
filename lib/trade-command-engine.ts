@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import {db,ensureExchangeSchema,getExchange,getTradingRisk,audit} from '@/lib/exchange/db';
+import {db,ensureExchangeSchema,getExchange,getTradingRisk,audit,withExchangeReconciliationLock} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {createTradeForOrder,reconcileOrderLifecycle} from '@/lib/trade-lifecycle';
 
@@ -12,6 +12,16 @@ function openPositionQuantity(trade:any){
  if(Number.isFinite(filled)&&filled>0) return Math.max(0,filled-(Number.isFinite(closed)?Math.max(0,closed):0));
  if(['FILLED','PROTECTED','MONITORING','ADJUSTING','CLOSING'].includes(state)&&Number.isFinite(original)&&original>0) return original;
  return 0;
+}
+
+
+async function withTradeReconciliationLock<T>(userId:string,tradeId:string,work:()=>Promise<T>):Promise<T>{
+ await ensureExchangeSchema();
+ const lookup=await db().query("SELECT exchange_id FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
+ if(!lookup.rows[0]) throw new Error('Trade not found.');
+ const exchangeId=String(lookup.rows[0].exchange_id||'');
+ if(!exchangeId) throw new Error('Trade has no exchange association.');
+ return withExchangeReconciliationLock(userId,exchangeId,work);
 }
 
 export function parseTradeIntent(input:string){
@@ -42,7 +52,7 @@ export async function createCommand(userId:string,tradeId:string|undefined,inten
 }
 
 
-export async function executeProtectionCommand(userId:string,tradeId:string,stopPrice:number,takeProfitPrice:number){
+async function executeProtectionCommandUnlocked(userId:string,tradeId:string,stopPrice:number,takeProfitPrice:number){
  await ensureExchangeSchema();
  if(!Number.isFinite(stopPrice)||stopPrice<=0||!Number.isFinite(takeProfitPrice)||takeProfitPrice<=0) throw new Error('Valid stop-loss and take-profit prices are required.');
  const t=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
@@ -85,7 +95,13 @@ export async function executeProtectionCommand(userId:string,tradeId:string,stop
  await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason) VALUES($1,$2,$3,$4,$5,$6)",[tradeId,trade.state,'PROTECTED','PROTECTION_PLACED','DRO_TOOL','Stop-loss and take-profit orders submitted']);
  return {mode,protected:true,stop,takeProfit:tp,verified:true};
 }
-export async function executeStopAdjustmentCommand(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
+
+/** Protection placement shares the same exchange lock as reconciliation and closes. */
+export async function executeProtectionCommand(userId:string,tradeId:string,stopPrice:number,takeProfitPrice:number){
+ return withTradeReconciliationLock(userId,tradeId,()=>executeProtectionCommandUnlocked(userId,tradeId,stopPrice,takeProfitPrice));
+}
+
+async function executeStopAdjustmentCommandUnlocked(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
  await ensureExchangeSchema();
  const r=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
  if(!r.rows[0]) throw new Error('Trade not found.');
@@ -149,7 +165,7 @@ export async function executeStopAdjustmentCommand(userId:string,tradeId:string,
  return {mode,adjusted:true,stopPrice:stop,order,verified:true};
 }
 
-export async function executeCloseCommand(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){
+async function executeCloseCommandUnlocked(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){
  await ensureExchangeSchema();
  const t=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
  if(!t.rows[0]) throw new Error('Trade not found.');
@@ -200,7 +216,23 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
  await db().query("UPDATE trade_commands SET status='SUBMITTED',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='RECEIVED' AND intent=$3",[tradeId,userId,intent]);
  await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)",[tradeId,trade.state,'CLOSING','COMMAND_EXECUTED','DRO_TOOL','Natural-language close command',result]);
  let verification:any=null;
- try{verification=await exchangeManager.status(x.record.name,x.credentials,trade.symbol,remoteId,clientOrderId);await reconcileOrderLifecycle(userId,String(trade.exchange_id),trade.symbol);}catch{}
+ try{verification=await exchangeManager.status(x.record.name,x.credentials,trade.symbol,remoteId,clientOrderId);}catch{}
  await audit({userId,action:intent,exchange:x.record.name,symbol:trade.symbol,orderId:remoteId||clientOrderId,source:'DRO_COMMAND',result:'Command submitted; verification attempted',status});
  return {mode,action:intent,intent:intentData,order:result,tradeId,closeTradeId,verification,verified:Boolean(verification?.status)};
+}
+
+
+/** Run post-close reconciliation only after releasing the command's exchange lock. */
+export async function executeCloseCommand(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){
+ const result=await withTradeReconciliationLock(userId,tradeId,()=>executeCloseCommandUnlocked(userId,tradeId,intent,quantityPct));
+ if(result?.mode==='AUTONOMOUS'&&result?.order){
+  try{
+   const lookup=await db().query("SELECT exchange_id FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
+   const exchangeId=String(lookup.rows[0]?.exchange_id||'');
+   if(exchangeId) await reconcileOrderLifecycle(userId,exchangeId,String(result.intent?.symbol||''));
+  }catch(error){
+   return {...result,reconciliationRequired:true,reconciliationError:error instanceof Error?error.message:'Post-close reconciliation failed',message:'The exchange close was submitted, but reconciliation needs retry. Do not submit a duplicate close command.'};
+  }
+ }
+ return result;
 }
