@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
-import {getExchange,getTradingRisk,audit,listExchanges} from '@/lib/exchange/db';
+import {getExchange,getTradingRisk,audit,listExchanges,withExchangeReconciliationLock,ReconciliationLockUnavailableError} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {ensureExchangeSchema,db} from '@/lib/exchange/db';
 import {createTradeForOrder,reconcileOrderLifecycle} from '@/lib/trade-lifecycle';
@@ -10,7 +10,7 @@ export const dynamic='force-dynamic';
 
 function n(v:unknown){const x=Number(v);return Number.isFinite(x)?x:0}
 
-export async function POST(req:NextRequest){
+async function postCloseUnlocked(req:NextRequest){
  try{
   const userId=await getSessionUserId();
   const b=await req.json();
@@ -53,8 +53,38 @@ export async function POST(req:NextRequest){
   await db().query("UPDATE trades SET state='CLOSING',closed_quantity=0,exit_reason=$1,updated_at=now() WHERE id=$2",[intent.reason,tradeId]);
   await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)",[tradeId,'CREATED','CLOSING','CLOSE_SUBMITTED','DRO_TOOL',intent.reason,result]);
   let verification:any=null;
-  try{verification=await exchangeManager.status(x.record.name,x.credentials,symbol,String(result.orderId||''),clientOrderId);await reconcileOrderLifecycle(userId,exchangeId,symbol);}catch{}
+  try{verification=await exchangeManager.status(x.record.name,x.credentials,symbol,String(result.orderId||''),clientOrderId);}catch{}
   await audit({userId,action:'CLOSE_POSITION',exchange:x.record.name,symbol,orderId:String(result.orderId||clientOrderId),source:'DRO_TOOL',result:'Position close submitted; verification attempted',status:status});
   return NextResponse.json({ok:true,mode:'AUTONOMOUS',action:'CLOSE_POSITION',symbol,side:'SELL',quantity:available,tradeId,order:result,verification,reason:intent.reason});
  }catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Close position failed'},{status:502})}
+}
+
+/** Serialize close submission; run follow-up reconciliation only after releasing the lock. */
+export async function POST(req:NextRequest){
+ try{
+  const userId=await getSessionUserId();
+  const body=await req.clone().json().catch(()=>({}));
+  let exchangeId=String(body.exchangeId||'');
+  if(!exchangeId){
+   const xs=await listExchanges(userId);
+   if(xs.length!==1)return NextResponse.json({ok:false,error:'Select exchangeId when multiple exchanges are connected.'},{status:409});
+   exchangeId=String(xs[0].id);
+  }
+  const response=await withExchangeReconciliationLock(userId,exchangeId,()=>postCloseUnlocked(req));
+  if(response.status<400){
+   const payload=await response.clone().json().catch(()=>null);
+   if(payload?.ok&&String(payload.mode||'').toUpperCase()==='AUTONOMOUS'){
+    try{
+     const sync=await reconcileOrderLifecycle(userId,exchangeId,String(payload.symbol||''));
+     if(sync.errors?.length)return NextResponse.json({...payload,reconciliationRequired:true,reconciliation:sync,message:'Close was submitted; reconciliation reported unresolved exchange state. Do not send a duplicate close.'},{status:202,headers:{'Cache-Control':'no-store'}});
+    }catch(error){
+     return NextResponse.json({...payload,reconciliationRequired:true,reconciliationError:error instanceof Error?error.message:'Reconciliation failed',message:'Close was submitted; reconciliation needs retry. Do not send a duplicate close.'},{status:202,headers:{'Cache-Control':'no-store'}});
+    }
+   }
+  }
+  return response;
+ }catch(e){
+  if(e instanceof ReconciliationLockUnavailableError)return NextResponse.json({ok:false,error:e.message,code:'RECONCILIATION_IN_PROGRESS'},{status:409,headers:{'Retry-After':'3','Cache-Control':'no-store'}});
+  return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Close position failed'},{status:502});
+ }
 }
