@@ -22,7 +22,7 @@ export function normalizeMarketQuery(input: MarketQueryInput): MarketQueryResult
   }
 
   const rawLimit = input.limit ?? '200';
-  if (!/^\\d{1,3}$/.test(rawLimit)) {
+  if (!/^\d{1,3}$/.test(rawLimit)) {
     return { ok: false, error: 'Invalid candle limit.' };
   }
   const limit = Number(rawLimit);
