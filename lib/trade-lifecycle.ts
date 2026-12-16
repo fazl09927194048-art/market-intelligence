@@ -8,6 +8,14 @@ const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EX
 export type LifecycleSync={checked:number;updated:number;events:number;open:number;terminal:number;errors:string[];checkedAt:string};
 
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
+function remoteAveragePrice(remote:any,executed:number){
+ const direct=num(remote?.avgPrice??remote?.averageFillPrice);
+ if(direct!==undefined&&direct>0)return direct;
+ const quote=num(remote?.cummulativeQuoteQty??remote?.cumQuote??remote?.cumQuoteQty);
+ if(quote!==undefined&&quote>0&&executed>0)return quote/executed;
+ const fallback=num(remote?.price);
+ return fallback!==undefined&&fallback>0?fallback:undefined;
+}
 
 async function cancelProtectionOrderSet(exchangeName:string,credentials:any,symbol:string,ids:any[]){
  const remaining:string[]=[];
@@ -53,7 +61,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
      fills=rawFills.filter((fill:any)=>String(fill?.orderId||row.exchange_order_id)===String(row.exchange_order_id));
      const executionFills=aggregateExecutionFills({rows:fills,complete:paginationComplete,blockers:fillEnvelope?.blockers});
      const reportedExecuted=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??0;
-     const reportedAverage=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
+     const reportedAverage=remoteAveragePrice(remote,reportedExecuted);
      executionVerified=reportedExecuted<=0
       ? executionFills.complete===false && fills.length===0
       : matchesExecutionFillTotals(executionFills,reportedExecuted,reportedAverage??null);
