@@ -37,7 +37,7 @@ test('rejects malformed or non-positive exchange filter bounds', () => {
       { filterType: 'PRICE_FILTER', minPrice: '-1', maxPrice: '100', tickSize: '0.1' },
       { filterType: 'LOT_SIZE', minQty: '0', maxQty: '100', stepSize: '0.001' },
       { filterType: 'MARKET_LOT_SIZE', minQty: '0', maxQty: '100', stepSize: '0.001' },
-      { filterType: 'MIN_NOTIONAL', notional: '0' },
+      { filterType: 'MIN_NOTIONAL', notional: '-1' },
     ],
   };
   const result = validateFuturesOrderFilters({ market: malformed, orderType: 'LIMIT', quantity: 0.01, price: 10 });

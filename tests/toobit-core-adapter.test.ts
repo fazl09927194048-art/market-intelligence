@@ -75,6 +75,7 @@ test('maps exchange contract metadata and preserves contract multiplier and nati
       quoteAsset: 'USDT',
       inverse: false,
       contractMultiplier: '0.001',
+      minTradePrecision: '0.1',
       filters: [
         { filterType: 'PRICE_FILTER', minPrice: '0.01', maxPrice: '1000000', tickSize: '0.1' },
         { filterType: 'LOT_SIZE', minQty: '1', maxQty: '100000', stepSize: '1' },
@@ -86,6 +87,8 @@ test('maps exchange contract metadata and preserves contract multiplier and nati
   assert.equal(markets.symbols[0].symbol, 'BTCUSDT');
   assert.equal(markets.symbols[0].contractSymbol, 'BTC-SWAP-USDT');
   assert.equal(markets.symbols[0].contractMultiplier, '0.001');
+  assert.equal(markets.symbols[0].quantityUnit, 'BASE_ASSET');
+  assert.equal(markets.symbols[0].minTradePrecision, '0.1');
   assert.equal(markets.symbols[0].filters[1].filterType, 'LOT_SIZE');
   assert.equal(markets.symbols[0].filters.some((f: any) => f.filterType === 'MARKET_LOT_SIZE'), false);
 });
