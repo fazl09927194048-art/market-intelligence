@@ -294,8 +294,26 @@ const adapter: ExchangeAdapter = {
       if (multiplier === undefined) throw new Error('Toobit protection contract multiplier is missing; coverage cannot be reconciled.');
       const contractsQty = Number(row.origQty ?? 0);
       if (!Number.isFinite(contractsQty) || contractsQty < 0) throw new Error('Toobit protection quantity is invalid.');
-      return { ...row, contractMultiplier: multiplier, baseQuantity: contractsQty === 0 ? null : contractsQty * multiplier,
-        status: String(row.status || '').toUpperCase() };
+      const stopCategory = String(row.stopCategory || '').toUpperCase();
+      const stopOrderType = String(row.stopOrderType || '').toUpperCase();
+      const isPositionTpSl = stopCategory === 'STOP_PROFIT_LOSS';
+      const normalizedType = isPositionTpSl && stopOrderType === 'STOP_LOSS'
+        ? 'STOP_MARKET'
+        : isPositionTpSl && stopOrderType === 'TAKE_PROFIT'
+          ? 'TAKE_PROFIT_MARKET'
+          : String(row.type || '').toUpperCase();
+      const isFullPosition = isPositionTpSl && contractsQty === 0;
+      const rawStatus = String(row.status || '').toUpperCase();
+      return {
+        ...row,
+        type: normalizedType,
+        reduceOnly: isPositionTpSl || row.reduceOnly === true,
+        closePosition: isFullPosition || row.closePosition === true,
+        contractMultiplier: multiplier,
+        baseQuantity: contractsQty === 0 ? null : contractsQty * multiplier,
+        quantityUnit: 'BASE_ASSET',
+        status: rawStatus === 'ORDER_NEW' ? 'NEW' : rawStatus,
+      };
     });
     return { orders: all, complete: plan.complete && tpSl.complete,
       blockers: [...plan.blockers, ...tpSl.blockers], pagesScanned: plan.pagesScanned + tpSl.pagesScanned,

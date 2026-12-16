@@ -145,3 +145,17 @@ test('uses normalized base quantity rather than Toobit contract count for protec
  ];
  assert.equal(compareFuturesPositions([trade],position,orders).protection.issues.length,0);
 });
+
+
+test('reconciles Toobit V2 full-position stop loss and exact-size take profit after native normalization',()=>{
+ const trade={id:'toobit-v2',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:0.003,filled_quantity:0.003,closed_quantity:0,original_quantity:0.003,protection_status:'PROTECTED',stop_order_id:'sl-full',take_profit_order_id:'tp-sized'};
+ const position=[{symbol:'BTCUSDT',positionAmt:'0.003',positionSide:'LONG'}];
+ const orders=[
+  {symbol:'BTCUSDT',orderId:'sl-full',type:'STOP_MARKET',side:'SELL',positionSide:'LONG',status:'NEW',reduceOnly:true,closePosition:true,origQty:'0',baseQuantity:null,quantityUnit:'BASE_ASSET'},
+  {symbol:'BTCUSDT',orderId:'tp-sized',type:'TAKE_PROFIT_MARKET',side:'SELL',positionSide:'LONG',status:'NEW',reduceOnly:true,closePosition:false,origQty:'3',baseQuantity:0.003,quantityUnit:'BASE_ASSET'}
+ ];
+ const report=compareFuturesPositions([trade],position,orders);
+ assert.equal(report.protection.issues.length,0);
+ assert.equal(report.protection.untrackedOrders.length,0);
+ assert.equal(report.summary.issues,0);
+});
