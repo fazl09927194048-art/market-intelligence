@@ -10,7 +10,7 @@ export class ReconciliationLockUnavailableError extends Error {
  }
 }
 
-/** Session-scoped PostgreSQL advisory lock; callback work always runs on the lock-owning session. */
+/** Session-scoped PostgreSQL advisory lock held on a dedicated pooled session while callback work uses the application's database pool. */
 export async function withSessionAdvisoryLock<T>(
  connect:()=>Promise<LockClient>,
  userId:string,
