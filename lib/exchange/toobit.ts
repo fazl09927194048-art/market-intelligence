@@ -80,7 +80,7 @@ export function normalizeToobitSymbol(input: unknown) {
 function multiplyDecimalStrings(left: unknown, right: unknown): string {
   const parse = (value: unknown) => {
     const text = String(value ?? '').trim();
-    if (!/^\\d+(?:\\.\\d+)?$/.test(text)) {
+    if (!/^\d+(?:\.\d+)?$/.test(text)) {
       throw new Error('Toobit fill quantity or contract multiplier is not a plain decimal; reconciliation is blocked.');
     }
     const [whole, fraction = ''] = text.split('.');
@@ -286,7 +286,7 @@ const adapter: ExchangeAdapter = {
       let minId: bigint | null = null;
       for (const raw of batch) {
         const id = String(raw?.orderId ?? '').trim();
-        if (!/^\\d+$/.test(id)) {
+        if (!/^\d+$/.test(id)) {
           throw new Error('TOOBIT_OPEN_ORDERS_INVALID_ID: An open order has a missing or invalid numeric orderId; reconciliation is blocked.');
         }
         const numericId = BigInt(id);
@@ -428,7 +428,7 @@ const adapter: ExchangeAdapter = {
       .find((item: any) => String(item?.symbol || '').toUpperCase() === contract);
     const multiplierText = String(contractRow?.contractMultiplier ?? '').trim();
     const multiplier = Number(multiplierText);
-    if (!Number.isFinite(multiplier) || multiplier <= 0 || !/^\\d+(?:\\.\\d+)?$/.test(multiplierText)) {
+    if (!Number.isFinite(multiplier) || multiplier <= 0 || !/^\d+(?:\.\d+)?$/.test(multiplierText)) {
       throw new Error('Toobit contract multiplier is unavailable or malformed; fill quantities cannot be normalized safely.');
     }
     const rows: any[] = [];
@@ -451,7 +451,7 @@ const adapter: ExchangeAdapter = {
       let minId: bigint | null = null;
       for (const raw of batch) {
         const idText = String(raw?.id ?? '').trim();
-        if (!/^\\d+$/.test(idText)) { blockers.push('Toobit trade row has a missing or invalid 64-bit trade id.'); continue; }
+        if (!/^\d+$/.test(idText)) { blockers.push('Toobit trade row has a missing or invalid 64-bit trade id.'); continue; }
         const id = BigInt(idText);
         if (id > 9223372036854775807n) { blockers.push('Toobit trade ID exceeds the supported signed 64-bit range.'); continue; }
         if (cursor !== undefined && id >= BigInt(cursor)) {
