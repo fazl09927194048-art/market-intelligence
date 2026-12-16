@@ -2,7 +2,7 @@ function modeWillBeAutonomous(requested:unknown,risk:any){return String(risk.exe
 import {NextRequest,NextResponse} from 'next/server';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
-import {getExchange,ensureExchangeSchema,db,audit,getTradingRisk,withExchangeReconciliationLock,ReconciliationLockUnavailableError} from '@/lib/exchange/db';
+import {getExchange,ensureExchangeSchema,db,audit,getTradingRisk,withExchangeReconciliationLock,withUserTradingControlLock,ReconciliationLockUnavailableError} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {runIntelligenceCycle} from '@/lib/intelligence-loop';
 import {createTradeForOrder} from '@/lib/trade-lifecycle';
@@ -112,7 +112,7 @@ export async function POST(req:NextRequest){
   const body=await req.clone().json().catch(()=>({}));
   const exchangeId=String(body.exchangeId||'');
   if(!exchangeId)return NextResponse.json({ok:false,error:'exchangeId is required.'},{status:400});
-  return await withExchangeReconciliationLock(userId,exchangeId,()=>postOrderUnlocked(req));
+  return await withUserTradingControlLock(userId,()=>withExchangeReconciliationLock(userId,exchangeId,()=>postOrderUnlocked(req)));
  }catch(e){
   if(e instanceof ReconciliationLockUnavailableError)return NextResponse.json({ok:false,error:e.message,code:'RECONCILIATION_IN_PROGRESS'},{status:409,headers:{'Retry-After':'3','Cache-Control':'no-store'}});
   return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Order submission failed'},{status:502});
