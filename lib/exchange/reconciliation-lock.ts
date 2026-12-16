@@ -31,7 +31,8 @@ export async function withSessionAdvisoryLock<T>(
  }finally{
   if(acquired){
    try{
-    await client.query('SELECT pg_advisory_unlock(hashtext($1),hashtext($2))',[userId,lockNamespace]);
+    const unlocked=await client.query('SELECT pg_advisory_unlock(hashtext($1),hashtext($2)) AS unlocked',[userId,lockNamespace]);
+    if(unlocked.rows[0]?.unlocked!==true) destroyClient=true;
    }catch{
     destroyClient=true;
    }
