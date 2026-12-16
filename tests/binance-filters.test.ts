@@ -30,3 +30,10 @@ test('uses quote quantity for spot market notional checks', () => {
   assert.doesNotThrow(() => validateBinanceOrderFilters({ market, quoteQuantity: '10', marketOrder: true }));
   assert.throws(() => validateBinanceOrderFilters({ market, quoteQuantity: '4.99', marketOrder: true }), /BINANCE_MIN_NOTIONAL/);
 });
+
+test('accepts small decimal quantities represented with scientific notation', () => {
+  const tinyMarket = { symbol: 'TINYUSDT', status: 'TRADING', filters: [
+    { filterType: 'LOT_SIZE', minQty: '0.0000001', maxQty: '1', stepSize: '0.0000001' }
+  ] };
+  assert.doesNotThrow(() => validateBinanceOrderFilters({ market: tinyMarket, quantity: 1e-7, marketOrder: false }));
+});
