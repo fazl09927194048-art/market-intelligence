@@ -85,6 +85,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
     feeAccounting={...feeAccounting,complete:false,unresolvedAssets:['FILL_EXECUTION_MISMATCH']};
    }
    const executed=hasExecution&&executionVerified?reportedExecuted:0;
+   const persistedExecuted=executionVerified?reportedExecuted:(num(row.filled_quantity)??0);
    const lifecycleOrderStatus=(['FILLED','PARTIALLY_FILLED'].includes(remoteStatus)&&(!hasExecution||!executionVerified))?'RECONCILIATION_REQUIRED':remoteStatus;
    // Persist only the last confirmed complete fee total. Partial pages are diagnostic
    // data only and must not become the baseline for a later incremental fee delta.
@@ -116,8 +117,8 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
     if(!validTransition(tradeState,nextTrade)) nextTrade='RECONCILIATION_REQUIRED';
     const avg=executionVerified?reportedAverage:undefined;
     const last=num(remote?.lastFillPrice??remote?.price);
-    const remaining=remainingPositionQuantity(Boolean(row.parent_trade_id),requested,executed,num(row.closed_quantity)??0);
-    await db().query(`UPDATE trades SET state=$1,filled_quantity=$2,remaining_quantity=$3,average_fill_price=COALESCE($4,average_fill_price),last_fill_price=COALESCE($5,last_fill_price),submitted_at=COALESCE(submitted_at,created_at),first_fill_at=CASE WHEN $2>0 AND first_fill_at IS NULL THEN now() ELSE first_fill_at END,filled_at=CASE WHEN $1='FILLED' THEN COALESCE(filled_at,now()) ELSE filled_at END,updated_at=now() WHERE id=$6`,[nextTrade,executed,remaining,avg,last,row.trade_id]);
+    const remaining=remainingPositionQuantity(Boolean(row.parent_trade_id),requested,persistedExecuted,num(row.closed_quantity)??0);
+    await db().query(`UPDATE trades SET state=$1,filled_quantity=$2,remaining_quantity=$3,average_fill_price=COALESCE($4,average_fill_price),last_fill_price=COALESCE($5,last_fill_price),submitted_at=COALESCE(submitted_at,created_at),first_fill_at=CASE WHEN $2>0 AND first_fill_at IS NULL THEN now() ELSE first_fill_at END,filled_at=CASE WHEN $1='FILLED' THEN COALESCE(filled_at,now()) ELSE filled_at END,updated_at=now() WHERE id=$6`,[nextTrade,persistedExecuted,remaining,avg,last,row.trade_id]);
     if(nextTrade==='CLOSED') await db().query("UPDATE trades SET closed_at=COALESCE(closed_at,now()),updated_at=now() WHERE id=$1",[row.trade_id]);
     if(nextTrade!==tradeState){
      await db().query('INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)',[row.trade_id,tradeState,nextTrade,'EXCHANGE_RECONCILIATION','system','Remote exchange state synchronized',remote]);
