@@ -51,6 +51,15 @@ export function calculateDynamicRisk(i:DynamicRiskInput):DynamicRiskResult{
  const consecutiveLosses=Math.max(0,Math.floor(Number(i.consecutiveLosses)||0));
  const remainingDaily=Math.max(0,maxDaily-dailyLoss);
  if(!finite(entry)||entry<=0||!finite(stop)||stop<=0||stopDistancePct<=0) blocks.push('Invalid entry/stop distance.');
+ // Absolute distance alone is insufficient: a stop on the profitable side is not protective.
+ if(finite(entry)&&finite(stop)){
+  if(i.side==='BUY'&&stop>=entry) blocks.push('Long stop-loss must be strictly below entry.');
+  if(i.side==='SELL'&&stop<=entry) blocks.push('Short stop-loss must be strictly above entry.');
+ }
+ if(finite(i.takeProfit)&&i.takeProfit>0&&finite(entry)){
+  if(i.side==='BUY'&&i.takeProfit<=entry) blocks.push('Long take-profit must be strictly above entry.');
+  if(i.side==='SELL'&&i.takeProfit>=entry) blocks.push('Short take-profit must be strictly below entry.');
+ }
  if(stopDistancePct>20) blocks.push('Stop distance is too wide for controlled position sizing.');
  if(sourceDown>0) blocks.push('A critical Futures price or candle source is unavailable.'); if(optionalSourceDown>0) reasons.push(`${optionalSourceDown} optional market source(s) are unavailable; their evidence is excluded.`);
  if(Number.isFinite(liquidityConfidence)&&liquidityConfidence<35) blocks.push('Liquidity confidence is too low for controlled execution.');
