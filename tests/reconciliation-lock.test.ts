@@ -41,3 +41,13 @@ test('does not run work when the advisory lock is unavailable',async()=>{
  assert.equal(workCalled,false);
  assert.equal(released,true);
 });
+
+test('destroys the connection if PostgreSQL reports that the session lock was not released',async()=>{
+ let releaseArg:unknown;
+ const connect=async()=>({
+  query:async(sql:string)=>({rows:[{locked:sql.includes('pg_try_advisory_lock')?true:false,unlocked:false}]}),
+  release:(arg?:Error|boolean)=>{releaseArg=arg;}
+ });
+ assert.equal(await withSessionAdvisoryLock(connect,'u','e',async()=>'ok'),'ok');
+ assert.equal(releaseArg,true);
+});
