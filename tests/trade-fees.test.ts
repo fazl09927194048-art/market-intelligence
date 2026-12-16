@@ -27,6 +27,28 @@ test('converts third-asset commission only with an explicit market price',()=>{
  assert.equal(complete.quoteFees,6);
 });
 
+test('subtracts maker rebates from commission and preserves net rebates as negative quote fees',()=>{
+ const fee=convertFillsToQuoteFees([
+  {commission:'0.01',makerRebate:'0.004',commissionAsset:'USDT'},
+  {commission:'0.005',makerRebate:'0.02',commissionAsset:'USDT'}
+ ],'BTCUSDT');
+ assert.equal(fee.complete,true);
+ assert.ok(Math.abs(fee.quoteFees-(-0.009))<1e-12);
+});
+
+test('converts maker rebates in base and third assets using the same conversion rules',()=>{
+ const base=convertFillsToQuoteFees([
+  {commission:'0',makerRebate:'0.00001',commissionAsset:'BTC',price:'60000'}
+ ],'BTCUSDT');
+ assert.equal(base.complete,true);
+ assert.ok(Math.abs(base.quoteFees-(-0.6))<1e-12);
+ const third=convertFillsToQuoteFees([
+  {commission:'0.001',makerRebate:'0.002',commissionAsset:'BNB'}
+ ],'BTCUSDT',{BNB:500});
+ assert.equal(third.complete,true);
+ assert.equal(third.quoteFees,-0.5);
+});
+
 test('does not silently treat malformed fee data as zero',()=>{
  const result=convertFillsToQuoteFees([{commission:'not-a-number',commissionAsset:'USDT'}],'BTCUSDT');
  assert.equal(result.complete,false);
@@ -52,6 +74,13 @@ test('releases remaining entry fees only after fee accounting is complete',()=>{
  assert.equal(calculateUnallocatedEntryFees(1,0.4,true),0.6);
 });
 
+
+test('allocates net maker rebates proportionally as negative fees and preserves remaining credit',()=>{
+ assert.equal(calculateEntryFeeAllocation(-1,0,0.25,1),-0.25);
+ assert.equal(calculateEntryFeeAllocation(-1,-0.25,0.5,1),-0.5);
+ assert.equal(calculateUnallocatedEntryFees(-1,-0.25,true),-0.75);
+ assert.equal(calculateTargetEntryFeeAllocation(-1,0.4,1),-0.4);
+});
 
 test('recomputes cumulative entry-fee allocation as partial closes accumulate',()=>{
  assert.equal(calculateTargetEntryFeeAllocation(1,0.4,1),0.4);
