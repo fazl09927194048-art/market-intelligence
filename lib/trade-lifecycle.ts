@@ -113,13 +113,11 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
        const reportedAverage=num(remote?.avgPrice??remote?.averageFillPrice);
        let exitPrice:number|undefined;
        if(currentCumulativeQuote!==undefined&&currentCumulativeQuote>0){
-        const quoteDelta=currentCumulativeQuote-(previousCumulativeQuote??0);
+        const quoteDelta=priorFilled<=0?currentCumulativeQuote:currentCumulativeQuote-(previousCumulativeQuote??0);
         if(quoteDelta>0)exitPrice=quoteDelta/deltaFilled;
-       }else if(lastFillPrice!==undefined&&lastFillPrice>0){
-        exitPrice=lastFillPrice;
-       }else if(priorFilled<=0&&reportedAverage!==undefined&&reportedAverage>0){
-        exitPrice=reportedAverage;
        }
+       if((exitPrice===undefined||exitPrice<=0)&&lastFillPrice!==undefined&&lastFillPrice>0)exitPrice=lastFillPrice;
+       if((exitPrice===undefined||exitPrice<=0)&&priorFilled<=0&&reportedAverage!==undefined&&reportedAverage>0)exitPrice=reportedAverage;
        const priorRealized=num(p.realized_pnl)??0;
        const side=String(p.side||'BUY').toUpperCase();
        const pnlVerified=entryPrice!==undefined&&entryPrice>0&&exitPrice!==undefined&&exitPrice>0;
