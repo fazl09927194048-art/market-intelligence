@@ -48,3 +48,13 @@ test('normalizes valid order book levels and rejects crossed or empty books', ()
   assert.equal(validateOrderBookLevels([['103', '1']], [['102', '1']]).valid, false);
   assert.equal(validateOrderBookLevels([], [['102', '1']]).valid, false);
 });
+
+test('accepts a valid 31-day monthly Futures candle using calendar boundaries', () => {
+  const openTime = Date.UTC(2026, 0, 1);
+  const closeTime = Date.UTC(2026, 1, 1) - 1;
+  const result = validateFuturesKlineRows([
+    kline({ 0: openTime, 6: closeTime }),
+  ], '1M', Date.UTC(2026, 1, 1, 0, 1));
+  assert.equal(result.candles.length, 1);
+  assert.equal(result.rejected, 0);
+});
