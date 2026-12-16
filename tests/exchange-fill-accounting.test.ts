@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregateBinanceFills, matchesBinanceOrderExecution, aggregateExecutionFills, matchesExecutionFillTotals } from '../lib/exchange/fill-accounting';
+import { aggregateBinanceFills, matchesBinanceOrderExecution, aggregateExecutionFills, matchesExecutionFillTotals, resolveReportedAverageFillPrice } from '../lib/exchange/fill-accounting';
 import { fetchAllBinanceOrderFills } from '../lib/exchange/fill-pagination';
 
 test('aggregates execution quantity, weighted average, realized PnL and commissions by asset', () => {
@@ -174,4 +174,17 @@ test('exchange-neutral fill reconciliation accepts normalized Toobit base-asset 
   assert.equal(fills.executedQuantity, 0.5);
   assert.equal(fills.averagePrice, 40200);
   assert.equal(matchesExecutionFillTotals(fills, 0.5, 40200), true);
+});
+
+
+test('does not substitute a limit/order price for a missing average execution price', () => {
+  assert.equal(resolveReportedAverageFillPrice({ price: '42000', avgPrice: '0' }, 0.5), null);
+  assert.equal(resolveReportedAverageFillPrice({ price: '42000' }, 0.5), null);
+  assert.equal(resolveReportedAverageFillPrice({ avgPrice: '42100', price: '42000' }, 0.5), 42100);
+  assert.equal(resolveReportedAverageFillPrice({ cumQuote: '21050' }, 0.5), 42100);
+});
+
+test('rejects average fill price resolution when cumulative quote or execution quantity is invalid', () => {
+  assert.equal(resolveReportedAverageFillPrice({ cumQuote: '0', price: '42000' }, 0.5), null);
+  assert.equal(resolveReportedAverageFillPrice({ cumQuote: '21050' }, 0), null);
 });

@@ -2,19 +2,14 @@ import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {convertFillsToQuoteFees,splitTradingSymbol,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation} from '@/lib/trade-fees';
 import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity,protectionStateAfterPartialClose,isActiveProtectionStatus} from '@/lib/exchange/lifecycle-state';
-import {aggregateExecutionFills,matchesExecutionFillTotals} from '@/lib/exchange/fill-accounting';
+import {aggregateExecutionFills,matchesExecutionFillTotals,resolveReportedAverageFillPrice} from '@/lib/exchange/fill-accounting';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
 export type LifecycleSync={checked:number;updated:number;events:number;open:number;terminal:number;errors:string[];checkedAt:string};
 
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
 function remoteAveragePrice(remote:any,executed:number){
- const direct=num(remote?.avgPrice??remote?.averageFillPrice);
- if(direct!==undefined&&direct>0)return direct;
- const quote=num(remote?.cummulativeQuoteQty??remote?.cumQuote??remote?.cumQuoteQty);
- if(quote!==undefined&&quote>0&&executed>0)return quote/executed;
- const fallback=num(remote?.price);
- return fallback!==undefined&&fallback>0?fallback:undefined;
+ return resolveReportedAverageFillPrice(remote,executed) ?? undefined;
 }
 
 async function cancelProtectionOrderSet(exchangeName:string,credentials:any,symbol:string,ids:any[]){
@@ -58,12 +53,17 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
      const fillEnvelope=fillResponse&&typeof fillResponse==='object'&&!Array.isArray(fillResponse)?fillResponse as {rows?:unknown[];complete?:unknown;blockers?:unknown}:null;
      const rawFills=Array.isArray(fillResponse)?fillResponse:Array.isArray(fillEnvelope?.rows)?fillEnvelope.rows:[];
      const paginationComplete=Array.isArray(fillResponse)?rawFills.length<1000:fillEnvelope?.complete===true;
-     fills=rawFills.filter((fill:any)=>String(fill?.orderId||row.exchange_order_id)===String(row.exchange_order_id));
-     const executionFills=aggregateExecutionFills({rows:fills,complete:paginationComplete,blockers:fillEnvelope?.blockers});
+     const fillBlockers=Array.isArray(fillEnvelope?.blockers)?fillEnvelope.blockers.filter((item):item is string=>typeof item==='string'):[];
+     const targetOrderId=String(row.exchange_order_id);
+     const hasUnattributedFill=rawFills.some((fill:any)=>!fill||typeof fill!=='object'||String(fill.orderId??'')!==targetOrderId);
+     if(hasUnattributedFill)fillBlockers.push('Fill response contains a missing or mismatched order ID; execution cannot be attributed safely.');
+     fills=rawFills.filter((fill:any)=>fill&&typeof fill==='object'&&String(fill.orderId??'')===targetOrderId);
+     const executionFills=aggregateExecutionFills({rows:fills,complete:paginationComplete,blockers:fillBlockers});
      const reportedExecuted=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??0;
      const reportedAverage=remoteAveragePrice(remote,reportedExecuted);
-     executionVerified=reportedExecuted<=0
-      ? executionFills.complete===false && fills.length===0
+     const noExecutionConfirmed=reportedExecuted<=0&&rawFills.length===0&&paginationComplete&&fillBlockers.length===0;
+     executionVerified=noExecutionConfirmed
+      ? true
       : matchesExecutionFillTotals(executionFills,reportedExecuted,reportedAverage??null);
      const pair=splitTradingSymbol(row.symbol);
      const thirdAssetPrices:Record<string,number>={};

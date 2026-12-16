@@ -177,3 +177,21 @@ export function matchesExecutionFillTotals(
   return Math.abs(fills.executedQuantity - expectedExecutedQuantity) <= quantityTolerance &&
     Math.abs(fills.averagePrice - expectedAveragePrice) <= priceTolerance;
 }
+
+
+/**
+ * Resolve an exchange-reported average execution price. A limit/order price is
+ * deliberately not accepted as a substitute for an average fill price.
+ */
+export function resolveReportedAverageFillPrice(remote: unknown, executedQuantity: number): number | null {
+  if (!remote || typeof remote !== 'object' || !Number.isFinite(executedQuantity) || executedQuantity <= 0) return null;
+  const row = remote as Record<string, unknown>;
+  const direct = Number(row.avgPrice ?? row.averageFillPrice);
+  if (Number.isFinite(direct) && direct > 0) return direct;
+  for (const key of ['cummulativeQuoteQty', 'cumQuote', 'cumQuoteQty']) {
+    if (row[key] === undefined || row[key] === null) continue;
+    const quote = Number(row[key]);
+    if (Number.isFinite(quote) && quote > 0) return quote / executedQuantity;
+  }
+  return null;
+}
