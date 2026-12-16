@@ -59,3 +59,8 @@ export function calculateTargetEntryFeeAllocation(totalFees:number,closedQuantit
  if(total===0||closed<=0||filled<=0)return 0;
  return total*Math.min(closed,filled)/filled;
 }
+
+
+export function hasMaterialFeeAdjustment(delta:number,epsilon=1e-12){
+ return Number.isFinite(delta)&&Math.abs(delta)>Math.max(0,Number.isFinite(epsilon)?epsilon:1e-12);
+}

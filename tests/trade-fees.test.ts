@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {convertFillsToQuoteFees,splitTradingSymbol,calculateEntryFeeAllocation,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation} from '../lib/trade-fees';
+import {convertFillsToQuoteFees,splitTradingSymbol,calculateEntryFeeAllocation,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation,hasMaterialFeeAdjustment} from '../lib/trade-fees';
 
 test('splits common Binance quote assets without guessing unsupported pairs',()=>{
  assert.deepEqual(splitTradingSymbol('BTCUSDT'),{baseAsset:'BTC',quoteAsset:'USDT'});
@@ -94,4 +94,12 @@ test('recomputes cumulative entry-fee allocation as partial closes accumulate',(
  assert.equal(calculateTargetEntryFeeAllocation(1,0.4,1),0.4);
  assert.equal(calculateTargetEntryFeeAllocation(1,0.7,1),0.7);
  assert.equal(calculateTargetEntryFeeAllocation(1,2,1),1);
+});
+
+
+test('applies material fee adjustments in either direction, including rebate credits',()=>{
+ assert.equal(hasMaterialFeeAdjustment(0.25),true);
+ assert.equal(hasMaterialFeeAdjustment(-0.75),true);
+ assert.equal(hasMaterialFeeAdjustment(0),false);
+ assert.equal(hasMaterialFeeAdjustment(1e-13),false);
 });

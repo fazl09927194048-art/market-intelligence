@@ -1,6 +1,6 @@
 import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
-import {convertFillsToQuoteFees,splitTradingSymbol,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation,calculateIncrementalFeeDelta} from '@/lib/trade-fees';
+import {convertFillsToQuoteFees,splitTradingSymbol,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation,calculateIncrementalFeeDelta,hasMaterialFeeAdjustment} from '@/lib/trade-fees';
 import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity,protectionStateAfterPartialClose,isActiveProtectionStatus} from '@/lib/exchange/lifecycle-state';
 import {aggregateExecutionFills,matchesExecutionFillTotals,resolveReportedAverageFillPrice} from '@/lib/exchange/fill-accounting';
 
@@ -272,7 +272,7 @@ export async function finalizeTradeOutcome(userId:string,tradeId:string){
  await ensureExchangeSchema();
  const r=await db().query('SELECT * FROM trades WHERE id=$1 AND user_id=$2',[tradeId,userId]); let t=r.rows[0]; if(!t||String(t.state)!=='CLOSED'||(String(t.execution_mode||'').toUpperCase()!=='PAPER'&&!Boolean(t.fees_complete))) return false;
  const unallocatedEntryFees=calculateUnallocatedEntryFees(num(t.fees)??0,num(t.fees_allocated)??0,Boolean(t.entry_fees_complete));
- if(unallocatedEntryFees>0){
+ if(hasMaterialFeeAdjustment(unallocatedEntryFees)){
   await db().query("UPDATE trades SET realized_pnl=COALESCE(realized_pnl,0)-$2,fees_allocated=COALESCE(fees_allocated,0)+$2,updated_at=now() WHERE id=$1 AND user_id=$3 AND state='CLOSED' AND entry_fees_complete=true",[tradeId,unallocatedEntryFees,userId]);
   const refreshed=await db().query('SELECT * FROM trades WHERE id=$1 AND user_id=$2',[tradeId,userId]);t=refreshed.rows[0];
  }
