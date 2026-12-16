@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import {db,ensureExchangeSchema,getExchange,getTradingRisk,audit,withExchangeReconciliationLock} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
-import {createTradeForOrder,reconcileOrderLifecycle} from '@/lib/trade-lifecycle';
+import {createTradeForOrder,runExchangeReconciliation} from '@/lib/trade-lifecycle';
 
 export type TradeIntent='CLOSE_POSITION'|'PARTIAL_CLOSE'|'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'|'MONITOR_ONLY'|'CONDITIONAL_CLOSE'|'UNKNOWN';
 function openPositionQuantity(trade:any){
@@ -163,7 +163,7 @@ export async function executeStopAdjustmentCommand(userId:string,tradeId:string,
  return withExchangeReconciliationLock(userId,exchangeId,()=>executeStopAdjustmentCommandUnlocked(userId,tradeId,intent,requestedStop));
 }
 
-export async function executeCloseCommand(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100,commandId?:string){
+async function executeCloseCommandUnlocked(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100,commandId?:string){
  await ensureExchangeSchema();
  const t=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
  if(!t.rows[0]) throw new Error('Trade not found.');
@@ -236,7 +236,26 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
  if(commandId) await db().query("UPDATE trade_commands SET status='SUBMITTED',payload=payload || $3::jsonb,updated_at=now() WHERE id=$1 AND user_id=$2 AND status='EXECUTING'",[commandId,userId,JSON.stringify({exchangeOrderId:remoteId||null,status})]);
  await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)",[tradeId,trade.state,'CLOSING','COMMAND_EXECUTED','DRO_TOOL','Natural-language close command',result]);
  let verification:any=null;
- try{verification=await exchangeManager.status(x.record.name,x.credentials,trade.symbol,remoteId,clientOrderId);await reconcileOrderLifecycle(userId,String(trade.exchange_id),trade.symbol);}catch{}
+ try{verification=await exchangeManager.status(x.record.name,x.credentials,trade.symbol,remoteId,clientOrderId);}catch{}
  await audit({userId,action:intent,exchange:x.record.name,symbol:trade.symbol,orderId:remoteId||clientOrderId,source:'DRO_COMMAND',result:'Command submitted; verification attempted',status});
  return {mode,action:intent,intent:intentData,order:result,tradeId,closeTradeId,verification,verified:Boolean(verification?.status)};
+}
+
+
+/** Serialize command-driven closes; reconcile only after releasing the shared lock. */
+export async function executeCloseCommand(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100,commandId?:string){
+ await ensureExchangeSchema();
+ const lookup=await db().query("SELECT exchange_id FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
+ if(!lookup.rows[0]) throw new Error('Trade not found.');
+ const exchangeId=String(lookup.rows[0].exchange_id||'');
+ if(!exchangeId) throw new Error('Trade has no exchange association.');
+ const result=await withExchangeReconciliationLock(userId,exchangeId,()=>executeCloseCommandUnlocked(userId,tradeId,intent,quantityPct,commandId));
+ if(result?.mode==='AUTONOMOUS' && result?.order){
+  try{
+   await runExchangeReconciliation(userId,exchangeId,String(result.intent?.symbol||''));
+  }catch(error){
+   return {...result,reconciliationRequired:true,reconciliationError:error instanceof Error?error.message:'Post-close reconciliation failed',message:'The exchange close was submitted, but reconciliation needs retry. Do not submit a duplicate close command.'};
+  }
+ }
+ return result;
 }
