@@ -54,11 +54,13 @@ export function validateBinanceOrderFilters(input: {
       throw new Error('BINANCE_LOT_SIZE: quantity does not satisfy the exchange minQty, maxQty and stepSize.');
     }
   }
+  if ((quantity === undefined || quantity === null) && (quoteQuantity === undefined || quoteQuantity === null)) return;
   const notionalFilter = filters.find(f => f.filterType === 'NOTIONAL') || filters.find(f => f.filterType === 'MIN_NOTIONAL');
   if (!notionalFilter) return;
   const minNotional = notionalFilter.minNotional ?? notionalFilter.notional;
   if (minNotional === undefined) throw new Error('BINANCE_FILTERS_UNAVAILABLE: minimum notional value is missing.');
-  if (marketOrder && notionalFilter.applyToMarket === false && notionalFilter.applyMinToMarket === false) return;
+  if (marketOrder && ((notionalFilter.filterType === 'MIN_NOTIONAL' && notionalFilter.applyToMarket === false) ||
+      (notionalFilter.filterType === 'NOTIONAL' && notionalFilter.applyMinToMarket === false))) return;
   const notional = quoteQuantity !== undefined && quoteQuantity !== null
     ? Number(quoteQuantity)
     : Number(quantity) * Number(price);
