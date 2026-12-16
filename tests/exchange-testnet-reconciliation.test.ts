@@ -174,3 +174,26 @@ test('accepts a partially-filled native protection as still visible during recov
   assert.equal(result.protections?.stopVisible, true);
   assert.equal(result.protections?.takeProfitVisible, true);
 });
+
+
+test('treats a missing symbol position row as inconclusive rather than a flat position', () => {
+  const result = assessTestnetReconciliation(base({ position: null, openOrders: [] }));
+  assert.equal(result.conclusive, false);
+  assert.equal(result.state, 'RECONCILIATION_REQUIRED');
+  assert.equal(result.position.amount, null);
+});
+
+
+test('treats a present symbol row without positionAmt as inconclusive, not flat', () => {
+  const result = assessTestnetReconciliation(base({ position: { entryPrice: '60000' }, openOrders: [] }));
+  assert.equal(result.conclusive, false);
+  assert.equal(result.state, 'RECONCILIATION_REQUIRED');
+  assert.equal(result.position.amount, null);
+});
+
+test('treats an empty positionAmt as inconclusive, not flat', () => {
+  const result = assessTestnetReconciliation(base({ position: { positionAmt: '' }, openOrders: [] }));
+  assert.equal(result.conclusive, false);
+  assert.equal(result.state, 'RECONCILIATION_REQUIRED');
+  assert.equal(result.position.amount, null);
+});

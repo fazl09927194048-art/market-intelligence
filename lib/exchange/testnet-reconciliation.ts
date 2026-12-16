@@ -49,8 +49,9 @@ export function assessTestnetReconciliation(input: ReconciliationAssessmentInput
     : null;
 
   const rawAmount = input.position?.positionAmt;
-  const positionAmount = rawAmount === undefined || rawAmount === null ? 0 : Number(rawAmount);
-  const positionAmountValid = Number.isFinite(positionAmount);
+  const hasPositionAmount = rawAmount !== undefined && rawAmount !== null && String(rawAmount).trim() !== '';
+  const positionAmount = hasPositionAmount ? Number(rawAmount) : Number.NaN;
+  const positionAmountValid = hasPositionAmount && Number.isFinite(positionAmount);
   // Entry orders should point in the same direction as the open position.
   // A reduce-only partial-close order must point in the opposite direction.
   const isPartialClose = input.intent === 'TESTNET_PARTIAL_CLOSE';
@@ -59,13 +60,15 @@ export function assessTestnetReconciliation(input: ReconciliationAssessmentInput
     : isPartialClose
       ? entrySide === 'SELL' ? positionAmount > 0 : positionAmount < 0
       : entrySide === 'BUY' ? positionAmount > 0 : positionAmount < 0;
+  // A successful positions API response is not enough: the requested symbol and
+  // its positionAmt must both be present. Missing fields are not proof of flatness.
   const conclusive = input.observations.length > 0 &&
     input.observations.every(item => item.lookup === 'FOUND') &&
-    input.openOrdersAvailable && input.positionsAvailable && positionAmountValid;
+    input.openOrdersAvailable && input.positionsAvailable && input.position !== null && positionAmountValid;
   const livePosition = positionAmountValid && positionAmount !== 0;
   const protectionMissing = input.intent === 'TESTNET_ORDER_HARNESS' && livePosition &&
     protections !== null && (!protections.stopVisible || !protections.takeProfitVisible);
-  const orphanedProtectionOrders = input.intent === 'TESTNET_ORDER_HARNESS' && !livePosition &&
+  const orphanedProtectionOrders = input.intent === 'TESTNET_ORDER_HARNESS' && positionAmountValid && !livePosition &&
     protections !== null && (protections.stopVisible || protections.takeProfitVisible);
 
   const executedQty = Number(entry?.executedQty ?? 0);
@@ -85,7 +88,7 @@ export function assessTestnetReconciliation(input: ReconciliationAssessmentInput
     conclusive,
     protections,
     position: {
-      amount: rawAmount === undefined || rawAmount === null ? '0' : String(rawAmount),
+      amount: !hasPositionAmount ? null : String(rawAmount),
       entryPrice: input.position?.entryPrice === undefined ? null : String(input.position.entryPrice),
       leverage: input.position?.leverage === undefined ? null : String(input.position.leverage),
       directionMatchesEntry: positionDirectionMatches,
