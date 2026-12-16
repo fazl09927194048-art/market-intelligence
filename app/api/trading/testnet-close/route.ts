@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUserId } from '@/lib/exchange/session';
-import { getExchange, ensureExchangeSchema, db } from '@/lib/exchange/db';
+import { getExchange, ensureExchangeSchema, db, withExchangeReconciliationLock } from '@/lib/exchange/db';
 import { exchangeManager } from '@/lib/exchange/manager';
 import { buildFuturesReduceOnlyClosePlan } from '@/lib/exchange/reduce-only-close';
 import { aggregateBinanceFills, matchesBinanceOrderExecution } from '@/lib/exchange/fill-accounting';
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 import { isSameOriginRequest } from '@/lib/origin-guard';
+import { assessTestnetCloseProtection } from '@/lib/exchange/testnet-close-protection';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -44,6 +45,7 @@ export async function POST(request: NextRequest) {
         String(exchange.record.account_type).toUpperCase() !== 'FUTURES') {
       return NextResponse.json({ ok: false, error: 'Only explicitly configured Futures TESTNET connections are accepted.' }, { status: 403 });
     }
+    return await withExchangeReconciliationLock(userId, exchangeId, async () => {
     const connection = await exchangeManager.test(exchange.record.name, exchange.credentials);
     if (!connection.ok || !connection.permissions?.accountRead || !connection.permissions?.trading) {
       return NextResponse.json({ ok: false, error: 'Testnet account read/trading permission preflight failed.' }, { status: 409 });
@@ -69,6 +71,54 @@ export async function POST(request: NextRequest) {
     if (quantity * referencePrice > 100) {
       return NextResponse.json({ ok: false, error: 'Testnet partial-close notional is capped at 100 USDT.' }, { status: 400 });
     }
+    const certification = await db().query(
+      `SELECT payload FROM trade_commands
+       WHERE user_id=$1 AND intent='TESTNET_ORDER_HARNESS' AND status='PROTECTED'
+         AND payload->>'exchangeId'=$2 AND UPPER(payload->>'symbol')=$3
+       ORDER BY updated_at DESC LIMIT 1`,
+      [userId, exchangeId, symbol],
+    );
+    const certifiedPayload = certification.rows[0]?.payload && typeof certification.rows[0].payload === 'object'
+      ? certification.rows[0].payload as Record<string, unknown> : {};
+    const certifiedIds = certifiedPayload.clientOrderIds && typeof certifiedPayload.clientOrderIds === 'object'
+      ? certifiedPayload.clientOrderIds as Record<string, unknown> : {};
+    const stopClientOrderId = String(certifiedIds.stop || '');
+    const takeProfitClientOrderId = String(certifiedIds.takeProfit || '');
+    const entryClientOrderId = String(certifiedIds.entry || '');
+    const expectedStopPrice = num(certifiedPayload.stopPrice);
+    const expectedTakeProfitPrice = num(certifiedPayload.takeProfitPrice);
+    if (!entryClientOrderId || !stopClientOrderId || !takeProfitClientOrderId ||
+        expectedStopPrice === null || expectedTakeProfitPrice === null) {
+      return NextResponse.json({ ok: false, error: 'A previously verified protected Testnet position is required before closing; no order was submitted.', liveOrdersCreated: false }, { status: 409 });
+    }
+    let entrySnapshot: any;
+    let beforeOpenOrdersRaw: unknown;
+    try {
+      [entrySnapshot, beforeOpenOrdersRaw] = await Promise.all([
+        exchangeManager.status(exchange.record.name, exchange.credentials, symbol, undefined, entryClientOrderId),
+        exchangeManager.openOrders(exchange.record.name, exchange.credentials, symbol),
+      ]);
+    } catch {
+      return NextResponse.json({ ok: false, error: 'Could not verify the original entry and active protection orders; no close order was submitted.', liveOrdersCreated: false }, { status: 409 });
+    }
+    const beforeOpenOrders = Array.isArray(beforeOpenOrdersRaw) ? beforeOpenOrdersRaw as Record<string, unknown>[] : [];
+    const beforeProtection = assessTestnetCloseProtection({
+      phase: 'BEFORE_CLOSE',
+      entrySide: String(entrySnapshot?.side || ''),
+      positionAmount,
+      openOrders: beforeOpenOrders,
+      openOrdersAvailable: Array.isArray(beforeOpenOrdersRaw),
+      clientOrderIds: { stop: stopClientOrderId, takeProfit: takeProfitClientOrderId },
+      expectedPrices: { stop: expectedStopPrice, takeProfit: expectedTakeProfitPrice },
+    });
+    if (!beforeProtection.ok) {
+      return NextResponse.json({
+        ok: false, state: 'UNPROTECTED_POSITION',
+        error: 'The current Testnet position does not have both verified native protections; close was blocked.',
+        protection: beforeProtection, liveOrdersCreated: false, testnetOrdersMayHaveBeenCreated: false,
+      }, { status: 409 });
+    }
+
     const positionSide = String(position?.positionSide || '');
     if (positionSide !== 'BOTH') {
       return NextResponse.json({ ok: false, error: 'Exchange position side is not explicitly verified as BOTH; no order was submitted.' }, { status: 409 });
@@ -133,11 +183,14 @@ export async function POST(request: NextRequest) {
     let updatedOrder: any;
     let updatedPositions: any;
     try {
-      [fills, updatedOrder, updatedPositions] = await Promise.all([
+      let openOrdersAfterRaw: unknown;
+      [fills, updatedOrder, updatedPositions, openOrdersAfterRaw] = await Promise.all([
         exchangeManager.fills(exchange.record.name, exchange.credentials, symbol, orderId),
         exchangeManager.status(exchange.record.name, exchange.credentials, symbol, orderId, clientOrderId),
         exchangeManager.positions(exchange.record.name, exchange.credentials),
+        exchangeManager.openOrders(exchange.record.name, exchange.credentials, symbol),
       ]);
+      (updatedOrder as Record<string, unknown>).__openOrdersAfter = openOrdersAfterRaw;
     } catch {
       await persist('RECONCILIATION_REQUIRED', {
         orderId, acknowledgementStatus: status,
@@ -164,26 +217,39 @@ export async function POST(request: NextRequest) {
       accounting, expectedExecutedQuantity, expectedAveragePrice,
     );
     const finalStatus = String(updatedOrder?.status || '').toUpperCase();
+    const openOrdersAfterRaw = (updatedOrder as Record<string, unknown>).__openOrdersAfter;
+    const openOrdersAfter = Array.isArray(openOrdersAfterRaw) ? openOrdersAfterRaw as Record<string, unknown>[] : [];
+    const afterProtection = assessTestnetCloseProtection({
+      phase: 'AFTER_CLOSE',
+      entrySide: String(entrySnapshot?.side || ''),
+      positionAmount: afterAmount,
+      openOrders: openOrdersAfter,
+      openOrdersAvailable: Array.isArray(openOrdersAfterRaw),
+      clientOrderIds: { stop: stopClientOrderId, takeProfit: takeProfitClientOrderId },
+      expectedPrices: { stop: expectedStopPrice, takeProfit: expectedTakeProfitPrice },
+    });
     const confirmed = ['FILLED', 'PARTIALLY_FILLED'].includes(finalStatus) &&
-      positionReconciled && accountingReconciled;
+      positionReconciled && accountingReconciled && afterProtection.ok;
     await persist(confirmed ? 'CLOSE_RECONCILED' : 'RECONCILIATION_REQUIRED', {
       orderId, finalStatus, executedQuantity: expectedExecutedQuantity,
       averagePrice: accounting.averagePrice, fillAccounting: accounting,
       feesComplete: accounting.complete, accountingReconciled,
       commissionsByAsset: accounting.commissionsByAsset,
       realizedPnlFromFills: accounting.realizedPnl, beforePositionAmount: positionAmount,
-      afterPositionAmount: afterAmount, positionReconciled,
-      reason: confirmed ? null : 'Order status, complete fill accounting, weighted average price and resulting position must all reconcile.',
+      afterPositionAmount: afterAmount, positionReconciled, beforeProtection, afterProtection,
+      reason: confirmed ? null : 'Order status, complete fill accounting, weighted average price, resulting position and native protection state must all reconcile.',
     });
 
     return NextResponse.json({
       ok: confirmed, state: confirmed ? 'CLOSE_RECONCILED' : 'RECONCILIATION_REQUIRED',
       order: { orderId, status: finalStatus, executedQuantity: filled ?? executedQuantity, averagePrice: accounting.averagePrice },
       position: { before: positionAmount, after: afterAmount, reconciled: positionReconciled },
+      protection: { before: beforeProtection, after: afterProtection },
       fees: { complete: accounting.complete, commissionsByAsset: accounting.commissionsByAsset, blockers: accounting.blockers },
       realizedPnlFromFills: accounting.realizedPnl,
       liveOrdersCreated: false, testnetOrdersMayHaveBeenCreated: true,
     }, { status: confirmed ? 200 : 409, headers: { 'Cache-Control': 'no-store' } });
+    });
   } catch (error) {
     return NextResponse.json({
       ok: false, error: error instanceof Error ? error.message : 'Testnet partial close failed safely.',
