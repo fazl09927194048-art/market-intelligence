@@ -106,14 +106,29 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
        }
        const nextParentState=fullyClosed?'CLOSED':(pr?'PROTECTION_PENDING':previousParentState);
        const entryPrice=num(p.average_fill_price);
-       const exitPrice=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price)??num(remote?.lastFillPrice??remote?.price);
+       const priorRaw=row.raw&&typeof row.raw==='object'?row.raw:{};
+       const previousCumulativeQuote=num(priorRaw.cummulativeQuoteQty??priorRaw.cumulativeQuoteQty??priorRaw.cumulativeQuoteQuantity);
+       const currentCumulativeQuote=num(remote?.cummulativeQuoteQty??remote?.cumulativeQuoteQty??remote?.cumulativeQuoteQuantity);
+       const lastFillPrice=num(remote?.lastFillPrice??remote?.lastExecutedPrice);
+       const reportedAverage=num(remote?.avgPrice??remote?.averageFillPrice);
+       let exitPrice:number|undefined;
+       if(currentCumulativeQuote!==undefined&&currentCumulativeQuote>0){
+        const quoteDelta=currentCumulativeQuote-(previousCumulativeQuote??0);
+        if(quoteDelta>0)exitPrice=quoteDelta/deltaFilled;
+       }else if(lastFillPrice!==undefined&&lastFillPrice>0){
+        exitPrice=lastFillPrice;
+       }else if(priorFilled<=0&&reportedAverage!==undefined&&reportedAverage>0){
+        exitPrice=reportedAverage;
+       }
        const priorRealized=num(p.realized_pnl)??0;
        const side=String(p.side||'BUY').toUpperCase();
-       const realizedDelta=entryPrice!==undefined&&exitPrice!==undefined
-        ? (side==='SELL'?(entryPrice-exitPrice):(exitPrice-entryPrice))*deltaFilled
-        : 0;
+       const pnlVerified=entryPrice!==undefined&&entryPrice>0&&exitPrice!==undefined&&exitPrice>0;
+       const realizedDelta=pnlVerified?(side==='SELL'?(entryPrice-exitPrice):(exitPrice-entryPrice))*deltaFilled:0;
        const nextRealized=priorRealized+realizedDelta;
        await db().query("UPDATE trades SET closed_quantity=$1,remaining_quantity=$2,realized_pnl=$3,unrealized_pnl=CASE WHEN $4<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$5,closed_at=CASE WHEN $5='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$6",[nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id]);
+       if(!pnlVerified){
+        await db().query("INSERT INTO trade_alerts(trade_id,user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,'CLOSE_PNL_UNVERIFIED','WARNING',$3,$4) ON CONFLICT(user_id,dedupe_key) DO NOTHING",[row.parent_trade_id,userId,'Close fill was reconciled, but the exchange response did not contain a reliable incremental execution price. Realized PnL was not estimated.','CLOSE_PNL_UNVERIFIED:'+row.parent_trade_id+':'+String(nextClosed)]);
+       }
        if(nextParentState!==previousParentState){
         await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason) VALUES($1,$2,$3,$4,$5,$6)",[row.parent_trade_id,previousParentState,nextParentState,'POSITION_CLOSE_RECONCILED','system',fullyClosed?'Closing order fully filled on exchange':'Partial close filled; protection must be re-established for the remaining quantity']);
         events++;
@@ -180,7 +195,7 @@ export async function createTradeForOrder(input:{userId:string;exchangeId:string
 async function syncActiveTradeValuationsUnlocked(userId:string,exchangeId:string,symbol?:string){
  await ensureExchangeSchema();
  const x=await getExchange(userId,exchangeId);
- const params:any[]=[userId,exchangeId]; let where="user_id=$1 AND exchange_id=$2 AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')";
+ const params:any[]=[userId,exchangeId]; let where="user_id=$1 AND exchange_id=$2 AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH','FAILED','EMERGENCY_CLOSED')";
  if(symbol){params.push(symbol.toUpperCase());where+=" AND symbol=$3";}
  const rows=await db().query("SELECT * FROM trades WHERE "+where+" ORDER BY created_at DESC LIMIT 100",params);
  let updated=0; const alerts:any[]=[];
