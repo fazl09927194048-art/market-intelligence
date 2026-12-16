@@ -1,19 +1,19 @@
-import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
+import {db,ensureExchangeSchema,getExchange,audit,withExchangeReconciliationLock} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
-const STATE_RANK:Record<string,number>={CREATED:0,VALIDATING:1,APPROVED:2,SUBMITTING:3,ACKNOWLEDGED:4,PARTIALLY_FILLED:5,FILLED:6,PROTECTION_PENDING:7,PROTECTED:8,MONITORING:9,ADJUSTING:10,CLOSING:11,CLOSED:12,REJECTED:99,CANCELLED:99,CANCELED:99,EXPIRED:99,FAILED:99,UNKNOWN:98,RECONCILIATION_REQUIRED:97,EMERGENCY_CLOSED:99};
+const STATE_RANK:Record<string,number>={CREATED:0,VALIDATING:1,APPROVED:2,SUBMITTING:3,ACKNOWLEDGED:4,PARTIALLY_FILLED:5,FILLED:6,PROTECTION_PENDING:7,PROTECTED:8,MONITORING:9,ADJUSTING:10,CLOSING:11,CLOSED:12,REJECTED:99,CANCELLED:99,CANCELED:99,EXPIRED:99,EXPIRED_IN_MATCH:99,FAILED:99,UNKNOWN:98,RECONCILIATION_REQUIRED:97,EMERGENCY_CLOSED:99};
 
 export type LifecycleSync={checked:number;updated:number;events:number;open:number;terminal:number;errors:string[];checkedAt:string};
 
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
 function normalizeRemoteStatus(v:unknown, fallback:string){const s=String(v||fallback).toUpperCase();if(s==='CANCELLED')return 'CANCELLED';if(s==='CANCELED')return 'CANCELED';if(s==='PARTIALLY_FILLED')return 'PARTIALLY_FILLED';if(s==='NEW'||s==='PENDING_NEW'||s==='ACKNOWLEDGED')return 'ACKNOWLEDGED';if(s==='FILLED')return 'FILLED';if(s==='REJECTED')return 'REJECTED';if(s==='EXPIRED'||s==='EXPIRED_IN_MATCH')return s;return s||fallback}
-function lifecycleState(orderStatus:string,tradeState:string,executed:number,requested:number){
+function lifecycleState(orderStatus:string,tradeState:string,executed:number,requested:number,isClosingOrder=false){
  const s=normalizeRemoteStatus(orderStatus,tradeState);
- if(s==='FILLED')return tradeState==='CLOSING'?'CLOSED':'FILLED';
- if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return 'PARTIALLY_FILLED';
+ if(s==='FILLED')return isClosingOrder||tradeState==='CLOSING'?'CLOSED':'FILLED';
+ if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return isClosingOrder||tradeState==='CLOSING'?'CLOSING':'PARTIALLY_FILLED';
  if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(s))return s;
- if(tradeState==='CLOSING')return 'CLOSING';
+ if(isClosingOrder||tradeState==='CLOSING')return 'CLOSING';
  if(['PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;
  return s==='ACKNOWLEDGED'?'ACKNOWLEDGED':tradeState||'UNKNOWN';
 }
@@ -21,13 +21,14 @@ function validTransition(previous:string,next:string){
  if(previous===next)return true;
  if(STATE_RANK[previous]===undefined||STATE_RANK[next]===undefined)return false;
  if(next==='RECONCILIATION_REQUIRED'||next==='UNKNOWN')return true;
+ if(previous==='RECONCILIATION_REQUIRED'||previous==='UNKNOWN')return ['ACKNOWLEDGED','PARTIALLY_FILLED','FILLED','CLOSED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH','PROTECTION_PENDING','PROTECTED','MONITORING','ADJUSTING','CLOSING'].includes(next);
  if(STATE_RANK[previous]>=90)return false;
  if(next==='PARTIALLY_FILLED'&&previous==='FILLED')return false;
  if(next==='CLOSED'&&previous!=='CLOSING')return false;
  return STATE_RANK[next]>=STATE_RANK[previous]||next==='CLOSING';
 }
 
-export async function reconcileOrderLifecycle(userId:string,exchangeId:string,symbol?:string):Promise<LifecycleSync>{
+async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,symbol?:string):Promise<LifecycleSync>{
  await ensureExchangeSchema();
  const x=await getExchange(userId,exchangeId);
  const params:any[]=[userId,exchangeId];
@@ -45,24 +46,32 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
     }else throw firstError;
    }
    const remoteStatus=normalizeRemoteStatus(remote?.status||remote?.orderStatus,row.status);
+   if(row.parent_trade_id&&String(row.client_order_id||'').startsWith('FLI_CMD_')&&(remote?.status||remote?.orderStatus)){
+    const commandStatus=['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(remoteStatus)?'REJECTED':'SUBMITTED';
+    await db().query("UPDATE trade_commands SET status=$1,updated_at=now() WHERE trade_id=$2 AND status='SUBMISSION_UNKNOWN' AND intent IN ('CLOSE_POSITION','PARTIAL_CLOSE')",[commandStatus,row.parent_trade_id]);
+   }
    const executed=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
    const requested=num(row.quantity)??0;
    const nextOrder=remoteStatus;
    const currentOrder=String(row.status||'UNKNOWN').toUpperCase();
+   // Refresh raw exchange fields on every pass, even when the status label is unchanged.
+   // Incremental fill accounting depends on the last observed cumulative quote amount.
+   await db().query('UPDATE orders SET status=$1,raw=$2,exchange_order_id=COALESCE($3,exchange_order_id),updated_at=now() WHERE id=$4',[nextOrder,remote,remote?.orderId!==undefined?String(remote.orderId):null,row.id]);
    if(nextOrder!==currentOrder){
-    await db().query('UPDATE orders SET status=$1,raw=$2,updated_at=now() WHERE id=$3',[nextOrder,remote,row.id]);
     await db().query('INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)',[row.id,currentOrder,nextOrder,'LIFECYCLE_RECONCILIATION',remote]);
     updated++;events++;
    }
    if(row.trade_id){
     const tradeState=String(row.trade_state||'UNKNOWN').toUpperCase();
-    let nextTrade=lifecycleState(nextOrder,tradeState,executed,requested);
+    let nextTrade=lifecycleState(nextOrder,tradeState,executed,requested,String(row.client_order_id||'').startsWith('FLI_CLOSE_'));
     if(!validTransition(tradeState,nextTrade)) nextTrade='RECONCILIATION_REQUIRED';
-    const avg=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
-    const last=num(remote?.lastFillPrice??remote?.price);
+    const avgRaw=num(remote?.avgPrice??remote?.averageFillPrice);
+    const lastRaw=num(remote?.lastFillPrice??remote?.lastExecutedPrice);
+    const avg=avgRaw!==undefined&&avgRaw>0?avgRaw:null;
+    const last=lastRaw!==undefined&&lastRaw>0?lastRaw:null;
     const fee=num(remote?.commission??remote?.fees);
     const remaining=Math.max(0,requested-executed);
-    await db().query(`UPDATE trades SET state=$1,filled_quantity=$2,remaining_quantity=$3,average_fill_price=COALESCE($4,average_fill_price),last_fill_price=COALESCE($5,last_fill_price),fees=COALESCE($6,fees),submitted_at=COALESCE(submitted_at,created_at),first_fill_at=CASE WHEN $2>0 AND first_fill_at IS NULL THEN now() ELSE first_fill_at END,filled_at=CASE WHEN $1='FILLED' THEN COALESCE(filled_at,now()) ELSE filled_at END,updated_at=now() WHERE id=$7`,[nextTrade,executed,remaining,avg,last,fee,row.trade_id]);
+    await db().query(`UPDATE trades SET state=$1,filled_quantity=$2,remaining_quantity=$3,average_fill_price=COALESCE($4,average_fill_price),last_fill_price=COALESCE($5,last_fill_price),fees=COALESCE($6,fees),submitted_at=COALESCE(submitted_at,created_at),first_fill_at=CASE WHEN $2>0 AND first_fill_at IS NULL THEN now() ELSE first_fill_at END,filled_at=CASE WHEN $1='FILLED' THEN COALESCE(filled_at,now()) ELSE filled_at END,exchange_order_id=COALESCE($8,exchange_order_id),updated_at=now() WHERE id=$7`,[nextTrade,executed,remaining,avg,last,fee,row.trade_id,remote?.orderId!==undefined?String(remote.orderId):null]);
     if(nextTrade==='CLOSED') await db().query("UPDATE trades SET closed_at=COALESCE(closed_at,now()),updated_at=now() WHERE id=$1",[row.trade_id]);
     if(nextTrade!==tradeState){
      await db().query('INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)',[row.trade_id,tradeState,nextTrade,'EXCHANGE_RECONCILIATION','system','Remote exchange state synchronized',remote]);
@@ -76,7 +85,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
      const priorFilled=num(row.filled_quantity)??0;
      const deltaFilled=Math.max(0,executed-priorFilled);
      if(deltaFilled>0){
-      const parent=await db().query("SELECT id,state,side,average_fill_price,realized_pnl,filled_quantity,closed_quantity,original_quantity,stop_price,take_profit_price FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[row.parent_trade_id,userId]);
+      const parent=await db().query("SELECT id,state,side,average_fill_price,realized_pnl,filled_quantity,closed_quantity,original_quantity FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[row.parent_trade_id,userId]);
       const p=parent.rows[0];
       if(p){
        const currentFilled=Math.max(0,num(p.filled_quantity)??0);
@@ -86,45 +95,64 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
        const remainingPosition=Math.max(0,currentFilled-nextClosed);
        const fullyClosed=remainingPosition<=1e-12;
        const previousParentState=String(p.state||'UNKNOWN').toUpperCase();
-       const nextParentState=fullyClosed?'CLOSED':previousParentState;
-       const entryPrice=num(p.average_fill_price);
-       const exitPrice=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price)??num(remote?.lastFillPrice??remote?.price);
-       const priorRealized=num(p.realized_pnl)??0;
-       const side=String(p.side||'BUY').toUpperCase();
-       const realizedDelta=entryPrice!==undefined&&exitPrice!==undefined
-        ? (side==='SELL'?(entryPrice-exitPrice):(exitPrice-entryPrice))*deltaFilled
-        : 0;
-       const nextRealized=priorRealized+realizedDelta;
-       await db().query("UPDATE trades SET closed_quantity=$1,remaining_quantity=$2,realized_pnl=$3,unrealized_pnl=CASE WHEN $4<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$5,closed_at=CASE WHEN $5='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$6",[nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id]);
-       if(nextParentState!==previousParentState){
-        await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason) VALUES($1,$2,$3,$4,$5,$6)",[row.parent_trade_id,previousParentState,nextParentState,'POSITION_CLOSE_RECONCILED','system',fullyClosed?'Closing order fully filled on exchange':'Closing order partially filled on exchange']);
-        events++;
-        if(!fullyClosed){
-         const protection=await db().query("SELECT stop_order_id,take_profit_order_id FROM trade_protection WHERE trade_id=$1 LIMIT 1",[row.parent_trade_id]);
-         const pr=protection.rows[0];
-         if(pr){
-          for(const siblingId of [pr.stop_order_id,pr.take_profit_order_id]){
-           if(!siblingId) continue;
-           try{await exchangeManager.cancel(x.record.name,x.credentials,row.symbol,String(siblingId));}catch{}
-          }
-          await db().query("UPDATE trade_protection SET status='RECONCILIATION_REQUIRED',stop_order_id=NULL,take_profit_order_id=NULL,updated_at=now() WHERE trade_id=$1",[row.parent_trade_id]);
-          await db().query("UPDATE trades SET state='PROTECTION_PENDING',updated_at=now() WHERE id=$1 AND state NOT IN ('CLOSED','CANCELED','CANCELLED','FAILED','REJECTED')",[row.parent_trade_id]);
-          await db().query("INSERT INTO trade_alerts(trade_id,user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,'PROTECTION_REVIEW','CRITICAL',$3,$4) ON CONFLICT(user_id,dedupe_key) DO NOTHING",[row.parent_trade_id,userId,'Partial close filled: previous protection orders were canceled and protection must be re-established for the remaining quantity.','PARTIAL_PROTECTION:'+row.parent_trade_id+':'+String(nextClosed)]);
-         }
-        }
-        if(nextParentState==='CLOSED'){
-         const protection=await db().query("SELECT stop_order_id,take_profit_order_id FROM trade_protection WHERE trade_id=$1 LIMIT 1",[row.parent_trade_id]);
-         const pr=protection.rows[0];
-         if(pr){
-          for(const siblingId of [pr.stop_order_id,pr.take_profit_order_id]){
-           if(!siblingId) continue;
-           try{await exchangeManager.cancel(x.record.name,x.credentials,row.symbol,String(siblingId));}catch{}
-          }
-          await db().query("UPDATE trade_protection SET status='CLOSED',updated_at=now() WHERE trade_id=$1",[row.parent_trade_id]);
-         }
-         await finalizeTradeOutcome(userId,row.parent_trade_id);
+       const protection=await db().query("SELECT stop_order_id,take_profit_order_id FROM trade_protection WHERE trade_id=$1 LIMIT 1",[row.parent_trade_id]);
+       const pr=protection.rows[0];
+       let cancelFailed=false;
+       if(pr){
+        for(const siblingId of [pr.stop_order_id,pr.take_profit_order_id]){
+         if(!siblingId) continue;
+         try{
+          const canceled=await exchangeManager.cancel(x.record.name,x.credentials,row.symbol,String(siblingId));
+          const cancelStatus=String(canceled?.status||'').toUpperCase();
+          if(cancelStatus!=='CANCELED'&&cancelStatus!=='CANCELLED') cancelFailed=true;
+         }catch{cancelFailed=true;}
         }
        }
+       const nextParentState=fullyClosed?'CLOSED':(pr?'PROTECTION_PENDING':previousParentState);
+       const entryPrice=num(p.average_fill_price);
+       const priorRaw=row.raw&&typeof row.raw==='object'?row.raw:{};
+       const previousCumulativeQuote=num(priorRaw.cummulativeQuoteQty??priorRaw.cumulativeQuoteQty??priorRaw.cumulativeQuoteQuantity);
+       const currentCumulativeQuote=num(remote?.cummulativeQuoteQty??remote?.cumulativeQuoteQty??remote?.cumulativeQuoteQuantity);
+       const lastFillPrice=num(remote?.lastFillPrice??remote?.lastExecutedPrice);
+       const reportedAverage=num(remote?.avgPrice??remote?.averageFillPrice);
+       let exitPrice:number|undefined;
+       if(currentCumulativeQuote!==undefined&&currentCumulativeQuote>0){
+        const quoteDelta=priorFilled<=0?currentCumulativeQuote:currentCumulativeQuote-(previousCumulativeQuote??0);
+        if(quoteDelta>0)exitPrice=quoteDelta/deltaFilled;
+       }
+       if((exitPrice===undefined||exitPrice<=0)&&lastFillPrice!==undefined&&lastFillPrice>0)exitPrice=lastFillPrice;
+       if((exitPrice===undefined||exitPrice<=0)&&priorFilled<=0&&reportedAverage!==undefined&&reportedAverage>0)exitPrice=reportedAverage;
+       const priorRealized=num(p.realized_pnl)??0;
+       const side=String(p.side||'BUY').toUpperCase();
+       let pnlVerified=false;
+       let realizedDelta=0;
+       if(entryPrice!==undefined&&entryPrice>0&&exitPrice!==undefined&&exitPrice>0){
+        pnlVerified=true;
+        realizedDelta=(side==='SELL'?(entryPrice-exitPrice):(exitPrice-entryPrice))*deltaFilled;
+       }
+       const nextRealized=priorRealized+realizedDelta;
+       await db().query("UPDATE trades SET closed_quantity=$1,remaining_quantity=$2,realized_pnl=$3,unrealized_pnl=CASE WHEN $4<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$5,closed_at=CASE WHEN $5='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$6",[nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id]);
+       if(!pnlVerified){
+        await db().query("INSERT INTO trade_alerts(trade_id,user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,'CLOSE_PNL_UNVERIFIED','WARNING',$3,$4) ON CONFLICT(user_id,dedupe_key) DO NOTHING",[row.parent_trade_id,userId,'Close fill was reconciled, but the exchange response did not contain a reliable incremental execution price. Realized PnL was not estimated.','CLOSE_PNL_UNVERIFIED:'+row.parent_trade_id+':'+String(nextClosed)]);
+       }
+       if(nextParentState!==previousParentState){
+        await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason) VALUES($1,$2,$3,$4,$5,$6)",[row.parent_trade_id,previousParentState,nextParentState,'POSITION_CLOSE_RECONCILED','system',fullyClosed?'Closing order fully filled on exchange':'Partial close filled; protection must be re-established for the remaining quantity']);
+        events++;
+       }
+       if(pr){
+        if(fullyClosed&&!cancelFailed){
+         await db().query("UPDATE trade_protection SET status='CLOSED',updated_at=now() WHERE trade_id=$1",[row.parent_trade_id]);
+        }else if(!fullyClosed&&!cancelFailed){
+         await db().query("UPDATE trade_protection SET status='RECONCILIATION_REQUIRED',stop_order_id=NULL,take_profit_order_id=NULL,updated_at=now() WHERE trade_id=$1",[row.parent_trade_id]);
+        }else{
+         await db().query("UPDATE trade_protection SET status='RECONCILIATION_REQUIRED',updated_at=now() WHERE trade_id=$1",[row.parent_trade_id]);
+         await db().query("INSERT INTO trade_alerts(trade_id,user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,'PROTECTION_CANCEL_UNVERIFIED','CRITICAL',$3,$4) ON CONFLICT(user_id,dedupe_key) DO NOTHING",[row.parent_trade_id,userId,'A protection-order cancellation could not be verified after a close fill. Check the exchange before replacing protection.','PROTECTION_CANCEL_UNVERIFIED:'+row.parent_trade_id+':'+String(nextClosed)]);
+        }
+        if(!fullyClosed){
+         await db().query("INSERT INTO trade_alerts(trade_id,user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,'PROTECTION_REVIEW','CRITICAL',$3,$4) ON CONFLICT(user_id,dedupe_key) DO NOTHING",[row.parent_trade_id,userId,'Partial close filled: prior protection was canceled or requires verification; re-establish protection for the remaining quantity.','PARTIAL_PROTECTION:'+row.parent_trade_id+':'+String(nextClosed)]);
+        }
+       }
+       if(fullyClosed) await finalizeTradeOutcome(userId,row.parent_trade_id);
       }
      }
     }
@@ -146,6 +174,12 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
  return{checked:rows.rows.length,updated,events,open,terminal,errors,checkedAt:new Date().toISOString()};
 }
 
+
+/** Public reconciliation entry point serializes all exchange-state mutations. */
+export async function reconcileOrderLifecycle(userId:string,exchangeId:string,symbol?:string):Promise<LifecycleSync>{
+ return withExchangeReconciliationLock(userId,exchangeId,()=>reconcileOrderLifecycleUnlocked(userId,exchangeId,symbol));
+}
+
 export async function finalizeTradeOutcome(userId:string,tradeId:string){
  await ensureExchangeSchema();
  const r=await db().query('SELECT * FROM trades WHERE id=$1 AND user_id=$2',[tradeId,userId]); const t=r.rows[0]; if(!t||String(t.state)!=='CLOSED') return false;
@@ -164,10 +198,10 @@ export async function createTradeForOrder(input:{userId:string;exchangeId:string
  return tradeId;
 }
 
-export async function syncActiveTradeValuations(userId:string,exchangeId:string,symbol?:string){
+async function syncActiveTradeValuationsUnlocked(userId:string,exchangeId:string,symbol?:string){
  await ensureExchangeSchema();
  const x=await getExchange(userId,exchangeId);
- const params:any[]=[userId,exchangeId]; let where="user_id=$1 AND exchange_id=$2 AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')";
+ const params:any[]=[userId,exchangeId]; let where="user_id=$1 AND exchange_id=$2 AND parent_trade_id IS NULL AND (client_order_id IS NULL OR client_order_id NOT LIKE 'FLI_CLOSE_%') AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH','FAILED','EMERGENCY_CLOSED')";
  if(symbol){params.push(symbol.toUpperCase());where+=" AND symbol=$3";}
  const rows=await db().query("SELECT * FROM trades WHERE "+where+" ORDER BY created_at DESC LIMIT 100",params);
  let updated=0; const alerts:any[]=[];
@@ -195,4 +229,10 @@ export async function syncActiveTradeValuations(userId:string,exchangeId:string,
   }catch(e){}
  }
  return {checked:rows.rows.length,updated,alerts,checkedAt:new Date().toISOString()};
+}
+
+
+/** Public valuation sync is serialized with lifecycle reconciliation for this exchange. */
+export async function syncActiveTradeValuations(userId:string,exchangeId:string,symbol?:string){
+ return withExchangeReconciliationLock(userId,exchangeId,()=>syncActiveTradeValuationsUnlocked(userId,exchangeId,symbol));
 }

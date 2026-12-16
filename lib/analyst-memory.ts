@@ -1,9 +1,11 @@
 import type { AnalystOpinion } from './analyst-brain';
+import { evaluateDirectionalForecastPath, type EvaluationCandle } from './dro-cognitive-core/walk-forward-evaluator';
+import { buildStrategyCompetitionReport, toStrategyTrackRecords, type StrategyOutcomeRecord, type StrategyOutcomeSplit } from './dro-cognitive-core/strategy-competition';
 
 export type MemoryKind = 'OBSERVATION' | 'PREDICTION' | 'OUTCOME' | 'LESSON' | 'CONFLICT' | 'FACT';
 export type AnalystOutcome = 'WIN' | 'LOSS' | 'INVALIDATED' | 'OPEN';
 export type AnalystMemoryRecord = { id:string; analystId:string; kind:MemoryKind; timestamp:string; symbol:string; regime:string; summary:string; evidence:string[]; tags:string[]; confidence:number; outcome?:AnalystOutcome; returnPct?:number };
-export type AnalystProfile = { analystId:string; observations:number; evaluatedPredictions:number; wins:number; losses:number; invalidated:number; open:number; winRate:number|null; averageReturnPct:number|null; confidenceReliability:number; currentWeight:number; specialization:string[]; recentLessons:string[]; lastUpdated:string|null };
+export type AnalystProfile = { analystId:string; observations:number; evaluatedPredictions:number; wins:number; losses:number; invalidated:number; open:number; winRate:number|null; averageReturnPct:number|null; confidenceReliability:number; brierScore?:number|null; calibrationError?:number|null; currentWeight:number; specialization:string[]; recentLessons:string[]; lastUpdated:string|null };
 
 const MAX_RECORDS=20000, MAX_LESSONS_PER_ANALYST=80;
 const records:AnalystMemoryRecord[]=[]; const weights=new Map<string,number>();
@@ -22,35 +24,49 @@ export async function initializePersistentMemory(){
   return hydrationPromise;
 }
 
-export function remember(record:Omit<AnalystMemoryRecord,'id'|'timestamp'>){const item={...record,id:hashId(`${record.analystId}:${record.kind}:${record.summary}`),timestamp:new Date().toISOString()};records.push(item);if(records.length>MAX_RECORDS)records.splice(0,records.length-MAX_RECORDS);void persist(item);return item;}
-export function rememberAnalystOpinions(symbol:string,regime:string,opinions:AnalystOpinion[],entryPrice?:number,interval='15m'){
+export function remember(record:Omit<AnalystMemoryRecord,'id'|'timestamp'>&{id?:string;timestamp?:string}){const item={...record,id:record.id??hashId(`${record.analystId}:${record.kind}:${record.summary}`),timestamp:record.timestamp??new Date().toISOString()};records.push(item);if(records.length>MAX_RECORDS)records.splice(0,records.length-MAX_RECORDS);void persist(item);return item;}
+export function rememberAnalystOpinions(symbol:string,regime:string,opinions:AnalystOpinion[],entryPrice?:number,interval='15m',pathStartAt?:number){
   const now=Date.now();
   for(const o of opinions){
-    const recent=records.slice(-2000).some(r=>r.kind==='PREDICTION'&&r.analystId===o.id&&r.symbol===symbol&&r.evidence.includes(`interval:${interval}`)&&now-Date.parse(r.timestamp)<60_000);
+    const pathKey=Number.isSafeInteger(pathStartAt)&&Number(pathStartAt)>0?`pathStartAt:${Number(pathStartAt)}`:null;
+    const recent=records.slice(-2000).some(r=>r.kind==='PREDICTION'&&r.analystId===o.id&&r.symbol===symbol&&r.evidence.includes(`interval:${interval}`)&&(pathKey?r.evidence.includes(pathKey):now-Date.parse(r.timestamp)<60_000));
     if(recent)continue;
-    remember({analystId:o.id,kind:'PREDICTION',symbol,regime,summary:`${o.direction} ${o.score} / ${o.confidence}%`,evidence:[...o.evidence.slice(0,11),`interval:${interval}`,...(Number.isFinite(entryPrice)&&Number(entryPrice)>0?[`entryPrice:${Number(entryPrice)}`]:[])],tags:[o.direction,regime,o.independentMethod,`interval:${interval}`],confidence:o.confidence});
+    remember({analystId:o.id,kind:'PREDICTION',symbol,regime,summary:`${o.direction} ${o.score} / ${o.confidence}%`,evidence:[...o.evidence.slice(0,11),`interval:${interval}`,...(Number.isFinite(entryPrice)&&Number(entryPrice)>0?[`entryPrice:${Number(entryPrice)}`]:[]),...(Number.isSafeInteger(pathStartAt)&&Number(pathStartAt)>0?[`pathStartAt:${Number(pathStartAt)}`]:[])],tags:[o.direction,regime,o.independentMethod,`interval:${interval}`],confidence:o.confidence});
   }
 }
-export function recordAnalystOutcome(analystId:string,symbol:string,regime:string,outcome:AnalystOutcome,returnPct:number,lesson:string,predictionId?:string,interval?:string){remember({analystId,kind:outcome==='OPEN'?'OBSERVATION':'OUTCOME',symbol,regime,summary:`${outcome}: ${returnPct.toFixed(4)}%`,evidence:[...(lesson?[lesson]:[]),...(predictionId?[`predictionId:${predictionId}`]:[])],tags:[outcome,regime,...(interval?[`interval:${interval}`]:[])],confidence:100,outcome,returnPct});if(lesson.trim())remember({analystId,kind:'LESSON',symbol,regime,summary:lesson.trim(),evidence:predictionId?[`predictionId:${predictionId}`]:[],tags:[regime],confidence:100});adaptWeight(analystId);void persistProfile(analystId);}
+export function recordAnalystOutcome(analystId:string,symbol:string,regime:string,outcome:AnalystOutcome,returnPct:number,lesson:string,predictionId?:string,interval?:string,extraEvidence:string[]=[]){remember({analystId,kind:outcome==='OPEN'?'OBSERVATION':'OUTCOME',symbol,regime,summary:`${outcome}: ${returnPct.toFixed(4)}%`,evidence:[...(lesson?[lesson]:[]),...(predictionId?[`predictionId:${predictionId}`]:[]),...extraEvidence],tags:[outcome,regime,...(interval?[`interval:${interval}`]:[])],confidence:100,outcome,returnPct});if(lesson.trim())remember({analystId,kind:'LESSON',symbol,regime,summary:lesson.trim(),evidence:predictionId?[`predictionId:${predictionId}`]:[],tags:[regime],confidence:100});adaptWeight(analystId);void persistProfile(analystId);}
 function adaptWeight(id:string){const e=records.filter(r=>r.analystId===id&&r.kind==='OUTCOME'&&r.outcome!=='OPEN').slice(-120);if(e.length<20)return;const w=e.filter(r=>r.outcome==='WIN').length;const avg=e.reduce((s,r)=>s+(r.returnPct??0),0)/e.length;const sw=(w+10)/(e.length+20);const performance=clamp((sw-.5)*2+clamp(avg/5,-1,1),-1,1);const reliability=clamp(e.length/50,.35,1);const p=performance*(0.4+0.6*reliability);const previous=ensureWeight(id);const target=clamp(1+p*.45,.55,1.45);weights.set(id,Number(clamp(previous*.7+target*.3,.55,1.45).toFixed(4)));}
-export function evaluateMaturedPredictions(symbol:string,interval:string,currentPrice:number,regime:string){
-  if(!Number.isFinite(currentPrice)||currentPrice<=0)return {evaluated:0,skipped:0};
-  const toMs=(value:string)=>{const m=value.match(/^(\d+)(m|h|d)$/);if(!m)return 3_600_000;const n=Number(m[1]);return n*(m[2]==='m'?60_000:m[2]==='h'?3_600_000:86_400_000);};
-  const now=Date.now(); let evaluated=0,skipped=0;
-  for(const p of records.filter(r=>r.kind==='PREDICTION'&&r.symbol===symbol).slice(-500)){
-    if(evaluatedPredictionIds.has(p.id)||records.some(r=>r.kind==='OUTCOME'&&r.evidence.includes(`predictionId:${p.id}`))){skipped++;evaluatedPredictionIds.add(p.id);continue;}
-    const predictionInterval=p.evidence.find(x=>x.startsWith('interval:'))?.slice(9) || p.tags.find(x=>x.startsWith('interval:'))?.slice(9) || interval;
-    const horizon=toMs(predictionInterval)*8;
-    const age=now-Date.parse(p.timestamp); if(!Number.isFinite(age)||age<horizon){skipped++;continue;}
-    const entry=Number(p.evidence.find(x=>x.startsWith('entryPrice:'))?.slice(11));
-    if(!Number.isFinite(entry)||entry<=0){skipped++;continue;}
-    const direction=p.tags[0]; if(direction!=='LONG'&&direction!=='SHORT'){skipped++;continue;}
-    const returnPct=(direction==='LONG'?currentPrice-entry:entry-currentPrice)/entry*100;
-    const outcome=returnPct>0?'WIN':returnPct<0?'LOSS':'INVALIDATED';
-    recordAnalystOutcome(p.analystId,symbol,p.regime||regime,outcome,returnPct,'Auto-evaluated after '+predictionInterval+'; prediction '+direction+' at '+entry+'.',p.id,predictionInterval);
-    evaluatedPredictionIds.add(p.id); evaluated++;
+export function evaluateMaturedPredictions(symbol:string,interval:string,history:EvaluationCandle[],regime:string,now=Date.now()){
+  const toMs=(value:string)=>{const match=value.match(/^(\d+)(s|m|h|d|w|M)$/);if(!match)return 3_600_000;const n=Number(match[1]);const unit=match[2];return n*(unit==='s'?1_000:unit==='m'?60_000:unit==='h'?3_600_000:unit==='d'?86_400_000:unit==='w'?604_800_000:2_592_000_000);};
+  let evaluated=0,skipped=0,incomplete=0;
+  for(const prediction of records.filter(row=>row.kind==='PREDICTION'&&row.symbol===symbol).slice(-500)){
+    const linkedOutcome=records.some(row=>row.kind==='OUTCOME'&&row.evidence.includes(`predictionId:${prediction.id}`));
+    if(evaluatedPredictionIds.has(prediction.id)||linkedOutcome){skipped++;evaluatedPredictionIds.add(prediction.id);continue;}
+    const predictionInterval=prediction.evidence.find(x=>x.startsWith('interval:'))?.slice(9)||prediction.tags.find(x=>x.startsWith('interval:'))?.slice(9)||interval;
+    const pathStart=Number(prediction.evidence.find(x=>x.startsWith('pathStartAt:'))?.slice(12));
+    const direction=prediction.tags[0];
+    if(!Number.isSafeInteger(pathStart)||(direction!=='LONG'&&direction!=='SHORT')){skipped++;continue;}
+    const result=evaluateDirectionalForecastPath({predictionAt:pathStart,side:direction,horizonMs:toMs(predictionInterval)*8,feeBpsPerSide:5,slippageBpsPerSide:2},history,now);
+    if(result.status==='INCOMPLETE'){incomplete++;continue;}
+    if(result.status!=='EVALUATED'||result.netReturnPct===null){skipped++;continue;}
+    const outcome=result.netReturnPct>0?'WIN':result.netReturnPct<0?'LOSS':'INVALIDATED';
+    const details=[
+      `grossReturnPct:${result.grossReturnPct}`,
+      `netReturnPct:${result.netReturnPct}`,
+      `entryPrice:${result.entryPrice}`,
+      `exitPrice:${result.exitPrice}`,
+      `MFE:${result.maxFavorableExcursionPct}`,
+      `MAE:${result.maxAdverseExcursionPct}`,
+      `avoidedLossPct:${result.noTrade?.avoidedLossPct}`,
+      `missedGainPct:${result.noTrade?.missedGainPct}`,
+      `evaluationMethod:closed-candle-fixed-horizon-v1`
+    ];
+    recordAnalystOutcome(prediction.analystId,symbol,prediction.regime||regime,outcome,result.netReturnPct,
+      `Paper-evaluated ${direction} forecast after ${predictionInterval}; entry at next candle open, fixed eight-bar horizon, net of assumed 5 bps fee and 2 bps slippage per side. ${result.reason}`,
+      prediction.id,predictionInterval,details);
+    evaluatedPredictionIds.add(prediction.id);evaluated++;
   }
-  return {evaluated,skipped};
+  return {evaluated,skipped,incomplete,method:'closed-candle-fixed-horizon-v1',costAssumption:{feeBpsPerSide:5,slippageBpsPerSide:2}};
 }
 
 export function getAnalystMemory(id:string,limit=24){return records.filter(r=>r.analystId===id).slice(-Math.max(1,Math.min(200,limit)));}
@@ -82,7 +98,65 @@ export function getAdaptiveAnalystWeight(id:string,regime?:string,symbol?:string
   const contextualTarget=clamp(1+signal*.32*evidenceStrength*(0.55+0.45*contextStrength),.72,1.28);
   return Number(clamp(global*.62+contextualTarget*.38,.65,1.35).toFixed(4));
 }
-export function getAnalystProfile(id:string):AnalystProfile{const mine=records.filter(r=>r.analystId===id);const outs=mine.filter(r=>r.kind==='OUTCOME'&&r.outcome);const ev=outs.filter(r=>r.outcome!=='OPEN');const wins=ev.filter(r=>r.outcome==='WIN').length;const losses=ev.filter(r=>r.outcome==='LOSS').length;const invalidated=ev.filter(r=>r.outcome==='INVALIDATED').length;const open=outs.filter(r=>r.outcome==='OPEN').length;const returns=ev.map(r=>r.returnPct??0);const winRate=ev.length?wins/ev.length:null;const averageReturnPct=returns.length?returns.reduce((a,b)=>a+b,0)/returns.length:null;const predictions=mine.filter(r=>r.kind==='PREDICTION');const confidenceReliability=ev.length?clamp(0.35+Math.min(0.65,ev.length/50),.35,1):.35;const tags=new Map<string,number>();for(const r of mine.slice(-500))for(const tag of r.tags)tags.set(tag,(tags.get(tag)??0)+1);const specialization=[...tags.entries()].sort((a,b)=>b[1]-a[1]).slice(0,8).map(([tag])=>tag);const lessons=mine.filter(r=>r.kind==='LESSON').slice(-MAX_LESSONS_PER_ANALYST);return{analystId:id,observations:mine.length,evaluatedPredictions:ev.length,wins,losses,invalidated,open,winRate,averageReturnPct,confidenceReliability,currentWeight:ensureWeight(id),specialization,recentLessons:lessons.slice(-8).map(r=>r.summary),lastUpdated:mine.at(-1)?.timestamp??null};}
+export function getAnalystProfile(id:string):AnalystProfile{const mine=records.filter(r=>r.analystId===id);const outs=mine.filter(r=>r.kind==='OUTCOME'&&r.outcome);const ev=outs.filter(r=>r.outcome!=='OPEN');const wins=ev.filter(r=>r.outcome==='WIN').length;const losses=ev.filter(r=>r.outcome==='LOSS').length;const invalidated=ev.filter(r=>r.outcome==='INVALIDATED').length;const open=outs.filter(r=>r.outcome==='OPEN').length;const returns=ev.map(r=>r.returnPct??0);const winRate=ev.length?wins/ev.length:null;const averageReturnPct=returns.length?returns.reduce((a,b)=>a+b,0)/returns.length:null;const calibrated=ev.flatMap(outcome=>{const predictionId=outcome.evidence.find(x=>x.startsWith('predictionId:'))?.slice(13);const prediction=predictionId?mine.find(r=>r.kind==='PREDICTION'&&r.id===predictionId):undefined;if(!prediction)return[];const predicted=clamp(prediction.confidence/100,0,1);const actual=outcome.outcome==='WIN'?1:0;return[{predicted,actual}];});const brierScore=calibrated.length?calibrated.reduce((sum,row)=>sum+(row.predicted-row.actual)**2,0)/calibrated.length:null;const calibrationError=calibrated.length?calibrated.reduce((sum,row)=>sum+Math.abs(row.predicted-row.actual),0)/calibrated.length:null;const calibrationBase=brierScore===null ? 0.9 : clamp(1-(brierScore-.25)*.5,.75,1.15);const confidenceReliability=clamp(calibrationBase*(.85+.15*Math.min(1,calibrated.length/20)),.65,1.15);const tags=new Map<string,number>();for(const r of mine.slice(-500))for(const tag of r.tags)tags.set(tag,(tags.get(tag)??0)+1);const specialization=[...tags.entries()].sort((a,b)=>b[1]-a[1]).slice(0,8).map(([tag])=>tag);const lessons=mine.filter(r=>r.kind==='LESSON').slice(-MAX_LESSONS_PER_ANALYST);return{analystId:id,observations:mine.length,evaluatedPredictions:ev.length,wins,losses,invalidated,open,winRate,averageReturnPct,confidenceReliability,brierScore,calibrationError,currentWeight:ensureWeight(id),specialization,recentLessons:lessons.slice(-8).map(r=>r.summary),lastUpdated:mine.at(-1)?.timestamp??null};}
 async function persistProfile(id:string){try{const m=await import('./persistent-memory');await m.persistProfile(getAnalystProfile(id));}catch{/* optional persistence */}}
 export function getAllAnalystProfiles(ids:string[]){return ids.map(getAnalystProfile);}
 export function buildMemoryContext(id:string,query='',symbol?:string,regime?:string,interval?:string){return{profile:getAnalystProfile(id),memories:query?retrieveRelevantMemories(id,query,symbol,regime,12):getAnalystMemory(id,12),effectiveWeight:getAdaptiveAnalystWeight(id,regime,symbol,interval)};}
+
+/**
+ * Records a strategy-tagged, already-matured paper/backtest outcome.
+ * The caller must assign the split from a predeclared chronological dataset partition;
+ * this function deliberately does not infer TRAIN/VALIDATION/TEST from the result.
+ */
+export function recordStrategyOutcome(input:{
+  strategyId:string;symbol:string;regime:string;interval:string;split:StrategyOutcomeSplit;
+  netReturnPct:number;sourceId:string;timestamp?:number;maturedAt?:number;tradeId?:string;
+}){
+  const at=input.timestamp??Date.now();
+  const maturedAt=input.maturedAt??at;
+  if(!input.strategyId.trim()||!input.symbol.trim()||!input.regime.trim()||!input.interval.trim()||
+     !input.sourceId.trim()||!Number.isSafeInteger(at)||at<0||!Number.isSafeInteger(maturedAt)||maturedAt<at||
+     !Number.isFinite(input.netReturnPct)||input.netReturnPct<=-100||Math.abs(input.netReturnPct)>50||
+     (input.tradeId!==undefined&&(!input.tradeId.trim()||input.tradeId.length>512)))return null;
+  const tradeTag=input.tradeId ? 'tournamentTradeId:'+input.tradeId : null;
+  if(tradeTag&&records.some(r=>r.kind==='OUTCOME'&&r.evidence.includes(tradeTag)))return null;
+  return remember({id:input.tradeId?`strategy-outcome:${input.tradeId}`:undefined,analystId:'strategy:'+input.strategyId,kind:'OUTCOME',symbol:input.symbol.toUpperCase(),regime:input.regime,
+    summary:'STRATEGY '+input.strategyId+' '+input.split+': '+input.netReturnPct.toFixed(5)+'% net ['+input.sourceId+']'+(input.tradeId?' trade:'+input.tradeId:''),
+    evidence:['strategyId:'+input.strategyId,'split:'+input.split,'interval:'+input.interval,
+      'sourceId:'+input.sourceId,'sourceTimestamp:'+at,'maturedAt:'+maturedAt,...(tradeTag?[tradeTag]:[])],
+    tags:['strategy:'+input.strategyId,'split:'+input.split,'interval:'+input.interval,input.regime],
+    confidence:100,outcome:input.netReturnPct>0?'WIN':input.netReturnPct<0?'LOSS':'INVALIDATED',returnPct:input.netReturnPct});
+}
+
+/** Idempotently ingests the matured outcomes of one historical tournament run. */
+export async function recordStrategyTournamentOutcomes(outcomes:StrategyOutcomeRecord[],sourceId:string){
+  if(!sourceId.trim())return {recorded:0,duplicates:0,rejected:outcomes.length,persisted:0,runtimeOnly:0};
+  await initializePersistentMemory();
+  let recorded=0,duplicates=0,rejected=0,persisted=0;
+  const persistence=await import('./persistent-memory');
+  for(const outcome of outcomes){
+    const row=recordStrategyOutcome({...outcome,sourceId,tradeId:outcome.id,timestamp:outcome.timestamp,maturedAt:outcome.maturedAt});
+    if(row){
+      recorded++;
+      if(await persistence.persistMemory(row))persisted++;
+    }else if(records.some(r=>r.kind==='OUTCOME'&&r.evidence.includes('tournamentTradeId:'+outcome.id)))duplicates++;
+    else rejected++;
+  }
+  return {recorded,duplicates,rejected,persisted,runtimeOnly:recorded-persisted};
+}
+/** Reads only explicitly tagged strategy outcomes; untagged analyst opinions are never treated as strategy fills. */
+export function getStrategyTrackRecords(symbol?:string,interval?:string,regime?:string){
+  const outcomes=records.filter(r=>r.kind==='OUTCOME'&&r.analystId.startsWith('strategy:')&&r.returnPct!==undefined)
+    .flatMap(r=>{
+      const strategyId=r.evidence.find(x=>x.startsWith('strategyId:'))?.slice(11);
+      const split=r.evidence.find(x=>x.startsWith('split:'))?.slice(6) as StrategyOutcomeSplit|undefined;
+      const recordInterval=r.evidence.find(x=>x.startsWith('interval:'))?.slice(9);
+      const timestamp=Number(r.evidence.find(x=>x.startsWith('sourceTimestamp:'))?.slice(16)??Date.parse(r.timestamp));
+      const maturedAt=Number(r.evidence.find(x=>x.startsWith('maturedAt:'))?.slice(10)??timestamp);
+      if(!strategyId||!recordInterval||!split||!['TRAIN','VALIDATION','TEST'].includes(split)||!Number.isSafeInteger(timestamp)||!Number.isSafeInteger(maturedAt)||maturedAt<timestamp)return[];
+      return[{id:r.evidence.find(x=>x.startsWith('tournamentTradeId:'))?.slice(18)??r.id,strategyId,symbol:r.symbol,interval:recordInterval,regime:r.regime,timestamp,maturedAt,split,netReturnPct:Number(r.returnPct)}];
+    })
+    .filter(r=>(!symbol||r.symbol===symbol.toUpperCase())&&(!interval||r.interval===interval)&&(!regime||r.regime===regime));
+  const report=buildStrategyCompetitionReport({outcomes});
+  return toStrategyTrackRecords(report);
+}

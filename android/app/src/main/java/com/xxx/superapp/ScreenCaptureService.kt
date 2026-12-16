@@ -16,6 +16,7 @@ class ScreenCaptureService : Service() {
         const val ACTION_STOP = "com.xxx.superapp.STOP_SCREEN"
         private const val CHANNEL_ID = "dro_control"
         private const val NOTIFICATION_ID = 2002
+        private const val DEFAULT_DRO_SERVER = "https://market-intelligence-840b.onrender.com"
     }
 
     private var webrtc: DroWebRtc? = null
@@ -36,6 +37,13 @@ class ScreenCaptureService : Service() {
         val resultCode = i?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         val data = i?.getParcelableExtra<Intent>(EXTRA_DATA)
         if (resultCode != RESULT_OK || data == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val serverUrl = getSharedPreferences("dro_control", MODE_PRIVATE)
+            .getString("server_url", DEFAULT_DRO_SERVER).orEmpty().trim().trimEnd('/')
+        if (!serverUrl.startsWith("https://")) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -77,7 +85,7 @@ class ScreenCaptureService : Service() {
                     }
                 },
                 token,
-                "https://market-intelligence-840b.onrender.com"
+                serverUrl
             ) { state ->
                 if (state == "SESSION_WAIT") {
                     // The visible foreground service remains active while the web session is created.
@@ -88,7 +96,7 @@ class ScreenCaptureService : Service() {
             running = false
             stopSelf()
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun createNotificationChannel() {

@@ -34,6 +34,7 @@ const family=(id:string)=>{
   if(['volume','liquidity'].includes(id))return 'flow';
   if(['pattern','breakout','fibonacci'].includes(id))return 'patterns';
   if(['forecast','volatility'].includes(id))return 'forecast';
+  if(id==='risk')return 'risk';
   if(['news','event','sentiment'].includes(id))return 'news';
   if(['macro','correlation'].includes(id))return 'macro';
   if(['btc','eth','altcoin'].includes(id))return 'assets';
@@ -48,7 +49,7 @@ export function buildDecisionTrace(args:{
   invalidation:any;
 }):DecisionTrace{
   const target=args.invalidation?.finalSignal || args.signal.signal;
-  const factors:DecisionTraceFactor[]=args.analysts.map(a=>{
+  const factors:DecisionTraceFactor[]=args.analysts.filter(a=>!['critic','verifier','consensus'].includes(String(a.id))).map(a=>{
     const weight=Number(a.memory?.currentWeight ?? a.weight ?? 1);
     const score=Number(a.score ?? 0);
     const confidence=Number(a.confidence ?? 0);

@@ -1,3 +1,4 @@
+import { consumeRateLimit } from '@/lib/request-guard';
 import { NextResponse } from 'next/server';
 import { getMarkets } from '@/lib/market';
 import { getMarketGlobalMetrics } from '@/lib/market-global';
@@ -6,6 +7,9 @@ export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 
 export async function GET(request: Request) {
+  const rate=consumeRateLimit(request,'market-global',20);
+  if(!rate.allowed)return NextResponse.json({error:'Too many requests. Please retry shortly.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
+
   const url = new URL(request.url);
   const symbol = url.searchParams.get('symbol') || 'BTCUSDT';
   const period = url.searchParams.get('period') || '5m';

@@ -44,7 +44,8 @@ function ratioToPct(value: unknown): number | null {
 export async function getMarketGlobalMetrics(symbol = 'BTCUSDT', period = '5m'): Promise<MarketGlobalMetrics> {
   const warnings: string[] = [];
   const sourceHealth: Record<string, 'healthy' | 'degraded' | 'down'> = {};
-  const cleanSymbol = symbol.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const rawSymbol = symbol.toUpperCase();
+  const cleanSymbol = /^[A-Z0-9]{2,20}$/.test(rawSymbol) ? rawSymbol : 'BTCUSDT';
   const cleanPeriod = /^(5m|15m|30m|1h|2h|4h|6h|12h|1d)$/.test(period) ? period : '5m';
 
   let totalMarketCapUsd: number | null = null;

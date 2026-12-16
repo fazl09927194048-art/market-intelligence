@@ -1,0 +1,9 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {ANALYSTS} from '../lib/analysts';
+import {ANALYST_CONTRACTS,getAnalystContract,validateAnalystContractCoverage} from '../lib/dro-cognitive-core/analyst-contracts';
+test('defines exactly one versioned evidence contract for each of the 33 analysts',()=>{assert.equal(ANALYSTS.length,33);assert.equal(ANALYST_CONTRACTS.length,33);assert.equal(validateAnalystContractCoverage().ok,true);assert.equal(new Set(ANALYST_CONTRACTS.map(x=>x.analystId)).size,33);});
+test('all contracts support NO_DATA and bounded evidence-linked outputs',()=>{for(const contract of ANALYST_CONTRACTS){assert.equal(contract.supportsNoData,true);assert.equal(contract.maxAbsoluteScore,100);assert.ok(contract.version);assert.ok(contract.outputRequirements.includes('evidenceIds'));assert.ok(contract.outputRequirements.includes('invalidation'));}});
+test('governance roles are not declared as independent directional specialists',()=>{for(const id of ['critic','verifier','consensus'])assert.equal(getAnalystContract(id)?.roleType,'GOVERNANCE');assert.equal(getAnalystContract('trend')?.roleType,'SPECIALIST');});
+test('data-hungry specialists require their actual missing evidence instead of proxy inputs',()=>{assert.deepEqual(getAnalystContract('onchain')?.requiredEvidence,['onchain.flows']);assert.deepEqual(getAnalystContract('correlation')?.requiredEvidence,['cross_asset.correlation']);assert.deepEqual(getAnalystContract('altcoin')?.requiredEvidence,['market.breadth']);assert.deepEqual(getAnalystContract('oi')?.requiredEvidence,['futures.open_interest_history']);assert.deepEqual(getAnalystContract('liquidation')?.requiredEvidence,['futures.liquidations']);});
+test('scalping contract has tighter freshness budgets than swing analysis',()=>{assert.ok((getAnalystContract('scalp')?.maxAgeMs['futures.price']??Infinity)<(getAnalystContract('swing')?.maxAgeMs['futures.ohlcv']??0));});

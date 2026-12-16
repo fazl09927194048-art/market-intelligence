@@ -62,14 +62,14 @@ function freshness(data: AdvancedMarketData): { fresh: boolean; ageMs: number | 
   const fetched = Date.parse(data.fetchedAt);
   if (!Number.isFinite(fetched)) return { fresh: false, ageMs: null };
   const ageMs = Math.max(0, Date.now() - fetched);
-  const candleClose = data.futures.candles.at(-1)?.closeTime ?? data.spot.candles.at(-1)?.closeTime ?? null;
+  const candleClose = data.futures.candles.at(-1)?.closeTime ?? null;
   const candleAge = finite(candleClose) ? Math.max(0, Date.now() - candleClose) : null;
   const effectiveAge = candleAge === null ? ageMs : Math.max(ageMs, candleAge);
   return { fresh: effectiveAge <= 120_000, ageMs: effectiveAge };
 }
 
 export function buildSignal(data: AdvancedMarketData, technical: TechnicalAnalysis): SignalResult {
-  const price = data.futures.price ?? data.spot.price;
+  const price = data.futures.price;
   const atr = technical.indicators.atr14;
   const rsi = technical.indicators.rsi14;
   const ema20 = technical.indicators.ema20;
@@ -81,11 +81,17 @@ export function buildSignal(data: AdvancedMarketData, technical: TechnicalAnalys
   const oi = data.futures.openInterest;
   const freshnessState = freshness(data);
   const sourceDown = Object.values(data.sourceHealth).filter(v => v === 'down').length;
-  const usable = finite(price) && finite(atr) && technical.confidence >= 75 && data.spot.candles.length >= 20 && freshnessState.fresh;
+  const candleCount = data.futures.candles.length;
+  const futuresSourcesHealthy = data.symbol === 'BACKTEST' || (
+    data.sourceHealth['Binance Futures Price'] === 'healthy' &&
+    data.sourceHealth['Binance Futures OHLCV'] === 'healthy'
+  );
+  const usable = finite(price) && finite(atr) && technical.confidence >= 75 && candleCount >= 20 && freshnessState.fresh && futuresSourcesHealthy;
   const evidence: string[] = [];
   const conflicts: string[] = [];
 
   if (!freshnessState.fresh && data.symbol !== 'BACKTEST') conflicts.push('Market snapshot is stale; directional output is blocked until fresh data arrives.');
+  if (!futuresSourcesHealthy) conflicts.push('Futures price or OHLCV source is not healthy; directional output is blocked.');
   if (sourceDown > 0) conflicts.push(`${sourceDown} market data source(s) are unavailable.`);
   if (!usable) {
     return { signal:'NO TRADE', score:0, confidence:0, entry:price ?? null, stopLoss:null, takeProfits:[], riskReward:null, regime:technical.structure.trend, invalidation:'Wait for sufficient, fresh and internally consistent market data.', evidence, conflicts: conflicts.length ? conflicts : ['Insufficient technical coverage or market data.'], dataFresh:freshnessState.fresh, generatedAt:new Date().toISOString() };
@@ -134,10 +140,11 @@ export function buildSignal(data: AdvancedMarketData, technical: TechnicalAnalys
 }
 
 export function buildForecast(data: AdvancedMarketData, technical: TechnicalAnalysis): ForecastResult {
-  const price = data.futures.price ?? data.spot.price;
+  const price = data.futures.price;
   const atr = technical.indicators.atr14;
   const freshnessState = freshness(data);
-  if (!finite(price) || !finite(atr) || technical.confidence < 75 || !freshnessState.fresh) return { bias:'UNAVAILABLE', horizon:'next 4-12 candles', confidence:0, expectedLow:null, expectedHigh:null, evidence:[], risks:['Insufficient or stale validated data.'], invalidation:'Obtain a fresh technical snapshot with adequate candle history.' };
+  const futuresSourcesHealthy = data.symbol === 'BACKTEST' || (data.sourceHealth['Binance Futures Price'] === 'healthy' && data.sourceHealth['Binance Futures OHLCV'] === 'healthy');
+  if (!finite(price) || !finite(atr) || technical.confidence < 75 || !freshnessState.fresh || !futuresSourcesHealthy) return { bias:'UNAVAILABLE', horizon:'next 4-12 candles', confidence:0, expectedLow:null, expectedHigh:null, evidence:[], risks:['Insufficient or stale validated data.'], invalidation:'Obtain a fresh technical snapshot with adequate candle history.' };
   const bullish = technical.structure.trend === 'UP' && (technical.indicators.rsi14 ?? 50) >= 50;
   const bearish = technical.structure.trend === 'DOWN' && (technical.indicators.rsi14 ?? 50) <= 50;
   const bias = bullish ? 'BULLISH' : bearish ? 'BEARISH' : 'NEUTRAL';
@@ -147,14 +154,31 @@ export function buildForecast(data: AdvancedMarketData, technical: TechnicalAnal
 
 
 
+export function isChartVisionDirectionallyEligible(vision?: ChartVisionContext | null): boolean {
+  if (!vision || vision.available !== true) return false;
+  const confidence = Number(vision.confidence);
+  const visualQuality = Number(vision.visualQuality);
+  const uncertaintyCount = Array.isArray(vision.uncertainty) ? vision.uncertainty.length : 0;
+  return (vision.direction === 'BULLISH' || vision.direction === 'BEARISH')
+    && Number.isFinite(confidence) && confidence >= 55
+    && Number.isFinite(visualQuality) && visualQuality >= 50
+    && uncertaintyCount < 4;
+}
+
 export function applyChartVision(signal: SignalResult, vision?: ChartVisionContext | null): SignalResult {
   if (!vision || vision.direction === 'UNKNOWN' || !Number.isFinite(Number(vision.confidence))) return signal;
   const vc = clamp(Number(vision.confidence), 0, 100);
-  const visualQuality = Number.isFinite(Number(vision.visualQuality)) ? clamp(Number(vision.visualQuality), 0, 100) : 100;
+  const visualQuality = Number.isFinite(Number(vision.visualQuality)) ? clamp(Number(vision.visualQuality), 0, 100) : 0;
   const uncertaintyCount = Array.isArray(vision.uncertainty) ? vision.uncertainty.length : 0;
-  if (visualQuality < 50 || vc < 55) return {...signal, confidence:Math.min(signal.confidence,Math.round(Math.min(vc,visualQuality))), conflicts:[...signal.conflicts,'Chart-image evidence quality is too low for a directional confirmation.'], invalidation:vision.invalidation || signal.invalidation};
-  if (uncertaintyCount >= 4) return {...signal, confidence:Math.min(signal.confidence,55), conflicts:[...signal.conflicts,'The chart contains multiple unresolved visual uncertainties.'], invalidation:vision.invalidation || signal.invalidation};
-  const dir = vision.direction === 'BULLISH' ? 'LONG' : vision.direction === 'BEARISH' ? 'SHORT' : 'NEUTRAL';
+  if (!isChartVisionDirectionallyEligible(vision)) {
+    const reason = vision.available !== true
+      ? 'Chart vision is unavailable; image direction cannot confirm the live signal.'
+      : visualQuality < 50 || vc < 55
+        ? 'Chart-image evidence quality is too low for a directional confirmation.'
+        : 'The chart contains multiple unresolved visual uncertainties.';
+    return {...signal, confidence:Math.min(signal.confidence,Math.round(Math.min(vc,visualQuality))), conflicts:[...signal.conflicts,reason], invalidation:vision.invalidation || signal.invalidation};
+  }
+  const dir = vision.direction === 'BULLISH' ? 'LONG' : 'SHORT';
   const evidence = [...signal.evidence, ...(vision.evidence ?? []).slice(0,4).map(x=>'Chart vision: '+x)];
   if (dir === signal.signal) return {...signal, confidence:clamp(Math.round(signal.confidence*0.7+vc*0.3),0,95), evidence, invalidation:vision.invalidation || signal.invalidation};
   if ((signal.signal === 'LONG' || signal.signal === 'SHORT') && (dir === 'LONG' || dir === 'SHORT')) return {...signal, signal:'NO TRADE', confidence:Math.min(signal.confidence,Math.round(vc*0.6)), entry:signal.entry, stopLoss:null, takeProfits:[], riskReward:null, conflicts:[...signal.conflicts,'Chart-image direction conflicts with the live deterministic signal.'], evidence, invalidation:vision.invalidation || 'Wait for price action and chart evidence to realign.'};

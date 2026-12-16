@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
+import {checkLearningWriteAccess} from '@/lib/learning-auth';
 import { persistEvaluation, getPersistentMetrics } from '@/lib/dro-learning-db';
 import { evaluatePrediction, getLearningMetrics, listPredictions, getEvolutionSnapshot } from '@/lib/dro-learning';
+import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,6 +11,8 @@ function clean(value: unknown, max = 40) {
 }
 
 export async function GET(request: NextRequest) {
+  const rate=consumeRateLimit(request,'dro-learning-read',60);
+  if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   const symbol = clean(request.nextUrl.searchParams.get('symbol') || '');
   return NextResponse.json({
     ok: true,
@@ -20,8 +24,14 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const rate=consumeRateLimit(request,'dro-learning-write',30);
+  if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
+  const access=checkLearningWriteAccess(request);
+  if(!access.allowed)return NextResponse.json({ok:false,error:access.configured?'Unauthorized':'Learning write token is not configured.'},{status:access.configured?401:503});
   try {
-    const body = await request.json();
+    const parsed=await readBoundedJsonBody<Record<string,unknown>>(request,8_192);
+    if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
+    const body=parsed.value;
     const predictionId = clean(body?.predictionId, 80);
     const actualDirection = clean(body?.actualDirection, 20).toUpperCase();
     const outcome = clean(body?.outcome, 20).toUpperCase();

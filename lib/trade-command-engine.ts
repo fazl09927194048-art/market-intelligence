@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import {db,ensureExchangeSchema,getExchange,getTradingRisk,audit} from '@/lib/exchange/db';
+import {db,ensureExchangeSchema,getExchange,getTradingRisk,audit,withExchangeReconciliationLock} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {createTradeForOrder,reconcileOrderLifecycle} from '@/lib/trade-lifecycle';
 
@@ -12,6 +12,16 @@ function openPositionQuantity(trade:any){
  if(Number.isFinite(filled)&&filled>0) return Math.max(0,filled-(Number.isFinite(closed)?Math.max(0,closed):0));
  if(['FILLED','PROTECTED','MONITORING','ADJUSTING','CLOSING'].includes(state)&&Number.isFinite(original)&&original>0) return original;
  return 0;
+}
+
+
+async function withTradeReconciliationLock<T>(userId:string,tradeId:string,work:()=>Promise<T>):Promise<T>{
+ await ensureExchangeSchema();
+ const lookup=await db().query("SELECT exchange_id FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
+ if(!lookup.rows[0]) throw new Error('Trade not found.');
+ const exchangeId=String(lookup.rows[0].exchange_id||'');
+ if(!exchangeId) throw new Error('Trade has no exchange association.');
+ return withExchangeReconciliationLock(userId,exchangeId,work);
 }
 
 export function parseTradeIntent(input:string){
@@ -42,7 +52,7 @@ export async function createCommand(userId:string,tradeId:string|undefined,inten
 }
 
 
-export async function executeProtectionCommand(userId:string,tradeId:string,stopPrice:number,takeProfitPrice:number){
+async function executeProtectionCommandUnlocked(userId:string,tradeId:string,stopPrice:number,takeProfitPrice:number){
  await ensureExchangeSchema();
  if(!Number.isFinite(stopPrice)||stopPrice<=0||!Number.isFinite(takeProfitPrice)||takeProfitPrice<=0) throw new Error('Valid stop-loss and take-profit prices are required.');
  const t=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
@@ -85,7 +95,13 @@ export async function executeProtectionCommand(userId:string,tradeId:string,stop
  await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason) VALUES($1,$2,$3,$4,$5,$6)",[tradeId,trade.state,'PROTECTED','PROTECTION_PLACED','DRO_TOOL','Stop-loss and take-profit orders submitted']);
  return {mode,protected:true,stop,takeProfit:tp,verified:true};
 }
-export async function executeStopAdjustmentCommand(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
+
+/** Protection placement shares the same exchange lock as reconciliation and closes. */
+export async function executeProtectionCommand(userId:string,tradeId:string,stopPrice:number,takeProfitPrice:number){
+ return withTradeReconciliationLock(userId,tradeId,()=>executeProtectionCommandUnlocked(userId,tradeId,stopPrice,takeProfitPrice));
+}
+
+async function executeStopAdjustmentCommandUnlocked(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
  await ensureExchangeSchema();
  const r=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
  if(!r.rows[0]) throw new Error('Trade not found.');
@@ -149,7 +165,12 @@ export async function executeStopAdjustmentCommand(userId:string,tradeId:string,
  return {mode,adjusted:true,stopPrice:stop,order,verified:true};
 }
 
-export async function executeCloseCommand(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){
+/** Stop adjustments use the same per-exchange lock as reconciliation and closes. */
+export async function executeStopAdjustmentCommand(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
+ return withTradeReconciliationLock(userId,tradeId,()=>executeStopAdjustmentCommandUnlocked(userId,tradeId,intent,requestedStop));
+}
+
+async function executeCloseCommandUnlocked(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){
  await ensureExchangeSchema();
  const t=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
  if(!t.rows[0]) throw new Error('Trade not found.');
@@ -158,6 +179,10 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
  if(risk.emergency_stop) throw new Error('Emergency stop is active.');
  if(!['CLOSE_POSITION','PARTIAL_CLOSE'].includes(intent)) throw new Error('This executor only handles position-close commands.');
  const pct=Math.min(100,Math.max(1,Number(quantityPct)||100));
+ const pendingClose=await db().query("SELECT id,state FROM trades WHERE parent_trade_id=$1 AND user_id=$2 AND state NOT IN ('FILLED','CLOSED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH','FAILED') LIMIT 1",[tradeId,userId]);
+ if(pendingClose.rows[0]) throw new Error('A previous close order is still unresolved. Reconcile its exchange status before submitting another close.');
+ const pendingReservation=await db().query("SELECT o.id,o.status FROM orders o LEFT JOIN trades child ON child.order_id=o.id WHERE o.user_id=$1 AND o.exchange_id=$2 AND o.symbol=$3 AND o.side='SELL' AND o.type='MARKET' AND ((left(o.client_order_id,8)='FLI_CMD_' AND (child.parent_trade_id=$4 OR child.id IS NULL)) OR left(o.client_order_id,10)='FLI_CLOSE_') AND o.status NOT IN ('FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH') LIMIT 1",[userId,trade.exchange_id,trade.symbol,tradeId]);
+ if(pendingReservation.rows[0]) throw new Error('A previous close submission is still unresolved, including its reservation record. Reconcile its exchange status before retrying.');
  const x=await getExchange(userId,String(trade.exchange_id));
  if(String(x.record.name).toLowerCase()!=='binance') throw new Error('Command execution currently supports Binance.');
  if(!x.record.permissions?.trading) throw new Error('Trading permission is disabled on this API key.');
@@ -179,7 +204,24 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
  if(mode!=='AUTONOMOUS') throw new Error('Invalid execution mode.');
  if(!risk.autonomous_enabled) throw new Error('AUTONOMOUS mode is disabled in risk settings.');
  if(process.env.FLI_LIVE_TRADING_ENABLED!=='true') throw new Error('Live execution is locked by the server.');
- const result=await exchangeManager.createOrder(x.record.name,x.credentials,{symbol:trade.symbol,side:'SELL',type:'MARKET',quantity:String(qty),newOrderRespType:'FULL',clientOrderId});
+ // Reserve the order and child trade before exchange I/O. A timeout can then be
+ // reconciled by clientOrderId without allowing the same command to submit twice.
+ const reservation=await db().query("INSERT INTO orders(user_id,exchange_id,symbol,side,type,quantity,price,client_order_id,exchange_order_id,status,raw) VALUES($1,$2,$3,'SELL','MARKET',$4,NULL,$5,NULL,'SUBMITTING',$6) RETURNING id",[userId,trade.exchange_id,trade.symbol,qty,clientOrderId,{submission:'reserved_before_exchange_call'}]);
+ await db().query("INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)",[reservation.rows[0].id,'CREATED','SUBMITTING','COMMAND_CLOSE_RESERVED',{clientOrderId}]);
+ const closeTradeId=await createTradeForOrder({userId,exchangeId:String(trade.exchange_id),orderId:reservation.rows[0].id,clientOrderId,symbol:trade.symbol,side:'SELL',executionMode:mode,quantity:qty,parentTradeId:tradeId});
+ await db().query("UPDATE trades SET state='SUBMITTING',updated_at=now() WHERE id=$1",[closeTradeId]);
+ await db().query("UPDATE trade_commands SET status='SUBMITTING',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='RECEIVED' AND intent=$3",[tradeId,userId,intent]);
+ let result:any;
+ try{
+  result=await exchangeManager.createOrder(x.record.name,x.credentials,{symbol:trade.symbol,side:'SELL',type:'MARKET',quantity:String(qty),newOrderRespType:'FULL',clientOrderId});
+ }catch(error){
+  const message=error instanceof Error?error.message:'Exchange submission outcome is unknown.';
+  await db().query("UPDATE orders SET status='SUBMISSION_UNKNOWN',raw=$1,updated_at=now() WHERE id=$2",[{submission:'unknown',clientOrderId,error:message},reservation.rows[0].id]);
+  await db().query("UPDATE trades SET state='SUBMITTING',updated_at=now() WHERE id=$1",[closeTradeId]);
+  await db().query("UPDATE trade_commands SET status='SUBMISSION_UNKNOWN',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='SUBMITTING' AND intent=$3",[tradeId,userId,intent]);
+  await db().query("INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)",[reservation.rows[0].id,'SUBMITTING','SUBMISSION_UNKNOWN','COMMAND_CLOSE_OUTCOME_UNKNOWN',{error:message}]);
+  return {mode,action:intent,intent:intentData,tradeId,closeTradeId,clientOrderId,reconciliationRequired:true,message:'Exchange submission outcome is unknown. The reserved client order id is retained; reconcile before retrying.'};
+ }
  const remoteId=String(result.orderId||'');
  let status=String(result.status||'').toUpperCase();
  if(!status&&remoteId){
@@ -189,18 +231,42 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
   }catch{}
  }
  if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(status)){
+  await db().query("UPDATE orders SET exchange_order_id=$1,status=$2,raw=$3,updated_at=now() WHERE id=$4",[remoteId,status,result,reservation.rows[0].id]);
+  await db().query("UPDATE trades SET state=$1,updated_at=now() WHERE id=$2",[status==='CANCELLED'?'CANCELED':status==='EXPIRED_IN_MATCH'?'EXPIRED':status,closeTradeId]);
+  await db().query("UPDATE trade_commands SET status='REJECTED',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='SUBMITTING' AND intent=$3",[tradeId,userId,intent]);
   await audit({userId,action:intent,exchange:x.record.name,symbol:trade.symbol,orderId:remoteId||clientOrderId,source:'DRO_COMMAND',result:'Exchange rejected close order',status});
   throw new Error('Exchange rejected the close order ('+status+').');
  }
  if(!status) status='ACKNOWLEDGED';
- const inserted=await db().query("INSERT INTO orders(user_id,exchange_id,symbol,side,type,quantity,price,client_order_id,exchange_order_id,status,raw) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id",[userId,trade.exchange_id,trade.symbol,'SELL','MARKET',qty,Number(result.avgPrice||result.price)||null,clientOrderId,remoteId,status,result]);
- await db().query("INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)",[inserted.rows[0].id,'CREATED',status,'COMMAND_CLOSE_SUBMITTED',result]);
- const closeTradeId=await createTradeForOrder({userId,exchangeId:String(trade.exchange_id),orderId:inserted.rows[0].id,exchangeOrderId:remoteId,clientOrderId,symbol:trade.symbol,side:'SELL',executionMode:mode,quantity:qty,parentTradeId:tradeId});
+ const inserted=await db().query("UPDATE orders SET exchange_order_id=$1,status=$2,price=$3,raw=$4,updated_at=now() WHERE id=$5 RETURNING id",[remoteId,status,Number(result.avgPrice||result.price)||null,result,reservation.rows[0].id]);
+ await db().query("INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)",[inserted.rows[0].id,'SUBMITTING',status,'COMMAND_CLOSE_SUBMITTED',result]);
+ await db().query("UPDATE trades SET exchange_order_id=$1,state=$2,submitted_at=now(),updated_at=now() WHERE id=$3",[remoteId,status==='FILLED'?'FILLED':status==='PARTIALLY_FILLED'?'PARTIALLY_FILLED':'ACKNOWLEDGED',closeTradeId]);
  if(pct>=100) await db().query("UPDATE trades SET state='CLOSING',exit_reason=$1,updated_at=now() WHERE id=$2",[intent,tradeId]);
- await db().query("UPDATE trade_commands SET status='SUBMITTED',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='RECEIVED' AND intent=$3",[tradeId,userId,intent]);
+ await db().query("UPDATE trade_commands SET status='SUBMITTED',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='SUBMITTING' AND intent=$3",[tradeId,userId,intent]);
  await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)",[tradeId,trade.state,'CLOSING','COMMAND_EXECUTED','DRO_TOOL','Natural-language close command',result]);
  let verification:any=null;
- try{verification=await exchangeManager.status(x.record.name,x.credentials,trade.symbol,remoteId,clientOrderId);await reconcileOrderLifecycle(userId,String(trade.exchange_id),trade.symbol);}catch{}
+ try{verification=await exchangeManager.status(x.record.name,x.credentials,trade.symbol,remoteId,clientOrderId);}catch{}
  await audit({userId,action:intent,exchange:x.record.name,symbol:trade.symbol,orderId:remoteId||clientOrderId,source:'DRO_COMMAND',result:'Command submitted; verification attempted',status});
  return {mode,action:intent,intent:intentData,order:result,tradeId,closeTradeId,verification,verified:Boolean(verification?.status)};
+}
+
+
+/** Run post-close reconciliation only after releasing the command's exchange lock. */
+export async function executeCloseCommand(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){
+ const result=await withTradeReconciliationLock(userId,tradeId,()=>executeCloseCommandUnlocked(userId,tradeId,intent,quantityPct));
+ if(result?.mode==='AUTONOMOUS'&&(result?.order||result?.reconciliationRequired)){
+  try{
+   const lookup=await db().query("SELECT exchange_id FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
+   const exchangeId=String(lookup.rows[0]?.exchange_id||'');
+   if(exchangeId){
+    const sync=await reconcileOrderLifecycle(userId,exchangeId,String(result.intent?.symbol||''));
+    if(sync.errors.length)return {...result,reconciliationRequired:true,reconciliation:sync,message:'The exchange order could not be fully reconciled. Do not submit a duplicate close command.'};
+    if(result.reconciliationRequired)return {...result,reconciliationRequired:false,reconciliation:sync,message:'The reserved client order id was found and synchronized with the exchange. Do not retry while the order remains open.'};
+    return {...result,reconciliation:sync};
+   }
+  }catch(error){
+   return {...result,reconciliationRequired:true,reconciliationError:error instanceof Error?error.message:'Post-close reconciliation failed',message:'The exchange close was submitted, but reconciliation needs retry. Do not submit a duplicate close command.'};
+  }
+ }
+ return result;
 }

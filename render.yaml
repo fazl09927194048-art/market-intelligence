@@ -13,9 +13,15 @@ services:
       - key: AUTH_SECRET
         generateValue: true
       - key: DATABASE_URL
-        fromDatabase:
-          name: market-intelligence-db
-          property: connectionString
+        sync: false
+      - key: EXCHANGE_CREDENTIALS_KEY
+        sync: false
+      - key: DRO_TURN_URLS
+        sync: false
+      - key: DRO_TURN_USERNAME
+        sync: false
+      - key: DRO_TURN_CREDENTIAL
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: AUTH_EMAIL_FROM

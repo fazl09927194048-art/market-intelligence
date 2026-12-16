@@ -1,8 +1,10 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {consumeRateLimit} from '@/lib/request-guard';
 import {getSessionUserId} from '@/lib/exchange/session';
 import {ensureExchangeSchema,db} from '@/lib/exchange/db';
 export const dynamic='force-dynamic';
-export async function GET(_req:NextRequest,{params}:{params:Promise<{id:string}>}){
+export async function GET(req:NextRequest,{params}:{params:Promise<{id:string}>}){
+ const rate=consumeRateLimit(req,'trading-trade-detail',120); if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  try{
   const userId=await getSessionUserId(); const {id}=await params; await ensureExchangeSchema();
   const t=await db().query(`SELECT t.*,e.name AS exchange_name,e.environment,o.status AS order_status,o.raw AS order_raw FROM trades t LEFT JOIN exchanges e ON e.id=t.exchange_id LEFT JOIN orders o ON o.id=t.order_id WHERE t.id=$1 AND t.user_id=$2`,[id,userId]);

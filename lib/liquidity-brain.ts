@@ -18,8 +18,9 @@ const toWall=(side:'BID'|'ASK',level:OrderBookLevel,price:number|null)=>{
 };
 export function analyzeLiquidityBrain(data:AdvancedMarketData):LiquidityBrain{
  const price=data.futures.price??data.spot.price;
- const bids=data.spot.orderBook.bids;
- const asks=data.spot.orderBook.asks;
+ const activeBook=data.futures.orderBook.bids.length&&data.futures.orderBook.asks.length?data.futures.orderBook:data.spot.orderBook;
+ const bids=activeBook.bids;
+ const asks=activeBook.asks;
  const bid=sumDepth(bids,price);
  const ask=sumDepth(asks,price);
  const total=bid.weighted+ask.weighted;

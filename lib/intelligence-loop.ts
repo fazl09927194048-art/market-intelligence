@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { getMarkets } from '@/lib/market';
-import { getAdvancedMarketData } from '@/lib/market-advanced';
+import { getAdvancedMarketData, applySynchronizedFuturesDepth } from '@/lib/market-advanced';
 import { analyzeTechnical } from '@/lib/technical';
 import { analyzeChartPatterns } from '@/lib/chart-patterns';
 import { buildSignal, buildForecast, applyChartVision, type ChartVisionContext } from '@/lib/signal';
-import { assessRisk } from '@/lib/risk-engine';
+import { assessRisk, riskAllowsDirectionalEntry } from '@/lib/risk-engine';
 import { enrichNews, detectEvents, type NewsItem } from '@/lib/news-intelligence';
 import { assessEventReaction } from '@/lib/event-reaction';
 import { analyzeMultiTimeframe } from '@/lib/multi-timeframe';
@@ -13,10 +14,21 @@ import { recordForecastSnapshot } from '@/lib/forecast-snapshots';
 import { buildScenarios } from '@/lib/scenario-engine';
 import { evaluateInvalidation } from '@/lib/invalidation-engine';
 import { buildDecisionTrace } from '@/lib/decision-trace';
-import { initializePersistentMemory, rememberAnalystOpinions, evaluateMaturedPredictions } from '@/lib/analyst-memory';
+import { initializePersistentMemory, rememberAnalystOpinions, evaluateMaturedPredictions, getStrategyTrackRecords } from '@/lib/analyst-memory';
 import { detectMarketRegime } from '@/lib/market-regime';
 import { analyzeLiquidityBrain } from '@/lib/liquidity-brain';
 import { getActiveStrategy } from '@/lib/strategy-evolution';
+import { buildMarketEvidencePacket, applyAnalystEvidenceContracts } from '@/lib/dro-cognitive-core/market-evidence-adapter';
+import { synthesizeFamilyConsensus } from '@/lib/dro-cognitive-core/family-consensus';
+import { evaluateCognitiveDecision } from '@/lib/dro-cognitive-core/decision-packet';
+import { selectAdaptiveStrategy } from '@/lib/dro-cognitive-core/adaptive-strategy-router';
+import { buildDerivativesPressureSnapshot } from '@/lib/dro-cognitive-core/derivatives-pressure-service';
+import { analyzeDerivativesPressure, type DerivativesPressureReport } from '@/lib/dro-cognitive-core/derivatives-pressure-analyzer';
+import { loadStoredHistoricalFuturesOpenInterest } from '@/lib/historical-futures-open-interest';
+import { buildChartContextCacheKey } from '@/lib/dro-cycle-cache-identity';
+import { createBoundedScheduler } from '@/lib/dro-analysis-scheduler';
+import { loadStoredFuturesDepthBook } from '@/lib/dro-futures-depth-store';
+import { assessFuturesCandleFreshness } from '@/lib/futures-candle-freshness';
 
 type Story = { title: string; source: string; publishedAt: string; url: string; category: string };
 const FEEDS = [
@@ -87,11 +99,52 @@ function buildMarketIntelligenceScore(technical:any,multi:any,risk:any,signal:an
 }
 
 const cycleInFlight=new Map<string,ReturnType<typeof runCycleInternal>>();
+// Per-process protection: this limits pressure on one Node.js worker, not the whole Render service.
+const analysisScheduler=createBoundedScheduler({maxConcurrent:3,maxQueued:12});
+async function loadStrategyOpenInterestChange(symbol:string,interval:string,now=Date.now()):Promise<number|null>{
+  const supportedPeriods=new Set(['5m','15m','30m','1h','2h','4h','6h','12h','1d']);
+  if(!supportedPeriods.has(interval))return null;
+  const periodMs:Record<string,number>={'5m':300_000,'15m':900_000,'30m':1_800_000,'1h':3_600_000,'2h':7_200_000,'4h':14_400_000,'6h':21_600_000,'12h':43_200_000,'1d':86_400_000};
+  try{
+    const archive=await loadStoredHistoricalFuturesOpenInterest({symbol,period:interval,startTime:now-30*86_400_000,endTime:now-1});
+    if(!archive.configured||archive.points.length<2)return null;
+    const latest=archive.points.at(-1)!;
+    const previous=archive.points.at(-2)!;
+    const duration=periodMs[interval];
+    if(now-latest.timestamp>duration*2||latest.timestamp-previous.timestamp>duration*3)return null;
+    if(previous.sumOpenInterest<=0)return null;
+    const changePct=((latest.sumOpenInterest-previous.sumOpenInterest)/previous.sumOpenInterest)*100;
+    return Number.isFinite(changePct)?changePct:null;
+  }catch{return null;}
+}
 async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:ChartContext,chartVision?:ChartVisionContext|null){
   await initializePersistentMemory();
-  const [market, advanced, news, multiTimeFrame] = await Promise.all([getMarkets(), getAdvancedMarketData(safeSymbol, safeInterval, 200), loadNews(), analyzeMultiTimeframe(safeSymbol, safeInterval)]);
-  const candles = advanced.futures.candles.length >= 20 ? advanced.futures.candles : advanced.spot.candles;
-  const technical = analyzeTechnical(candles, advanced.spot.orderBook.bids, advanced.spot.orderBook.asks);
+  let [market, advanced, news, multiTimeFrame] = await Promise.all([getMarkets(), getAdvancedMarketData(safeSymbol, safeInterval, 200), loadNews(), analyzeMultiTimeframe(safeSymbol, safeInterval)]);
+  let futuresDepthEvidence: Awaited<ReturnType<typeof loadStoredFuturesDepthBook>> | null = null;
+  const depthAllowlist = (process.env.DRO_FUTURES_DEPTH_SYMBOLS || 'BTCUSDT,ETHUSDT')
+    .split(',').map(value => value.trim().toUpperCase()).filter(Boolean);
+  if (depthAllowlist.includes(safeSymbol.toUpperCase())) {
+    try {
+      futuresDepthEvidence = await loadStoredFuturesDepthBook({ symbol: safeSymbol });
+      if (futuresDepthEvidence.healthy) {
+        advanced = applySynchronizedFuturesDepth(advanced, futuresDepthEvidence);
+      } else {
+        advanced = {
+          ...advanced,
+          sourceHealth: { ...advanced.sourceHealth, 'Binance Futures Depth Stream': 'down' },
+          warnings: [...advanced.warnings, 'Synchronized Binance Futures depth stream is missing, stale or recovering; unsynchronized depth is excluded from evidence.'],
+        };
+      }
+    } catch {
+      futuresDepthEvidence = null;
+    }
+  }
+  // Futures is the primary execution venue. Never silently substitute Spot candles
+  // or depth into Futures technicals; Spot remains a separately labelled reference feed.
+  const candles = advanced.futures.candles;
+  const futuresCandleFreshness = assessFuturesCandleFreshness(candles, safeInterval);
+  const activeOrderBook = advanced.futures.orderBook;
+  const technical = analyzeTechnical(candles, activeOrderBook.bids, activeOrderBook.asks);
   const chartPatterns = analyzeChartPatterns(candles);
   const signal = applyChartVision(buildSignal(advanced, technical), chartVision);
   const forecast = buildForecast(advanced, technical);
@@ -104,23 +157,51 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const eventReaction = assessEventReaction(assetNews, risk);
   const marketRegime = detectMarketRegime(advanced, technical);
   const liquidityBrain = analyzeLiquidityBrain(advanced);
-  const analysts = await runAnalystBrain(advanced, technical, assetNews, safeInterval, chartVision);
-  const currentPrice = advanced.futures.price ?? advanced.spot.price;
+  const rawAnalysts = await runAnalystBrain(advanced, technical, assetNews, safeInterval, chartVision);
+  let derivativesPressureSnapshot: Awaited<ReturnType<typeof buildDerivativesPressureSnapshot>> | null = null;
+  let derivativesPressureReport: DerivativesPressureReport;
+  let derivativesPressureGeneratedAt = Date.now();
+  try {
+    derivativesPressureSnapshot = await buildDerivativesPressureSnapshot({ symbol: safeSymbol, now: derivativesPressureGeneratedAt });
+    derivativesPressureReport = derivativesPressureSnapshot.report;
+    derivativesPressureGeneratedAt = derivativesPressureSnapshot.generatedAt;
+  } catch {
+    derivativesPressureReport = analyzeDerivativesPressure({
+      symbol: safeSymbol, now: derivativesPressureGeneratedAt, openInterest: [], funding: [], liquidations: [],
+      collector: { connected: false, lastHeartbeatAt: -1, lastEventAt: null, queueDepth: 20_000, receivedEvents: 0 },
+    });
+  }
+  const evidencePacket = buildMarketEvidencePacket({data:advanced,technical,news:assetNews,scenarios,symbol:safeSymbol,timeframe:safeInterval,derivativesPressure:derivativesPressureSnapshot,futuresDepth:futuresDepthEvidence});
+  const analystReadiness=applyAnalystEvidenceContracts(rawAnalysts,evidencePacket);
+  const analysts=analystReadiness.opinions;
+  const eligibleAnalysts=analystReadiness.eligible;
+  const currentPrice = advanced.futures.price;
   const regime = marketRegime.regime;
-  rememberAnalystOpinions(safeSymbol, regime, analysts, currentPrice ?? undefined, safeInterval);
-  const outcomeLearning = currentPrice && Number.isFinite(currentPrice) ? evaluateMaturedPredictions(safeSymbol, safeInterval, currentPrice, regime) : { evaluated: 0, skipped: 0 };
-  const consensus = synthesizeOpinions(analysts, safeSymbol, marketRegime.regime, safeInterval);
+  const latestFuturesCandle = advanced.futures.candles.at(-1);
+  // Anchor each paper forecast to the next Futures candle boundary, never to a
+  // partially elapsed candle. Outcome evaluation uses Futures history only.
+  const forecastPathStartAt = latestFuturesCandle ? latestFuturesCandle.closeTime + 1 : undefined;
+  rememberAnalystOpinions(safeSymbol, regime, eligibleAnalysts, currentPrice ?? undefined, safeInterval, forecastPathStartAt);
+  const outcomeLearning = advanced.futures.candles.length
+    ? evaluateMaturedPredictions(safeSymbol, safeInterval, advanced.futures.candles, regime)
+    : { evaluated: 0, skipped: 0, incomplete: 0, method: 'closed-candle-fixed-horizon-v1', warning: 'Futures candle history unavailable; forecasts remain unevaluated.' };
+  const legacyConsensus = synthesizeOpinions(eligibleAnalysts, safeSymbol, marketRegime.regime, safeInterval);
+  const familyConsensus = synthesizeFamilyConsensus(eligibleAnalysts);
+  const consensus = {...legacyConsensus,...familyConsensus,confidence:familyConsensus.confidence};
   const decisionAudit = buildDecisionAudit(analysts, scenarios);
   const activeStrategy = await getActiveStrategy();
   const strategyVersion = activeStrategy?.id ?? 'baseline-unversioned';
   const cycleId = `${safeSymbol}-${Date.now()}`;
   const qualityFactors = [
-    {id:'market',ok:market.markets.length>0,penalty:12,reason:'market snapshot unavailable'},
+    {id:'market',ok:market.markets.length>0&&market.markets.every(row=>row.quality==='live'),penalty:12,reason:'market snapshot unavailable or stale'},
+    {id:'futures-primary',ok:advanced.futures.price!==null&&advanced.futures.candles.length>=50&&advanced.sourceHealth['Binance Futures Price']==='healthy'&&advanced.sourceHealth['Binance Futures OHLCV']==='healthy'&&futuresCandleFreshness.fresh,penalty:20,reason:'Futures primary price or OHLCV feed is unavailable, stale or degraded'},
+    {id:'futures-candle-freshness',ok:futuresCandleFreshness.fresh,penalty:25,reason:futuresCandleFreshness.reason||'Futures candle freshness could not be verified'}, 
     {id:'candles',ok:candles.length>=50,penalty:15,reason:'insufficient candle history'},
     {id:'technical',ok:technical.confidence>=70,penalty:12,reason:'technical confidence is weak'},
     {id:'news',ok:newsImpact.sourceCount>=2 || newsImpact.level==='NONE',penalty:5,reason:'limited news coverage'},
     {id:'timeframe',ok:!multiTimeFrame.conflict,penalty:8,reason:'timeframe conflict detected'},
     {id:'event',ok:eventReaction.level!=='CRITICAL',penalty:15,reason:'critical event reaction'},
+    {id:'futures-depth',ok:futuresDepthEvidence?.healthy===true,penalty:5,reason:'live Futures depth stream is missing or stale'},
   ];
   const qualityPenalty=Math.min(55,qualityFactors.filter(x=>!x.ok).reduce((s,x)=>s+x.penalty,0));
   const confidenceBeforeGate=consensus.confidence;
@@ -138,26 +219,68 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const disagreementPenalty = Math.min(18, Math.max(0, Number(consensus.dissent?.length || 0) * 2));
   if (disagreementPenalty > 0) warnings.push(`Analyst disagreement penalty applied: -${disagreementPenalty}%.`);
   if (disagreementPenalty > 10) warnings.push('High analyst disagreement: DRO should prefer NO TRADE until independent evidence converges.');
+  const riskAllowsEntry = riskAllowsDirectionalEntry(risk);
+  if (!riskAllowsEntry) warnings.push(`Risk engine blocked directional entry: ${risk.level} / ${risk.positionRisk}.`);
   const invalidation = evaluateInvalidation(signal, technical, advanced, { confidenceGate: { ...confidenceGate, after: Math.max(0, confidenceGate.after - disagreementPenalty) }, eventReaction, multiTimeframe: multiTimeFrame, scenarios });
   if (invalidation.status === 'NO_TRADE') warnings.push(`Invalidation engine blocked directional execution: ${invalidation.reasons.join(' | ')}`);
   else if (invalidation.status === 'CAUTION') warnings.push(`Invalidation engine raised caution: ${invalidation.reasons.join(' | ')}`);
   const intelligenceScore=buildMarketIntelligenceScore(technical,multiTimeFrame,risk,signal,scenarios,newsImpact,advanced);
+  const strategyLast=candles.at(-1), strategyPrevious=candles.at(-2);
+  const strategyVolumeExpansion=strategyLast&&strategyPrevious&&strategyPrevious.volume>0
+    ? strategyLast.volume/strategyPrevious.volume>1.2 : null;
+  const strategyPriceOutsideBand=strategyLast&&technical.indicators.bollingerUpper!==null&&technical.indicators.bollingerLower!==null
+    ? strategyLast.close>technical.indicators.bollingerUpper?'UPPER' as const:strategyLast.close<technical.indicators.bollingerLower?'LOWER' as const:'INSIDE' as const
+    : 'UNKNOWN' as const;
+  const dominantScenarioId=String(scenarios.dominant||'').toLowerCase();
+  const strategyScenarioDirection=dominantScenarioId.includes('bull')?'LONG' as const:dominantScenarioId.includes('bear')?'SHORT' as const:'NEUTRAL' as const;
+  const strategyOpenInterestChangePct=await loadStrategyOpenInterestChange(safeSymbol,safeInterval);
+  const strategySelection=selectAdaptiveStrategy({symbol:safeSymbol,interval:safeInterval,history:getStrategyTrackRecords(safeSymbol,safeInterval,marketRegime.regime),context:{
+    regime:marketRegime.regime,trend:technical.structure.trend==='UP'||technical.structure.trend==='DOWN'||technical.structure.trend==='SIDEWAYS'?technical.structure.trend:'UNKNOWN',
+    rsi:technical.indicators.rsi14,volatilityHigh:technical.volatility.regime==='HIGH',volumeExpansion:strategyVolumeExpansion,
+    priceOutsideBand:strategyPriceOutsideBand,
+    orderBookAvailable:advanced.futures.orderBook.bids.length>0&&advanced.futures.orderBook.asks.length>0,
+    orderBookImbalance:advanced.futures.orderBook.bids.length>0&&advanced.futures.orderBook.asks.length>0?advanced.microstructure.orderBookImbalance:null,
+    tradesAvailable:Array.isArray(advanced.futures.trades)&&advanced.futures.trades.length>0,
+    fundingAvailable:advanced.futures.fundingRate!==null,fundingRate:advanced.futures.fundingRate,
+    openInterestChangeAvailable:strategyOpenInterestChangePct!==null,openInterestChangePct:strategyOpenInterestChangePct,
+    liquidationFeedAvailable:advanced.sourceHealth['Binance Futures Liquidations']==='healthy',
+    newsAvailable:newsImpact.sourceCount>0,breakingNews:newsImpact.level==='BREAKING',
+    multiTimeframeConflict:multiTimeFrame.conflict,scenarioDirection:strategyScenarioDirection,riskScore:typeof risk.score==='number'&&Number.isFinite(risk.score)?risk.score:Number.NaN,
+  }});
+  if(strategySelection.status!=='SELECTED')warnings.push('Adaptive strategy router abstained: '+strategySelection.abstentionReasons.join(' | '));
+  else warnings.push('Adaptive strategy selected '+strategySelection.selected!.name+' ('+strategySelection.selected!.direction+'), fit '+strategySelection.selected!.fitScore+'/100. This is a context-fit score, not a win probability.');
   if (liquidityBrain.bias !== 'NEUTRAL' && liquidityBrain.confidence >= 65) warnings.push(`Liquidity brain: ${liquidityBrain.bias} pressure (${liquidityBrain.confidence}% confidence, score ${liquidityBrain.score}).`);
   warnings.push(...liquidityBrain.warnings);
   const liquidityConflict = (liquidityBrain.confidence >= 70 && liquidityBrain.bias !== 'NEUTRAL' && ((liquidityBrain.bias === 'BUY' && signal.signal === 'SHORT') || (liquidityBrain.bias === 'SELL' && signal.signal === 'LONG')));
   if (liquidityConflict) warnings.push(`Liquidity/order-flow conflict blocked directional execution: ${liquidityBrain.bias} liquidity pressure opposes ${signal.signal}.`);
-  const finalSignal = invalidation.finalSignal === signal.signal && !liquidityConflict ? signal : {
+  const proposedAction = signal.signal === 'LONG' || signal.signal === 'SHORT' ? signal.signal : 'NO_TRADE';
+  if (derivativesPressureSnapshot) warnings.push(...derivativesPressureSnapshot.warnings.map(message => 'Derivatives pressure: ' + message));
+  else warnings.push('Derivatives pressure service failed; directional decisions are vetoed until persisted evidence is available.');
+  const cognitiveDecision = evaluateCognitiveDecision({
+    packet:evidencePacket,
+    opinions:eligibleAnalysts,
+    proposedAction,
+    requiredEvidence:['futures.ohlcv','futures.trades'],
+    scenarios:{scenarios:scenarios.scenarios.map(row=>({id:row.id,probability:row.probability})),dominant:scenarios.dominant},
+    derivativesPressure:{report:derivativesPressureReport,generatedAt:derivativesPressureGeneratedAt},
+  });
+  if(cognitiveDecision.governanceStatus==='VETOED')warnings.push('DRO COGNITIVE CORE veto: '+cognitiveDecision.abstentionReasons.join(' | '));
+  if(analystReadiness.noDataCount>0)warnings.push(analystReadiness.noDataCount+' analyst(s) abstained with NO_DATA because their required evidence is not available or verified.');
+  const cognitiveApproved=cognitiveDecision.approvedAction===proposedAction&&proposedAction!=='NO_TRADE';
+  const strategyApproved=strategySelection.status==='SELECTED'&&strategySelection.selected?.direction===proposedAction;
+  if(proposedAction!=='NO_TRADE'&&!strategyApproved)warnings.push('Adaptive strategy router did not select a strategy aligned with the proposed direction; directional signal is blocked.');
+  const finalSignal = invalidation.finalSignal === signal.signal && riskAllowsEntry && !liquidityConflict && cognitiveApproved && strategyApproved && futuresCandleFreshness.fresh ? signal : {
     ...signal,
     signal: 'NO TRADE' as const,
     confidence: Math.min(signal.confidence, gatedConfidence),
-    entry: advanced.futures.price ?? advanced.spot.price,
+    entry: advanced.futures.price,
     stopLoss: null,
     takeProfits: [],
     riskReward: null,
     invalidation: invalidation.reasons[0] ?? signal.invalidation,
   };
   const tradeSide = finalSignal.signal === 'LONG' || finalSignal.signal === 'SHORT' ? finalSignal.signal : 'NO TRADE';
-  const entryAllowed = invalidation.canEnter && !liquidityConflict && tradeSide !== 'NO TRADE' && Number.isFinite(Number(finalSignal.entry));
+  const entryAllowed = invalidation.canEnter && riskAllowsEntry && !liquidityConflict && cognitiveApproved && strategyApproved && futuresCandleFreshness.fresh && tradeSide !== 'NO TRADE' && Number.isFinite(Number(finalSignal.entry));
   const horizonMinutes = Math.max(5, Math.round(horizonMs(safeInterval) / 60000));
   const entryAt = entryAllowed ? new Date().toISOString() : null;
   const exitAt = entryAllowed ? new Date(Date.now() + horizonMinutes * 60000).toISOString() : null;
@@ -174,27 +297,28 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   };
   const decisionTrace = buildDecisionTrace({ signal: finalSignal, consensus, analysts, confidenceGate, invalidation });
   if (chartVision?.direction && chartVision.direction !== 'UNKNOWN') warnings.push(`Chart vision integrated: ${chartVision.direction} (${Math.round(Number(chartVision.confidence)||0)}% confidence).`);
-  const startPrice = advanced.futures.price ?? advanced.spot.price;
+  const startPrice = advanced.futures.price;
   const forecastAt = new Date().toISOString();
   if(startPrice!==null&&Number.isFinite(startPrice)&&startPrice>0&&forecast.bias!=='UNAVAILABLE'){
     const forecastBucket=Math.floor(Date.now()/60000);
     const snapshotId=`${safeSymbol}:${safeInterval}:${forecastBucket}`;
     void recordForecastSnapshot({id:snapshotId,symbol:safeSymbol,interval:safeInterval,forecastAt,bias:forecast.bias,confidence:forecast.confidence,startPrice,expectedLow:forecast.expectedLow,expectedHigh:forecast.expectedHigh,horizonMs:horizonMs(safeInterval),cycleId}).catch(()=>undefined);
   }
-  return {cycleId,strategyVersion,generatedAt:forecastAt,symbol:safeSymbol,interval:safeInterval,chartContext:chart,marketRegime,liquidityBrain,intelligenceScore,tradePlan,chartPatterns,multiTimeframe:multiTimeFrame,risk,eventReaction,market,marketData:advanced,technical,signal:finalSignal,forecast,scenarios,analysts,consensus:{...consensus,confidence:gatedConfidence},confidenceGate,decisionAudit,invalidation,decisionTrace,news:assetNews.slice(0,30),events:events.slice(0,10),newsImpact,dataValid:market.markets.length>0&&candles.length>=20&&technical.confidence>=50,sourceHealth:{...market.sourceHealth,...advanced.sourceHealth},warnings, outcomeLearning, memoryLearning: { enabled: true, analystPredictionsRecorded: analysts.length, automaticEvaluation: true }};
+  return {cycleId,strategyVersion,generatedAt:forecastAt,symbol:safeSymbol,interval:safeInterval,chartContext:chart,marketRegime,liquidityBrain,intelligenceScore,strategySelection,tradePlan,chartPatterns,multiTimeframe:multiTimeFrame,risk,eventReaction,market,marketData:advanced,technical,signal:finalSignal,forecast,scenarios,analysts,consensus:{...consensus,confidence:gatedConfidence},cognitiveCore:{version:'dro-cognitive-core-v1',evidencePacket,decision:cognitiveDecision,derivativesPressure:{report:derivativesPressureReport,generatedAt:derivativesPressureGeneratedAt},analystsReady:eligibleAnalysts.length,analystsNoData:analystReadiness.noDataCount},confidenceGate,decisionAudit,invalidation,decisionTrace,news:assetNews.slice(0,30),events:events.slice(0,10),newsImpact,dataValid:market.markets.length>0&&market.markets.every(row=>row.quality==='live')&&advanced.futures.price!==null&&advanced.futures.candles.length>=50&&advanced.sourceHealth['Binance Futures Price']==='healthy'&&advanced.sourceHealth['Binance Futures OHLCV']==='healthy'&&futuresCandleFreshness.fresh&&candles.length>=20&&technical.confidence>=50,sourceHealth:{...market.sourceHealth,...advanced.sourceHealth},warnings, outcomeLearning, memoryLearning: { enabled: true, analystPredictionsRecorded: eligibleAnalysts.length, automaticEvaluation: true }};
 }
 
 export async function runIntelligenceCycle(symbol='BTCUSDT',interval='15m',chartInput?:Partial<ChartContext>|null,chartVision?:ChartVisionContext|null){
   const safeSymbol=String(symbol).toUpperCase().replace(/[^A-Z0-9]/g,'')||'BTCUSDT';
   const safeInterval=normalizeInterval(interval);
   const chart=normalizeChartContext(chartInput,safeSymbol,safeInterval) ?? { source:'browser', symbol:safeSymbol, interval:safeInterval, pagePrice:null, observedAt:new Date().toISOString(), extraction:'none', quality:'none', ageMs:0 };
-  const visionKey=chartVision?JSON.stringify({direction:chartVision.direction,confidence:chartVision.confidence,visualQuality:chartVision.visualQuality,timeframe:chartVision.timeframe,marketStructure:chartVision.marketStructure,patterns:chartVision.patterns?.slice(0,8),support:chartVision.support?.slice(0,8),resistance:chartVision.resistance?.slice(0,8)}):'none';
-  const key=`${safeSymbol}:${safeInterval}:${visionKey.slice(0,1800)}`;
+  const visionKey=chartVision?createHash('sha256').update(JSON.stringify({direction:chartVision.direction,confidence:chartVision.confidence,visualQuality:chartVision.visualQuality,symbol:chartVision.symbol,timeframe:chartVision.timeframe,lastVisiblePrice:chartVision.lastVisiblePrice,trend:chartVision.trend,marketStructure:chartVision.marketStructure,liquidity:chartVision.liquidity,volumeContext:chartVision.volumeContext,indicatorContext:chartVision.indicatorContext,invalidation:chartVision.invalidation,patterns:chartVision.patterns?.slice(0,20),support:chartVision.support?.slice(0,20),resistance:chartVision.resistance?.slice(0,20),evidence:chartVision.evidence?.slice(0,30),uncertainty:chartVision.uncertainty?.slice(0,20)})).digest('hex'):'none';
+  const chartKey=buildChartContextCacheKey(chart);
+  const key=`${safeSymbol}:${safeInterval}:${visionKey}:${chartKey}`;
   const cached=cycleCache.get(key);
   if(cached&&Date.now()-cached.at<CYCLE_CACHE_TTL_MS){return {...cached.result,cycleId:`${safeSymbol}-cached-${cached.at}`,generatedAt:new Date(cached.result.generatedAt).toISOString(),chartContext:chart};}
   const pending=cycleInFlight.get(key);
   if(pending){const result=await pending;return {...result,cycleId:`${safeSymbol}-shared-${Date.now()}`,generatedAt:new Date().toISOString(),chartContext:chart};}
-  const promise=runCycleInternal(safeSymbol,safeInterval,chart,chartVision).then(result=>{cycleCache.set(key,{at:Date.now(),result});if(cycleCache.size>24){const oldest=[...cycleCache.entries()].sort((a,b)=>a[1].at-b[1].at)[0];if(oldest)cycleCache.delete(oldest[0]);}return result;}).finally(()=>cycleInFlight.delete(key));
+  const promise=analysisScheduler.run(()=>runCycleInternal(safeSymbol,safeInterval,chart,chartVision)).then(result=>{cycleCache.set(key,{at:Date.now(),result});if(cycleCache.size>24){const oldest=[...cycleCache.entries()].sort((a,b)=>a[1].at-b[1].at)[0];if(oldest)cycleCache.delete(oldest[0]);}return result;}).finally(()=>cycleInFlight.delete(key));
   cycleInFlight.set(key,promise);
   return promise;
 }

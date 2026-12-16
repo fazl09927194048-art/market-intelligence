@@ -20,10 +20,13 @@ export async function GET(request: NextRequest) {
     const rawSymbol=searchParams.get('symbol') ?? 'BTCUSDT';
     const symbol=/^[A-Z0-9]{2,20}$/i.test(rawSymbol)?rawSymbol.toUpperCase():'BTCUSDT';
     const data = await getAdvancedMarketData(symbol, searchParams.get('interval') ?? '1m', searchParams.get('limit') ?? '100');
-    const hasAnyData = Boolean(
-      data.spot.price !== null || data.spot.candles.length || data.spot.orderBook.bids.length || data.spot.orderBook.asks.length || data.futures.price !== null || data.futures.candles.length,
-    );
-    return NextResponse.json(data,{status:hasAnyData?200:503,headers:{'Cache-Control':'no-store',...cors}});
+    const futuresDataValid = data.futures.price !== null && data.futures.candles.length >= 20 &&
+      data.sourceHealth['Binance Futures Price'] === 'healthy' &&
+      data.sourceHealth['Binance Futures OHLCV'] === 'healthy';
+    return NextResponse.json({ ...data, futuresDataValid }, {
+      status: futuresDataValid ? 200 : 503,
+      headers: { 'Cache-Control': 'no-store', ...cors },
+    });
   } catch (error) {
     return NextResponse.json({error:error instanceof Error?error.message:'Advanced market data unavailable'},{status:503,headers:{'Cache-Control':'no-store',...cors}});
   }

@@ -19,8 +19,9 @@ export async function runImageEvidencePipeline(input: { imageData: string; symbo
   const requestId = id();
   const receivedAt = new Date().toISOString();
   const imageData = input.imageData || '';
-  const validPrefix = imageData.startsWith('data:image/png;base64,') || imageData.startsWith('data:image/jpeg;base64,') || imageData.startsWith('data:image/jpg;base64,') || imageData.startsWith('data:image/webp;base64,') || imageData.startsWith('data:image/gif;base64,');
-  if (!validPrefix) throw new Error('IMAGE_DATA_URL_REQUIRED');
+  const validDataUrl = /^data:image\/(?:png|jpeg|jpg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(imageData);
+  if (!validDataUrl) throw new Error('SUPPORTED_IMAGE_DATA_URL_REQUIRED');
+  if (imageData.length > 14_000_000) throw new Error('IMAGE_TOO_LARGE');
 
   const vision = await analyzeChartImage(imageData, {
     symbol: input.symbol ?? null,
@@ -40,17 +41,13 @@ export async function runImageEvidencePipeline(input: { imageData: string; symbo
   if (vision.indicatorContext) evidence.push('Visible indicators: ' + vision.indicatorContext);
 
   let cycle: ImageEvidencePacket['cycle'] = null;
+  // A price read from a chart screenshot is visual evidence, not an independent
+  // market quote. Never inject it as a verified browser-price feed into the engine.
+  if (vision.lastVisiblePrice !== null && vision.lastVisiblePrice !== undefined) {
+    warnings.push('The visible chart price is image-derived and is not treated as a live market quote; DRO must cross-check it against independent market data.');
+  }
   try {
-    cycle = await runIntelligenceCycle(symbol, interval, {
-      source: 'browser',
-      symbol,
-      interval,
-      pagePrice: vision.lastVisiblePrice ?? null,
-      observedAt: receivedAt,
-      extraction: 'none',
-      quality: vision.available ? 'verified' : 'none',
-      ageMs: 0,
-    }, vision);
+    cycle = await runIntelligenceCycle(symbol, interval, null, vision);
   } catch (error) {
     warnings.push(error instanceof Error ? error.message : 'INTELLIGENCE_CYCLE_FAILED');
   }
