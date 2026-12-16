@@ -150,3 +150,27 @@ test('does not confirm protection when trigger price or working type differs fro
   assert.equal(result.protections?.takeProfitVisible, false);
   assert.equal(result.state, 'UNPROTECTED_POSITION');
 });
+
+test('inspects active PROTECTED commands after restart and flags orphaned protections when flat', () => {
+  const result = assessTestnetReconciliation(base({
+    position: { positionAmt: '0', entryPrice: '60000', leverage: '2' },
+    openOrders: [
+      { clientOrderId: ids.stop, type: 'STOP_MARKET', status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true, workingType: 'MARK_PRICE', stopPrice: '59000' },
+    ],
+  }));
+  assert.equal(result.conclusive, true);
+  assert.equal(result.state, 'ORPHANED_PROTECTION_ORDERS');
+  assert.equal(result.protections?.stopVisible, true);
+  assert.equal(result.protections?.takeProfitVisible, false);
+});
+
+test('accepts a partially-filled native protection as still visible during recovery inspection', () => {
+  const result = assessTestnetReconciliation(base({
+    openOrders: [
+      { clientOrderId: ids.stop, type: 'STOP_MARKET', status: 'PARTIALLY_FILLED', side: 'SELL', positionSide: 'BOTH', closePosition: true, workingType: 'MARK_PRICE', stopPrice: '59000' },
+      { clientOrderId: ids.takeProfit, type: 'TAKE_PROFIT_MARKET', status: 'NEW', side: 'SELL', positionSide: 'BOTH', closePosition: true, workingType: 'MARK_PRICE', stopPrice: '62000' },
+    ],
+  }));
+  assert.equal(result.protections?.stopVisible, true);
+  assert.equal(result.protections?.takeProfitVisible, true);
+});
