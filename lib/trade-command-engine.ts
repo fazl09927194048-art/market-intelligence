@@ -101,7 +101,7 @@ export async function executeProtectionCommand(userId:string,tradeId:string,stop
  return withTradeReconciliationLock(userId,tradeId,()=>executeProtectionCommandUnlocked(userId,tradeId,stopPrice,takeProfitPrice));
 }
 
-async function executeStopAdjustmentCommandUnlocked(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
+async function executeStopAdjustmentCommandUnlocked(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
  await ensureExchangeSchema();
  const r=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
  if(!r.rows[0]) throw new Error('Trade not found.');
@@ -165,7 +165,12 @@ async function executeStopAdjustmentCommandUnlocked(userId:string,tradeId:string
  return {mode,adjusted:true,stopPrice:stop,order,verified:true};
 }
 
-async function executeCloseCommandUnlocked(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){
+/** Stop adjustments use the same per-exchange lock as reconciliation and closes. */
+export async function executeStopAdjustmentCommand(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
+ return withTradeReconciliationLock(userId,tradeId,()=>executeStopAdjustmentCommandUnlocked(userId,tradeId,intent,requestedStop));
+}
+
+async function executeCloseCommandUnlocked(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100){
  await ensureExchangeSchema();
  const t=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
  if(!t.rows[0]) throw new Error('Trade not found.');
