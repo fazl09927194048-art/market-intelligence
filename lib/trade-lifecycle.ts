@@ -1,7 +1,7 @@
 import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {convertFillsToQuoteFees,splitTradingSymbol,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation} from '@/lib/trade-fees';
-import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity} from '@/lib/exchange/lifecycle-state';
+import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity,protectionStateAfterPartialClose,isActiveProtectionStatus} from '@/lib/exchange/lifecycle-state';
 import {aggregateExecutionFills,matchesExecutionFillTotals} from '@/lib/exchange/fill-accounting';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
@@ -187,7 +187,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
          if(pr){
           const cancellation=await cancelProtectionOrderSet(x.record.name,x.credentials,row.symbol,[pr.stop_order_id,pr.take_profit_order_id]);
           await db().query("UPDATE trade_protection SET status='RECONCILIATION_REQUIRED',stop_order_id=CASE WHEN $2 THEN NULL ELSE stop_order_id END,take_profit_order_id=CASE WHEN $2 THEN NULL ELSE take_profit_order_id END,updated_at=now() WHERE trade_id=$1",[row.parent_trade_id,cancellation.confirmed]);
-          await db().query("UPDATE trades SET state=CASE WHEN state='CLOSED' THEN state ELSE 'PROTECTION_PENDING' END,updated_at=now() WHERE id=$1 AND state NOT IN ('CANCELED','CANCELLED','FAILED','REJECTED')",[row.parent_trade_id]);
+          await db().query("UPDATE trades SET state=CASE WHEN state='CLOSED' THEN state ELSE $2 END,updated_at=now() WHERE id=$1 AND state NOT IN ('CANCELED','CANCELLED','FAILED','REJECTED')",[row.parent_trade_id,protectionStateAfterPartialClose(cancellation.confirmed)]);
           const alertMessage=cancellation.confirmed?'Partial close filled: prior protection orders were canceled; protection must be re-established for the remaining quantity.':'CRITICAL: Partial close filled but cancellation of one or more prior protection orders could not be confirmed. Do not submit duplicate protection until reconciled.';
           await db().query("INSERT INTO trade_alerts(trade_id,user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,'PROTECTION_REVIEW','CRITICAL',$3,$4) ON CONFLICT(user_id,dedupe_key) DO NOTHING",[row.parent_trade_id,userId,alertMessage,'PARTIAL_PROTECTION:'+row.parent_trade_id+':'+String(nextClosed)]);
          }else{
@@ -237,7 +237,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
     ]);
     const ss=String(stop?.status||stop?.orderStatus||'UNKNOWN').toUpperCase();
     const ts=String(tp?.status||tp?.orderStatus||'UNKNOWN').toUpperCase();
-    const active=(s:string)=>s==='NEW'||s==='PENDING_NEW';
+    const active=(s:string)=>isActiveProtectionStatus(s);
     if(active(ss)&&active(ts)){continue;}
     if(ss==='FILLED'||ts==='FILLED'){
      const siblingId=ss==='FILLED'?protection.take_profit_order_id:protection.stop_order_id;
