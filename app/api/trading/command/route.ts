@@ -2,6 +2,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
 import {parseTradeIntent,resolveActiveTrades,createCommand,executeCloseCommand,executeStopAdjustmentCommand} from '@/lib/trade-command-engine';
+import {ReconciliationLockUnavailableError} from '@/lib/exchange/db';
 
 export const dynamic='force-dynamic';
 
@@ -40,5 +41,5 @@ export async function POST(req:NextRequest){
   }
   await createCommand(userId,tradeId,parsed.intent,{text,quantityPct:parsed.quantityPct||null,execution:'PENDING_ACTION_EXECUTOR'},idempotencyKey+'-pending');
   return NextResponse.json({ok:true,parsed,tradeId,command,execution:'PENDING_ACTION_EXECUTOR',message:'Intent is validated and recorded; this action requires its dedicated protection/monitoring executor.'},{headers:{'Cache-Control':'no-store'}});
- }catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Trade command failed'},{status:502});}
+ }catch(e){if(e instanceof ReconciliationLockUnavailableError)return NextResponse.json({ok:false,error:e.message,code:'RECONCILIATION_IN_PROGRESS'},{status:409,headers:{'Retry-After':'3','Cache-Control':'no-store'}});return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Trade command failed'},{status:502});}
 }
