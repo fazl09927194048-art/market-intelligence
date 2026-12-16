@@ -31,7 +31,7 @@ test('uses the selected interval rather than a fixed freshness window', () => {
 
 test('uses the actual UTC calendar-month duration for monthly Futures candles', () => {
   const openTime = Date.UTC(2026, 0, 1, 0, 0, 0);
-  const now = Date.UTC(2026, 1, 1, 0, 1, 0);
+  const now = Date.UTC(2026, 1, 1, 0, 0, 20);
   const result = assessFuturesCandleFreshness([{ openTime, closeTime: Date.UTC(2026, 1, 1) - 1 }], '1M', now);
   assert.equal(result.fresh, true);
   assert.equal(result.maxAgeMs, 31 * 24 * 60 * 60 * 1000 + 30_000);
