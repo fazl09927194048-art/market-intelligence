@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lifecycleState,validTransition,remainingPositionQuantity} from '../lib/exchange/lifecycle-state';
+import {lifecycleState,validTransition,remainingPositionQuantity,protectionStateAfterPartialClose,isActiveProtectionStatus} from '../lib/exchange/lifecycle-state';
 
 test('close order moves from CLOSING to PARTIALLY_FILLED and then CLOSED',()=>{
  const partial=lifecycleState('PARTIALLY_FILLED','CLOSING',0.4,1,true);
