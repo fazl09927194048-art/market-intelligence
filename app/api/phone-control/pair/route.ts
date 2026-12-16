@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { pairDevice } from '@/lib/dro-phone-control';
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
+import { isSameOriginRequest } from '@/lib/origin-guard';
 
 export async function POST(request: NextRequest) {
+  if (!isSameOriginRequest(request)) return NextResponse.json({ ok: false, error: 'CROSS_ORIGIN_BLOCKED' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
   const rate = consumeRateLimit(request, 'phone-pair', 8);
   if (!rate.allowed) {
     return NextResponse.json({ ok: false, error: 'TOO_MANY_PAIR_ATTEMPTS', retryAfter: rate.retryAfter }, {
