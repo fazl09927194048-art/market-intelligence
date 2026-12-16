@@ -15,9 +15,7 @@ jobs:
         with:
           node-version: 20
       - run: npm install
-      - name: Report dependency audit details
-        run: |
-          npm audit --json > npm-audit.json || true
-          node -e "const a=require('./npm-audit.json'); const v=a.vulnerabilities||{}; for (const [name,x] of Object.entries(v)) console.log(JSON.stringify({name,severity:x.severity,isDirect:x.isDirect,range:x.range,via:x.via,fixAvailable:x.fixAvailable})); console.log('metadata',JSON.stringify(a.metadata?.vulnerabilities||{}))"
+      - name: Enforce dependency security audit
+        run: npm audit --audit-level=high
       - run: npm run typecheck
       - run: npm run build
