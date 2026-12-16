@@ -172,9 +172,11 @@ export async function getMarkets(): Promise<MarketProviderResult> {
   const merged = new Map<string, MarketSnapshot>();
 
   // Merge validated rows from keyless sources so one partial provider cannot hide supported assets.
+  // Prefer the exchange's keyless ticker feed for fast, low-friction live snapshots.
+  // CoinGecko remains a secondary source to fill gaps and CryptoCompare the final fallback.
   const providers: Array<[string, () => Promise<MarketSnapshot[]>]> = [
-    ['CoinGecko', () => coinGecko(assets)],
     ['Binance', () => binance(assets)],
+    ['CoinGecko', () => coinGecko(assets)],
     ['CryptoCompare', () => cryptoCompare(assets)],
   ];
 
