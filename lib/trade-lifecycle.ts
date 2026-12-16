@@ -1,4 +1,4 @@
-import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
+import {db,ensureExchangeSchema,getExchange,audit,withExchangeReconciliationLock} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
@@ -27,7 +27,7 @@ function validTransition(previous:string,next:string){
  return STATE_RANK[next]>=STATE_RANK[previous]||next==='CLOSING';
 }
 
-export async function reconcileOrderLifecycle(userId:string,exchangeId:string,symbol?:string):Promise<LifecycleSync>{
+async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,symbol?:string):Promise<LifecycleSync>{
  await ensureExchangeSchema();
  const x=await getExchange(userId,exchangeId);
  const params:any[]=[userId,exchangeId];
@@ -146,6 +146,12 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
  return{checked:rows.rows.length,updated,events,open,terminal,errors,checkedAt:new Date().toISOString()};
 }
 
+
+/** Public reconciliation entry point serializes all exchange-state mutations. */
+export async function reconcileOrderLifecycle(userId:string,exchangeId:string,symbol?:string):Promise<LifecycleSync>{
+ return withExchangeReconciliationLock(userId,exchangeId,()=>reconcileOrderLifecycleUnlocked(userId,exchangeId,symbol));
+}
+
 export async function finalizeTradeOutcome(userId:string,tradeId:string){
  await ensureExchangeSchema();
  const r=await db().query('SELECT * FROM trades WHERE id=$1 AND user_id=$2',[tradeId,userId]); const t=r.rows[0]; if(!t||String(t.state)!=='CLOSED') return false;
@@ -164,7 +170,7 @@ export async function createTradeForOrder(input:{userId:string;exchangeId:string
  return tradeId;
 }
 
-export async function syncActiveTradeValuations(userId:string,exchangeId:string,symbol?:string){
+async function syncActiveTradeValuationsUnlocked(userId:string,exchangeId:string,symbol?:string){
  await ensureExchangeSchema();
  const x=await getExchange(userId,exchangeId);
  const params:any[]=[userId,exchangeId]; let where="user_id=$1 AND exchange_id=$2 AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')";
@@ -195,4 +201,10 @@ export async function syncActiveTradeValuations(userId:string,exchangeId:string,
   }catch(e){}
  }
  return {checked:rows.rows.length,updated,alerts,checkedAt:new Date().toISOString()};
+}
+
+
+/** Public valuation sync is serialized with lifecycle reconciliation for this exchange. */
+export async function syncActiveTradeValuations(userId:string,exchangeId:string,symbol?:string){
+ return withExchangeReconciliationLock(userId,exchangeId,()=>syncActiveTradeValuationsUnlocked(userId,exchangeId,symbol));
 }
