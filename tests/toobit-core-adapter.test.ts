@@ -214,6 +214,32 @@ test('discovers Toobit native plan and fixed TP/SL orders separately without tre
 });
 
 
+test('preserves Toobit fixed TP/SL limit versus market execution semantics', async () => {
+  mockFetch((url) => {
+    if (url.pathname === '/api/v1/exchangeInfo') return json({ contracts: [{ symbol: 'BTC-SWAP-USDT', contractMultiplier: '0.001' }] });
+    const category = url.searchParams.get('stopCategory');
+    if (category === 'STOP') return json({ code: 200, data: [] });
+    if (category === 'STOP_PROFIT_LOSS') return json({ code: 200, data: [
+      { orderId: 'sl-limit', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+        type: 'STOP_PROFIT_LOSS', stopOrderType: 'STOP_LOSS', origQty: '3', status: 'ORDER_NEW' },
+      { orderId: 'tp-limit', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+        type: 'STOP_PROFIT_LOSS', stopOrderType: 'TAKE_PROFIT', origQty: '3', status: 'ORDER_NEW' },
+      { orderId: 'sl-market', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+        type: 'STOP_PROFIT_LOSS_MARKET', stopOrderType: 'STOP_LOSS', origQty: '3', status: 'ORDER_NEW' },
+      { orderId: 'tp-market', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+        type: 'STOP_PROFIT_LOSS_MARKET', stopOrderType: 'TAKE_PROFIT', origQty: '3', status: 'ORDER_NEW' },
+    ] });
+    throw new Error('Unexpected endpoint ' + url.pathname);
+  });
+  const result = await adapter.getProtectionOrders!(credentials, 'BTCUSDT');
+  const byId = new Map(result.orders.map((row: any) => [row.orderId, row.type]));
+  assert.equal(byId.get('sl-limit'), 'STOP_LOSS_LIMIT');
+  assert.equal(byId.get('tp-limit'), 'TAKE_PROFIT_LIMIT');
+  assert.equal(byId.get('sl-market'), 'STOP_MARKET');
+  assert.equal(byId.get('tp-market'), 'TAKE_PROFIT_MARKET');
+  assert.equal(result.complete, true);
+});
+
 test('retries transient Toobit read-only server failures with a strict bounded attempt count', async () => {
   let calls = 0;
   mockFetch(() => {

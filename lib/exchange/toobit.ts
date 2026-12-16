@@ -299,11 +299,21 @@ const adapter: ExchangeAdapter = {
       const stopCategory = String(row.stopCategory || '').toUpperCase();
       const stopOrderType = String(row.stopOrderType || '').toUpperCase();
       const isPositionTpSl = stopCategory === 'STOP_PROFIT_LOSS';
-      const normalizedType = isPositionTpSl && stopOrderType === 'STOP_LOSS'
+      const rawType = String(row.type || '').toUpperCase();
+      const marketExecution = rawType === 'STOP_PROFIT_LOSS_MARKET';
+      const limitExecution = rawType === 'STOP_PROFIT_LOSS';
+      // Preserve the actual post-trigger execution method. Mapping every fixed
+      // TP/SL row to MARKET can make reconciliation report a limit stop as a
+      // market stop and conceal the configured execution semantics.
+      const normalizedType = isPositionTpSl && stopOrderType === 'STOP_LOSS' && marketExecution
         ? 'STOP_MARKET'
-        : isPositionTpSl && stopOrderType === 'TAKE_PROFIT'
-          ? 'TAKE_PROFIT_MARKET'
-          : String(row.type || '').toUpperCase();
+        : isPositionTpSl && stopOrderType === 'STOP_LOSS' && limitExecution
+          ? 'STOP_LOSS_LIMIT'
+          : isPositionTpSl && stopOrderType === 'TAKE_PROFIT' && marketExecution
+            ? 'TAKE_PROFIT_MARKET'
+            : isPositionTpSl && stopOrderType === 'TAKE_PROFIT' && limitExecution
+              ? 'TAKE_PROFIT_LIMIT'
+              : rawType;
       const isFullPosition = isPositionTpSl && contractsQty === 0;
       const rawStatus = String(row.status || '').toUpperCase();
       return {
