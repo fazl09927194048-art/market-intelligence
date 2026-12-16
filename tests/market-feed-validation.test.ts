@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateFuturesKlineRows, validateOrderBookLevels } from '../lib/market-feed-validation';
+import { validateFuturesKlineRows, validateOrderBookLevels, hasContiguousFuturesCandles } from '../lib/market-feed-validation';
 
 const kline = (overrides: Record<number, unknown> = {}) => {
   const row: unknown[] = [60_000, '100', '110', '95', '105', '12', 119_999, '1260', 42, '5', '525', '0'];
@@ -57,4 +57,11 @@ test('accepts a valid 31-day monthly Futures candle using calendar boundaries', 
   ], '1M', Date.UTC(2026, 1, 1, 0, 1));
   assert.equal(result.candles.length, 1);
   assert.equal(result.rejected, 0);
+});
+
+test('requires a contiguous Futures candle sequence and handles calendar months', () => {
+  assert.equal(hasContiguousFuturesCandles([{ time: 60_000 }, { time: 120_000 }, { time: 180_000 }], '1m'), true);
+  assert.equal(hasContiguousFuturesCandles([{ time: 60_000 }, { time: 180_000 }], '1m'), false);
+  assert.equal(hasContiguousFuturesCandles([{ time: Date.UTC(2026, 0, 1) }, { time: Date.UTC(2026, 1, 1) }], '1M'), true);
+  assert.equal(hasContiguousFuturesCandles([{ time: Date.UTC(2026, 0, 1) }, { time: Date.UTC(2026, 1, 2) }], '1M'), false);
 });
