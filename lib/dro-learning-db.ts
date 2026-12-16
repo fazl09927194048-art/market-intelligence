@@ -52,15 +52,14 @@ export async function getPersistentMetrics(symbol?: string) {
   return {samples:Number(r.samples||0),evaluated,wins:Number(r.wins||0),losses:Number(r.losses||0),neutral:Number(r.neutral||0),accuracy:evaluated?Number(((Number(r.directional||0)/evaluated)*100).toFixed(2)):0,winRate:wl?Number(((Number(r.wins||0)/wl)*100).toFixed(2)):0,avgConfidence:Number(Number(r.avg_confidence||0).toFixed(2))};
 }
 
-export async function evaluateDuePredictions(fetchOutcome: (row: { symbol: string; interval: string; direction: string; createdAt: string; entry: number | null; target: number | null; stopLoss: number | null; horizonMinutes: number | null }) => Promise<{ outcome: 'WIN'|'LOSS'|'NEUTRAL'; actualDirection: string } | null>, limit = 50) {
+export async function evaluateDuePredictions(fetchOutcome: (row: { symbol: string; interval: string; direction: string; entry: number | null; target: number | null; stopLoss: number | null; horizonMinutes: number | null }) => Promise<{ outcome: 'WIN'|'LOSS'|'NEUTRAL'; actualDirection: string } | null>, limit = 50) {
   const db = getPool();
   if (!db) return { evaluated: 0, skipped: 0, persistent: false };
   await ensureDroLearningSchema();
   const { rows } = await db.query(
     `SELECT id,symbol,interval,direction,created_at,entry,target,stop_loss,horizon_minutes
      FROM dro_predictions
-     WHERE outcome IS NULL
-       AND created_at + (GREATEST(1,COALESCE(horizon_minutes,15)) * INTERVAL '1 minute') <= NOW()
+     WHERE outcome IS NULL AND created_at < NOW() - INTERVAL '15 minutes'
      ORDER BY created_at ASC LIMIT $1`, [Math.max(1, Math.min(limit, 200))]
   );
   let evaluated = 0, skipped = 0;
@@ -70,11 +69,10 @@ export async function evaluateDuePredictions(fetchOutcome: (row: { symbol: strin
         symbol: row.symbol,
         interval: row.interval,
         direction: row.direction,
-        createdAt: new Date(row.created_at).toISOString(),
         entry: row.entry === null ? null : Number(row.entry),
         target: row.target === null ? null : Number(row.target),
         stopLoss: row.stop_loss === null ? null : Number(row.stop_loss),
-        horizonMinutes: row.horizon_minutes === null ? 15 : Number(row.horizon_minutes),
+        horizonMinutes: row.horizon_minutes === null ? null : Number(row.horizon_minutes),
       });
       if (!result) { skipped++; continue; }
       const normalized = String(result.actualDirection).toUpperCase();

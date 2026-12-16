@@ -339,12 +339,8 @@ const adapter: ExchangeAdapter = {
   async createOrder(_c, _input) {
     throw new Error('TOOBIT_LIVE_EXECUTION_DISABLED: contract-multiplier sizing, precision/step validation, native SL/TP coverage and lifecycle reconciliation must pass certification before order submission is enabled.');
   },
-  async cancelOrder(c, _symbol, orderId, clientOrderId) {
-    assertFutures(c);
-    if (!orderId && !clientOrderId) throw new Error('orderId or clientOrderId is required.');
-    return dataOf(await request(c, '/api/v2/futures/order', 'DELETE', {
-      ...(orderId ? { orderId } : { origClientOrderId: clientOrderId }), category: 'USDT',
-    }, true));
+  async cancelOrder(_c, _symbol, _orderId, _clientOrderId) {
+    throw new Error('TOOBIT_LIVE_EXECUTION_DISABLED: TOOBIT_LIVE_TRADING_DISABLED: Toobit is read-only; order cancellation is not enabled.');
   },
   async getOrderStatus(c, _symbol, orderId, clientOrderId) {
     assertFutures(c);

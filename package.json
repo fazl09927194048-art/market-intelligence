@@ -7,13 +7,10 @@
     "build": "next build",
     "start": "next start -p $PORT",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts",
-    "collector:liquidations": "tsx scripts/dro-liquidation-collector.ts",
-    "benchmark:strategies": "tsx scripts/benchmark-strategy-variants.ts",
-    "collector:futures-depth": "tsx scripts/dro-futures-depth-collector.ts"
+    "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
-    "next": "15.5.29",
+    "next": "15.5.31",
     "pg": "^8.16.3",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
