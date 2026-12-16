@@ -50,3 +50,12 @@ export function remainingPositionQuantity(isCloseOrder:boolean,requested:number,
  const safeClosed=Number.isFinite(previouslyClosed)?Math.max(0,previouslyClosed):0;
  return isCloseOrder?Math.max(0,safeRequested-safeExecuted):Math.max(0,safeExecuted-safeClosed);
 }
+
+
+export function protectionStateAfterPartialClose(cancellationConfirmed:boolean):'PROTECTION_PENDING'|'RECONCILIATION_REQUIRED' {
+ return cancellationConfirmed?'PROTECTION_PENDING':'RECONCILIATION_REQUIRED';
+}
+
+export function isActiveProtectionStatus(status:unknown):boolean {
+ return ['NEW','PENDING_NEW','ACKNOWLEDGED'].includes(String(status||'').toUpperCase());
+}
