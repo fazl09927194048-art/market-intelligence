@@ -91,6 +91,7 @@ export async function POST(req:NextRequest){
     try{
      const sync=await reconcileOrderLifecycle(userId,exchangeId,String(payload.symbol||''));
      if(sync.errors?.length)return NextResponse.json({...payload,reconciliationRequired:true,reconciliation:sync,message:'Close was submitted; reconciliation reported unresolved exchange state. Do not send a duplicate close.'},{status:202,headers:{'Cache-Control':'no-store'}});
+     if(payload.reconciliationRequired)return NextResponse.json({...payload,reconciliationRequired:false,reconciliation:sync,message:'The reserved close client order id was found and synchronized. Do not retry while the exchange order remains open.'},{status:200,headers:{'Cache-Control':'no-store'}});
     }catch(error){
      return NextResponse.json({...payload,reconciliationRequired:true,reconciliationError:error instanceof Error?error.message:'Reconciliation failed',message:'Close was submitted; reconciliation needs retry. Do not send a duplicate close.'},{status:202,headers:{'Cache-Control':'no-store'}});
     }
