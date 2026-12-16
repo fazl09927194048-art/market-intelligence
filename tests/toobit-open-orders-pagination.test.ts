@@ -62,3 +62,16 @@ test('blocks open-order reconciliation when a row has no orderId', async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test('blocks open-order pagination when order IDs are not descending', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    (globalThis as any).fetch = async () => jsonResponse([order('100'), order('101')]);
+    await assert.rejects(
+      () => adapter.getOpenOrders(credentials),
+      /TOOBIT_OPEN_ORDERS_ORDER_UNVERIFIED/,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
