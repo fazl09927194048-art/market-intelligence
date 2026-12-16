@@ -98,3 +98,82 @@ export function matchesBinanceOrderExecution(
   return Math.abs(accounting.executedQuantity - expectedExecutedQuantity) <= quantityTolerance &&
     Math.abs(accounting.averagePrice - expectedAveragePrice) <= priceTolerance;
 }
+
+
+export type ExecutionFillTotals = {
+  complete: boolean;
+  fillCount: number;
+  executedQuantity: number;
+  quoteQuantity: number;
+  averagePrice: number | null;
+  blockers: string[];
+};
+
+/** Exchange-neutral quantity/weighted-price aggregation for normalized Binance and Toobit fills. */
+export function aggregateExecutionFills(input: unknown): ExecutionFillTotals {
+  const blockers: string[] = [];
+  let rows: unknown = input;
+  let paginationComplete = false;
+  if (input && typeof input === 'object' && !Array.isArray(input)) {
+    const envelope = input as { rows?: unknown; complete?: unknown; blockers?: unknown };
+    rows = envelope.rows;
+    paginationComplete = envelope.complete === true;
+    if (Array.isArray(envelope.blockers)) {
+      blockers.push(...envelope.blockers.filter((item): item is string => typeof item === 'string'));
+    }
+    if (!paginationComplete && blockers.length === 0) blockers.push('Fill pagination is not confirmed complete.');
+  } else if (Array.isArray(input)) {
+    rows = input;
+    paginationComplete = input.length < 1000;
+    if (!paginationComplete) blockers.push('Fill response reached the page limit.');
+  }
+  if (!Array.isArray(rows)) {
+    return { complete: false, fillCount: 0, executedQuantity: 0, quoteQuantity: 0, averagePrice: null, blockers: [...blockers, 'Execution fills response is not an array.'] };
+  }
+  const seen = new Set<string>();
+  let executedQuantity = 0;
+  let quoteQuantity = 0;
+  let fillCount = 0;
+  for (const [index, raw] of rows.entries()) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      blockers.push(`Fill ${index} is malformed.`);
+      continue;
+    }
+    const row = raw as Record<string, unknown>;
+    const id = String(row.id ?? row.tradeId ?? '').trim();
+    const qty = Number(row.qty);
+    const price = Number(row.price);
+    const quote = row.quoteQty === undefined ? qty * price : Number(row.quoteQty);
+    if (!id || seen.has(id)) {
+      blockers.push(`Fill ${index} has a missing or duplicate trade id.`);
+      continue;
+    }
+    seen.add(id);
+    if (![qty, price, quote].every(Number.isFinite) || qty <= 0 || price <= 0 || quote <= 0) {
+      blockers.push(`Fill ${id} has invalid quantity or price data.`);
+      continue;
+    }
+    executedQuantity += qty;
+    quoteQuantity += quote;
+    fillCount++;
+  }
+  if (rows.length === 0) blockers.push('No execution fills were returned.');
+  const valid = paginationComplete && blockers.length === 0 && fillCount > 0 && executedQuantity > 0 && quoteQuantity > 0;
+  return { complete: valid, fillCount, executedQuantity, quoteQuantity,
+    averagePrice: executedQuantity > 0 ? quoteQuantity / executedQuantity : null, blockers };
+}
+
+/** Strictly matches normalized execution fills to cumulative remote order status. */
+export function matchesExecutionFillTotals(
+  fills: ExecutionFillTotals,
+  expectedExecutedQuantity: number,
+  expectedAveragePrice: number | null,
+): boolean {
+  if (!fills.complete || !Number.isFinite(expectedExecutedQuantity) || expectedExecutedQuantity <= 0 ||
+      expectedAveragePrice === null || !Number.isFinite(expectedAveragePrice) || expectedAveragePrice <= 0 ||
+      fills.averagePrice === null) return false;
+  const quantityTolerance = Math.max(1e-10, expectedExecutedQuantity * 1e-8);
+  const priceTolerance = Math.max(1e-8, expectedAveragePrice * 1e-8);
+  return Math.abs(fills.executedQuantity - expectedExecutedQuantity) <= quantityTolerance &&
+    Math.abs(fills.averagePrice - expectedAveragePrice) <= priceTolerance;
+}
