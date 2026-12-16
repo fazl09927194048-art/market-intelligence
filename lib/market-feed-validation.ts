@@ -29,7 +29,7 @@ export function validateFuturesKlineRows(rows: unknown, interval: string, now = 
   let rejected = 0;
   for (const row of rows) {
     if (!Array.isArray(row) || row.length < 11) { rejected++; continue; }
-    const [time, open, high, low, close, volume, closeTime, quoteVolume, trades, , takerBuyBaseVolume, takerBuyQuoteVolume] =
+    const [time, open, high, low, close, volume, closeTime, quoteVolume, trades, takerBuyBaseVolume, takerBuyQuoteVolume] =
       row.map(finite);
     const numbers = [time, open, high, low, close, volume, closeTime, quoteVolume, trades, takerBuyBaseVolume, takerBuyQuoteVolume];
     if (numbers.some(value => value === null)) { rejected++; continue; }
