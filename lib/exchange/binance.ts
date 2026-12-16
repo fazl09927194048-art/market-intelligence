@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { ExchangeAdapter, ExchangeCredentials, ExchangePermissions } from './types';
 import { fetchAllBinanceOrderFills } from './fill-pagination';
+import { validateBinanceOrderFilters, type BinanceMarket } from './binance-filters';
 
 type Method = 'GET' | 'POST' | 'DELETE';
 const base = (c: ExchangeCredentials) => {
@@ -71,6 +72,25 @@ const adapter: ExchangeAdapter = {
     return { accountType: c.accountType, positions: [], note: 'Spot positions are represented by asset balances.' };
   },
   async createOrder(c, p) {
+    // Verify live exchange filters before submitting; never silently round the user's requested size.
+    const raw = p as Record<string, unknown>;
+    const symbol = String(raw.symbol || '').toUpperCase();
+    if (!symbol) throw new Error('BINANCE_SYMBOL_REQUIRED: symbol is required for filter validation.');
+    const markets = await this.getMarkets(c);
+    const market = (Array.isArray(markets?.symbols) ? markets.symbols : []).find((item: BinanceMarket) => item.symbol === symbol) as BinanceMarket | undefined;
+    const marketOrder = String(raw.type || '').toUpperCase().includes('MARKET');
+    let referencePrice = raw.price ?? raw.stopPrice;
+    if (raw.quantity !== undefined && raw.quantity !== null && (referencePrice === undefined || referencePrice === null)) {
+      const ticker = await this.getTicker(c, symbol);
+      referencePrice = ticker?.lastPrice ?? ticker?.price;
+    }
+    validateBinanceOrderFilters({
+      market,
+      quantity: raw.quantity,
+      quoteQuantity: raw.quoteOrderQty,
+      price: referencePrice,
+      marketOrder,
+    });
     // Binance REST uses newClientOrderId on order submission; clientOrderId is our internal adapter field.
     const normalized = { ...p } as Record<string, unknown>;
     if (normalized.clientOrderId !== undefined) {
