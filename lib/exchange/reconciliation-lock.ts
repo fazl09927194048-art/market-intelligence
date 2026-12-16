@@ -16,13 +16,18 @@ export async function withSessionAdvisoryLock<T>(
  let destroyClient=false;
  try{
   const result=await client.query('SELECT pg_try_advisory_lock(hashtext($1),hashtext($2)) AS locked',[userId,lockNamespace]);
-  acquired=Boolean(result.rows[0]?.locked);
+  acquired=result.rows[0]?.locked===true;
   if(!acquired)throw new ReconciliationLockUnavailableError();
   return await work();
  }finally{
   if(acquired){
-   try{await client.query('SELECT pg_advisory_unlock(hashtext($1),hashtext($2))',[userId,lockNamespace]);}
-   catch{destroyClient=true;}
+   try{
+    const result=await client.query('SELECT pg_advisory_unlock(hashtext($1),hashtext($2)) AS unlocked',[userId,lockNamespace]);
+    // Never return a connection to the pool unless PostgreSQL confirms the
+    // session lock was actually released. A false result means our session's
+    // lock state is not what this runner expects, so discard the connection.
+    if(result.rows[0]?.unlocked!==true)destroyClient=true;
+   }catch{destroyClient=true;}
   }
   client.release(destroyClient);
  }
