@@ -45,7 +45,7 @@ test('paginates Toobit protection orders and returns complete only after a short
       cursors.push(url.searchParams.get('orderId') || '');
       return jsonResponse(cursors.length === 1 ? firstPage : [protection('2500')]);
     };
-    const result = await adapter.getProtectionOrders(credentials, 'BTCUSDT');
+    const result = await adapter.getProtectionOrders!(credentials, 'BTCUSDT');
     assert.equal(result.complete, true);
     assert.equal(result.orders.length, 1001);
     assert.deepEqual(cursors, ['', '1999']);
@@ -65,7 +65,7 @@ test('marks protection pagination incomplete when an order ID is malformed', asy
       if (url.searchParams.get('stopCategory') === 'STOP_PROFIT_LOSS') return jsonResponse([]);
       return jsonResponse([protection('not-a-number')]);
     };
-    const result = await adapter.getProtectionOrders(credentials, 'BTCUSDT');
+    const result = await adapter.getProtectionOrders!(credentials, 'BTCUSDT');
     assert.equal(result.complete, false);
     assert.ok(result.blockers.some((item: string) => item.includes('invalid signed 64-bit order ID')));
   } finally {
@@ -87,7 +87,7 @@ test('marks protection pagination incomplete when an order repeats across pages'
       cursors.push(url.searchParams.get('orderId') || '');
       return jsonResponse(cursors.length === 1 ? firstPage : [protection('1999')]);
     };
-    const result = await adapter.getProtectionOrders(credentials, 'BTCUSDT');
+    const result = await adapter.getProtectionOrders!(credentials, 'BTCUSDT');
     assert.equal(result.complete, false);
     assert.ok(result.blockers.some((item: string) => item.includes('duplicate order ID')));
   } finally {
