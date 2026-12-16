@@ -5,6 +5,7 @@ import {exchangeManager} from '@/lib/exchange/manager';
 import type {ExchangeCredentials} from '@/lib/exchange/types';
 import {parseExchangeEnvironment} from '@/lib/exchange/environment';
 import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
+import {isSameOriginRequest} from '@/lib/origin-guard';
 
 export const dynamic='force-dynamic';
 
@@ -20,6 +21,7 @@ export async function GET(){
 }
 
 export async function POST(req:NextRequest){
+ if(!isSameOriginRequest(req))return NextResponse.json({ok:false,error:'CROSS_ORIGIN_BLOCKED'},{status:403,headers:{'Cache-Control':'no-store'}});
  const rate=consumeRateLimit(req,'exchange-connect',5);
  if(!rate.allowed)return NextResponse.json({ok:false,error:'Too many exchange connection attempts. Please retry shortly.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  const parsed=await readBoundedJsonBody<Record<string,unknown>>(req,32_768);
