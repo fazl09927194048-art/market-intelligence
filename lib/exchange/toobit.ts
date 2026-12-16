@@ -218,6 +218,8 @@ const adapter: ExchangeAdapter = {
         symbol: normalizeToobitSymbol(item.symbol),
         quoteAsset: item.quoteAsset || 'USDT',
         contractMultiplier: item.contractMultiplier,
+        quantityUnit: 'BASE_ASSET',
+        minTradePrecision: item.minTradePrecision,
         marketType: 'USDT_M_PERPETUAL',
         // Keep native contract filters unchanged. Missing MARKET_LOT_SIZE or a zero
         // minimum notional must remain missing/invalid and therefore fail preflight.
