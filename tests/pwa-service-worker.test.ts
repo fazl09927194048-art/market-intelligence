@@ -8,7 +8,9 @@ test('service worker does not persist personalized HTML navigation responses', (
   assert.match(worker, /if\(request\.mode==='navigate'\)/);
   assert.match(worker, /fetch\(request\)\.catch\(\(\)=>caches\.match\('\/offline\.html'\)\)/);
   assert.match(worker, /Never cache HTML documents/);
-  assert.doesNotMatch(worker, /cache\.put\(request,response\.clone\(\)\).*navigate/s);
+  const navigationHandler = worker.split("if(request.mode==='navigate'){")[1]?.split('\n }')[0] || '';
+  assert.ok(navigationHandler, 'navigation handler must exist');
+  assert.doesNotMatch(navigationHandler, /cache\.put/);
 });
 
 test('offline fallback is generic and warns that account data is not cached', () => {
