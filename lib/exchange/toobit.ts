@@ -51,11 +51,11 @@ const adapter:ExchangeAdapter={
   }catch(error){return{ok:false,message:error instanceof Error?error.message:'Toobit connection failed'};}
  },
  async getAccount(c){
-  const [balances,positions,leverage]=await Promise.all([
+  const [balances,positions]=await Promise.all([
    request(c,'/api/v1/futures/balance',{category:'USDT'},true),
-   request(c,'/api/v1/futures/positions',{category:'USDT'},true),
-   request(c,'/api/v1/futures/accountLeverage',{category:'USDT'},true)
+   request(c,'/api/v1/futures/positions',{category:'USDT'},true)
   ]);
+  const leverage=Array.isArray(positions)?positions.map((position:any)=>({symbol:position.symbol,leverage:position.leverage,marginType:position.marginType})): [];
   return{exchange:'toobit',accountType:'FUTURES',category:'USDT',balances,positions,leverage,mode:'READ_ONLY'};
  },
  async getBalance(c){return request(c,'/api/v1/futures/balance',{category:'USDT'},true);},
