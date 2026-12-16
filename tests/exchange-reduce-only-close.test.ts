@@ -74,7 +74,7 @@ test('plans Hedge Mode LONG and SHORT leg closes without reduceOnly', () => {
 });
 
 test('fails closed when Hedge Mode position leg is absent or BOTH', () => {
-  for (const positionSide of [undefined, 'BOTH' as const]) {
+  for (const positionSide of [undefined, 'BOTH'] as Array<'BOTH' | undefined>) {
     const result = buildFuturesReduceOnlyClosePlan({
       symbol: 'BTCUSDT', positionAmount: 0.02, requestedQuantity: 0.005,
       referencePrice: 60000, market, positionMode: 'HEDGE', positionSide,
