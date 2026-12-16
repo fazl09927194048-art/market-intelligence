@@ -131,10 +131,14 @@ function normalizePosition(row: any, multiplier: number) {
     raw: row,
   };
 }
-function arrayData(value: any): any[] {
+export function toobitArrayData(value: unknown): any[] {
   const result = dataOf(value);
-  return Array.isArray(result) ? result : [];
+  if (!Array.isArray(result)) {
+    throw new Error('TOOBIT_INVALID_ARRAY_RESPONSE: Exchange response did not contain a verified array; reconciliation must remain inconclusive.');
+  }
+  return result;
 }
+
 
 
 async function fetchOpenAlgoOrders(c: ExchangeCredentials, symbol: string | undefined, stopCategory: 'STOP' | 'STOP_PROFIT_LOSS') {
@@ -151,7 +155,7 @@ async function fetchOpenAlgoOrders(c: ExchangeCredentials, symbol: string | unde
       ...(symbol ? { symbol: toobitContractSymbol(symbol) } : {}),
       stopCategory, category: 'USDT', limit, ...(cursor ? { orderId: cursor } : {}),
     }, true);
-    const batch = arrayData(response);
+    const batch = toobitArrayData(response);
     if (batch.length > limit) { blockers.push('Toobit returned more open algo rows than requested.'); break; }
     for (const row of batch) {
       const id = String(row?.orderId ?? '');
@@ -181,7 +185,7 @@ const adapter: ExchangeAdapter = {
         request(c, '/quote/v1/contract/ticker/24hr', 'GET', { symbol: 'BTC-SWAP-USDT' }),
         request(c, '/api/v1/futures/balance', 'GET', { category: 'USDT' }, true),
       ]);
-      const marketRows = arrayData(marketProbe);
+      const marketRows = toobitArrayData(marketProbe);
       if (marketRows.length === 0) throw new Error('Toobit public market-data probe returned no ticker rows.');
       const balanceRows = dataOf(balanceProbe);
       if (!Array.isArray(balanceRows) || balanceRows.length === 0) throw new Error('Toobit account-read probe returned no balance rows.');
@@ -229,7 +233,7 @@ const adapter: ExchangeAdapter = {
   async getTicker(c, symbol) {
     assertFutures(c);
     const contract = toobitContractSymbol(symbol);
-    const rows = arrayData(await request(c, '/quote/v1/contract/ticker/24hr', 'GET', { symbol: contract }));
+    const rows = toobitArrayData(await request(c, '/quote/v1/contract/ticker/24hr', 'GET', { symbol: contract }));
     const row = rows.find((item: any) => String(item?.s || item?.symbol || '').toUpperCase() === contract) || rows[0];
     if (!row) return null;
     const last = row.c ?? row.lastPrice ?? row.price;
@@ -244,14 +248,14 @@ const adapter: ExchangeAdapter = {
   },
   async getOpenOrders(c, symbol) {
     assertFutures(c);
-    const rows = arrayData(await request(c, '/api/v2/futures/open-orders', 'GET', {
+    const rows = toobitArrayData(await request(c, '/api/v2/futures/open-orders', 'GET', {
       ...(symbol ? { symbol: toobitContractSymbol(symbol) } : {}), category: 'USDT', limit: 1000,
     }, true));
     return rows.map(normalizeOrder);
   },
   async getOrderHistory(c, symbol, limit = 50) {
     assertFutures(c);
-    const rows = arrayData(await request(c, '/api/v2/futures/history-orders', 'GET', {
+    const rows = toobitArrayData(await request(c, '/api/v2/futures/history-orders', 'GET', {
       ...(symbol ? { symbol: toobitContractSymbol(symbol) } : {}), category: 'USDT', limit: Math.min(1000, Math.max(1, Math.floor(limit))),
     }, true));
     return rows.map(normalizeOrder);
@@ -262,7 +266,7 @@ const adapter: ExchangeAdapter = {
       request(c, '/api/v1/futures/positions', 'GET', { category: 'USDT' }, true),
       request(c, '/api/v1/exchangeInfo', 'GET'),
     ]);
-    const rows = arrayData(positionResponse);
+    const rows = toobitArrayData(positionResponse);
     const marketData = dataOf(marketResponse);
     const contracts = Array.isArray(marketData?.contracts) ? marketData.contracts : [];
     const multiplierBySymbol = new Map<string, number>();
@@ -375,7 +379,7 @@ const adapter: ExchangeAdapter = {
       const response = await request(c, '/api/v2/futures/user-trades', 'GET', {
         symbol: contract, category: 'USDT', limit: pageLimit, ...(cursor ? { fromId: cursor } : {}),
       }, true);
-      const batch = arrayData(response);
+      const batch = toobitArrayData(response);
       if (batch.length > pageLimit) { blockers.push('Toobit returned more rows than the requested page limit.'); break; }
       if (batch.length === 0) { complete = true; break; }
       let previous: bigint | null = null;
