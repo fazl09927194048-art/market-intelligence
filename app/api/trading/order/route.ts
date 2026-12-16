@@ -2,14 +2,14 @@ function modeWillBeAutonomous(requested:unknown,risk:any){return String(risk.exe
 import {NextRequest,NextResponse} from 'next/server';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
-import {getExchange,ensureExchangeSchema,db,audit,getTradingRisk} from '@/lib/exchange/db';
+import {getExchange,ensureExchangeSchema,db,audit,getTradingRisk,withExchangeReconciliationLock,ReconciliationLockUnavailableError} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {runIntelligenceCycle} from '@/lib/intelligence-loop';
 import {createTradeForOrder} from '@/lib/trade-lifecycle';
 import {calculateDynamicRisk} from '@/lib/dynamic-risk-engine';
 export const dynamic='force-dynamic';
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
-export async function POST(req:NextRequest){
+async function postOrderUnlocked(req:NextRequest){
  try{
   const userId=await getSessionUserId(); const b=await req.json();
   const exchangeId=String(b.exchangeId||''), symbol=String(b.symbol||'').toUpperCase(), side=String(b.side||'').toUpperCase(), type=String(b.type||'MARKET').toUpperCase();
@@ -103,4 +103,18 @@ export async function POST(req:NextRequest){
   await audit({userId,action:'CREATE_ORDER',exchange:x.record.name,symbol,orderId:String(result.orderId||clientOrderId),source:'DRO_TOOL',result:'Submitted and linked to trade lifecycle',status:remoteStatus});
   return NextResponse.json({ok:true,mode:'AUTONOMOUS',order:result,clientOrderId,tradeId,droGuard,dynamicRisk});
  }catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Order failed'},{status:502})}
+}
+
+/** Serialize order risk checks and submission with all reconciliation work for this exchange. */
+export async function POST(req:NextRequest){
+ try{
+  const userId=await getSessionUserId();
+  const body=await req.clone().json().catch(()=>({}));
+  const exchangeId=String(body.exchangeId||'');
+  if(!exchangeId)return NextResponse.json({ok:false,error:'exchangeId is required.'},{status:400});
+  return await withExchangeReconciliationLock(userId,exchangeId,()=>postOrderUnlocked(req));
+ }catch(e){
+  if(e instanceof ReconciliationLockUnavailableError)return NextResponse.json({ok:false,error:e.message,code:'RECONCILIATION_IN_PROGRESS'},{status:409,headers:{'Retry-After':'3','Cache-Control':'no-store'}});
+  return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Order submission failed'},{status:502});
+ }
 }
