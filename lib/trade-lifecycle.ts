@@ -120,8 +120,12 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
        if((exitPrice===undefined||exitPrice<=0)&&priorFilled<=0&&reportedAverage!==undefined&&reportedAverage>0)exitPrice=reportedAverage;
        const priorRealized=num(p.realized_pnl)??0;
        const side=String(p.side||'BUY').toUpperCase();
-       const pnlVerified=entryPrice!==undefined&&entryPrice>0&&exitPrice!==undefined&&exitPrice>0;
-       const realizedDelta=pnlVerified?(side==='SELL'?(entryPrice-exitPrice):(exitPrice-entryPrice))*deltaFilled:0;
+       let pnlVerified=false;
+       let realizedDelta=0;
+       if(entryPrice!==undefined&&entryPrice>0&&exitPrice!==undefined&&exitPrice>0){
+        pnlVerified=true;
+        realizedDelta=(side==='SELL'?(entryPrice-exitPrice):(exitPrice-entryPrice))*deltaFilled;
+       }
        const nextRealized=priorRealized+realizedDelta;
        await db().query("UPDATE trades SET closed_quantity=$1,remaining_quantity=$2,realized_pnl=$3,unrealized_pnl=CASE WHEN $4<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$5,closed_at=CASE WHEN $5='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$6",[nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id]);
        if(!pnlVerified){
