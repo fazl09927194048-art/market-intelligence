@@ -3,11 +3,13 @@ import {getSessionUserId} from '@/lib/exchange/session';
 import {listExchanges} from '@/lib/exchange/db';
 import {reconcileOrderLifecycle} from '@/lib/trade-lifecycle';
 import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
+import {isSameOriginRequest} from '@/lib/origin-guard';
 
 export const dynamic='force-dynamic';
 
 export async function POST(req:NextRequest){
  try{
+  if(!isSameOriginRequest(req))return NextResponse.json({ok:false,error:'CROSS_ORIGIN_BLOCKED'},{status:403,headers:{'Cache-Control':'no-store'}});
   const rate=consumeRateLimit(req,'trading-lifecycle',6);if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Cache-Control':'no-store','Retry-After':String(rate.retryAfter)}});
   const parsed=await readBoundedJsonBody<Record<string,unknown>>(req,4_096);if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
   const userId=await getSessionUserId();
