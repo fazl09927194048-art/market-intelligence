@@ -12,6 +12,14 @@ export async function GET(req:NextRequest){
   const symbol=(req.nextUrl.searchParams.get('symbol')||'BTCUSDT').toUpperCase();
   if(!exchangeId){const xs=await listExchanges(userId);if(xs.length!==1)return NextResponse.json({ok:false,error:'Select exchangeId when multiple exchanges are connected.'},{status:409});exchangeId=String(xs[0].id)}
   const x=await getExchange(userId,exchangeId);
+  if(x.record.name==='toobit'){
+   const [positions,ticker]=await Promise.all([exchangeManager.positions(x.record.name,x.credentials),exchangeManager.ticker(x.record.name,x.credentials,symbol)]);
+   const rows=Array.isArray(positions)?positions:[];
+   const active=rows.filter((p:any)=>String(p?.symbol||'').toUpperCase()===symbol.replace(/USDT$/,'-SWAP-USDT')&&Number(p?.position||0)>0);
+   const price=Number(ticker?.c??ticker?.lastPrice??ticker?.price??0);
+   if(active.length===0)return NextResponse.json({ok:true,exchange:'toobit',hasPosition:false,symbol,price,positions:[],checkedAt:new Date().toISOString()},{headers:{'Cache-Control':'no-store'}});
+   return NextResponse.json({ok:true,exchange:'toobit',hasPosition:true,symbol,price,positions:active.map((p:any)=>({side:p.side,quantityContracts:p.position,availableContracts:p.available,entryPrice:p.avgPrice,markPrice:p.markPrice,liquidationPrice:p.flp,unrealizedPnL:p.unrealizedPnL,realizedPnL:p.realizedPnL,profitRate:p.profitRate,margin:p.margin,leverage:p.leverage,marginType:p.marginType})),checkedAt:new Date().toISOString()},{headers:{'Cache-Control':'no-store'}});
+  }
   if(x.record.name!=='binance') return NextResponse.json({ok:false,error:'Monitoring is currently implemented for Binance.'},{status:501});
   const [ticker,orders]=await Promise.all([exchangeManager.ticker(x.record.name,x.credentials,symbol),exchangeManager.history(x.record.name,x.credentials,symbol,100)]);
   const rows=Array.isArray(orders)?orders.filter((o:any)=>String(o.status).toUpperCase()==='FILLED'):[];
