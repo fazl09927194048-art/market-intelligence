@@ -27,7 +27,7 @@ async function postCloseUnlocked(req:NextRequest){
   const x=await getExchange(userId,exchangeId);
   if(x.record.name!=='binance') return NextResponse.json({ok:false,error:'Close-position execution is currently implemented for Binance.'},{status:501});
   if(!x.record.permissions?.trading) return NextResponse.json({ok:false,error:'Trading permission is disabled on this API key.'},{status:403});
-  const pendingClose=await db().query("SELECT id,status,client_order_id FROM orders WHERE user_id=$1 AND exchange_id=$2 AND symbol=$3 AND side='SELL' AND type='MARKET' AND (client_order_id LIKE 'FLI_CLOSE_%' OR client_order_id LIKE 'FLI_CMD_%') AND status NOT IN ('FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH') LIMIT 1",[userId,exchangeId,symbol]);
+  const pendingClose=await db().query("SELECT id,status,client_order_id FROM orders WHERE user_id=$1 AND exchange_id=$2 AND symbol=$3 AND side='SELL' AND type='MARKET' AND (left(client_order_id,10)='FLI_CLOSE_' OR left(client_order_id,8)='FLI_CMD_') AND status NOT IN ('FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH') LIMIT 1",[userId,exchangeId,symbol]);
   if(pendingClose.rows[0]) return NextResponse.json({ok:false,error:'A previous close order for this symbol is still unresolved. Reconcile before retrying.',code:'CLOSE_RECONCILIATION_REQUIRED'},{status:409,headers:{'Cache-Control':'no-store'}});
 
   const baseAsset=symbol.replace(/USDT$|USDC$|BUSD$|FDUSD$/,'');
