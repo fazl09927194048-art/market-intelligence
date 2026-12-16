@@ -181,6 +181,8 @@ async function executeCloseCommandUnlocked(userId:string,tradeId:string,intent:T
  const pct=Math.min(100,Math.max(1,Number(quantityPct)||100));
  const pendingClose=await db().query("SELECT id,state FROM trades WHERE parent_trade_id=$1 AND user_id=$2 AND state NOT IN ('FILLED','CLOSED','CANCELED','CANCELLED','REJECTED','EXPIRED','FAILED') LIMIT 1",[tradeId,userId]);
  if(pendingClose.rows[0]) throw new Error('A previous close order is still unresolved. Reconcile its exchange status before submitting another close.');
+ const pendingReservation=await db().query("SELECT o.id,o.status FROM orders o LEFT JOIN trades child ON child.order_id=o.id WHERE o.user_id=$1 AND o.exchange_id=$2 AND o.symbol=$3 AND o.side='SELL' AND o.type='MARKET' AND left(o.client_order_id,8)='FLI_CMD_' AND o.status NOT IN ('FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH') AND (child.parent_trade_id=$4 OR child.id IS NULL) LIMIT 1",[userId,trade.exchange_id,trade.symbol,tradeId]);
+ if(pendingReservation.rows[0]) throw new Error('A previous close submission is still unresolved, including its reservation record. Reconcile its exchange status before retrying.');
  const x=await getExchange(userId,String(trade.exchange_id));
  if(String(x.record.name).toLowerCase()!=='binance') throw new Error('Command execution currently supports Binance.');
  if(!x.record.permissions?.trading) throw new Error('Trading permission is disabled on this API key.');
