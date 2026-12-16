@@ -48,3 +48,48 @@ test('rejects close quantity above actual position, zero positions and invalid s
   });
   assert.equal(offStep.ok, false);
 });
+
+
+test('plans Hedge Mode LONG and SHORT leg closes without reduceOnly', () => {
+  const long = buildFuturesReduceOnlyClosePlan({
+    symbol: 'BTCUSDT', positionAmount: 0.02, requestedQuantity: 0.005,
+    referencePrice: 60000, market, positionMode: 'HEDGE', positionSide: 'LONG',
+  });
+  assert.equal(long.ok, true);
+  assert.deepEqual(long.order, {
+    symbol: 'BTCUSDT', side: 'SELL', type: 'MARKET', quantity: 0.005,
+    positionSide: 'LONG',
+  });
+  assert.equal(Object.hasOwn(long.order || {}, 'reduceOnly'), false);
+
+  const short = buildFuturesReduceOnlyClosePlan({
+    symbol: 'BTCUSDT', positionAmount: 0.02, requestedQuantity: 0.005,
+    referencePrice: 60000, market, positionMode: 'HEDGE', positionSide: 'SHORT',
+  });
+  assert.equal(short.ok, true);
+  assert.deepEqual(short.order, {
+    symbol: 'BTCUSDT', side: 'BUY', type: 'MARKET', quantity: 0.005,
+    positionSide: 'SHORT',
+  });
+  assert.equal(Object.hasOwn(short.order || {}, 'reduceOnly'), false);
+});
+
+test('fails closed when Hedge Mode position leg is absent or BOTH', () => {
+  for (const positionSide of [undefined, 'BOTH' as const]) {
+    const result = buildFuturesReduceOnlyClosePlan({
+      symbol: 'BTCUSDT', positionAmount: 0.02, requestedQuantity: 0.005,
+      referencePrice: 60000, market, positionMode: 'HEDGE', positionSide,
+    });
+    assert.equal(result.ok, false);
+    assert.ok(result.blockers.some(x => x.includes('explicit LONG or SHORT')));
+  }
+});
+
+test('fails closed when One-way mode is given a Hedge leg', () => {
+  const result = buildFuturesReduceOnlyClosePlan({
+    symbol: 'BTCUSDT', positionAmount: 0.02, requestedQuantity: 0.005,
+    referencePrice: 60000, market, positionMode: 'ONE_WAY', positionSide: 'LONG',
+  });
+  assert.equal(result.ok, false);
+  assert.ok(result.blockers.some(x => x.includes('BOTH')));
+});
