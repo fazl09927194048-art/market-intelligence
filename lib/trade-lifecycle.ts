@@ -8,12 +8,12 @@ export type LifecycleSync={checked:number;updated:number;events:number;open:numb
 
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
 function normalizeRemoteStatus(v:unknown, fallback:string){const s=String(v||fallback).toUpperCase();if(s==='CANCELLED')return 'CANCELLED';if(s==='CANCELED')return 'CANCELED';if(s==='PARTIALLY_FILLED')return 'PARTIALLY_FILLED';if(s==='NEW'||s==='PENDING_NEW'||s==='ACKNOWLEDGED')return 'ACKNOWLEDGED';if(s==='FILLED')return 'FILLED';if(s==='REJECTED')return 'REJECTED';if(s==='EXPIRED'||s==='EXPIRED_IN_MATCH')return s;return s||fallback}
-function lifecycleState(orderStatus:string,tradeState:string,executed:number,requested:number){
+function lifecycleState(orderStatus:string,tradeState:string,executed:number,requested:number,isClosingOrder=false){
  const s=normalizeRemoteStatus(orderStatus,tradeState);
- if(s==='FILLED')return tradeState==='CLOSING'?'CLOSED':'FILLED';
- if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return 'PARTIALLY_FILLED';
+ if(s==='FILLED')return isClosingOrder||tradeState==='CLOSING'?'CLOSED':'FILLED';
+ if(s==='PARTIALLY_FILLED'||(requested>0&&executed>0&&executed<requested))return isClosingOrder||tradeState==='CLOSING'?'CLOSING':'PARTIALLY_FILLED';
  if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(s))return s;
- if(tradeState==='CLOSING')return 'CLOSING';
+ if(isClosingOrder||tradeState==='CLOSING')return 'CLOSING';
  if(['PROTECTED','MONITORING','ADJUSTING'].includes(tradeState))return tradeState;
  return s==='ACKNOWLEDGED'?'ACKNOWLEDGED':tradeState||'UNKNOWN';
 }
@@ -61,7 +61,7 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
    }
    if(row.trade_id){
     const tradeState=String(row.trade_state||'UNKNOWN').toUpperCase();
-    let nextTrade=lifecycleState(nextOrder,tradeState,executed,requested);
+    let nextTrade=lifecycleState(nextOrder,tradeState,executed,requested,String(row.client_order_id||'').startsWith('FLI_CLOSE_'));
     if(!validTransition(tradeState,nextTrade)) nextTrade='RECONCILIATION_REQUIRED';
     const avg=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
     const last=num(remote?.lastFillPrice??remote?.price);
