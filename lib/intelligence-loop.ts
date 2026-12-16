@@ -4,7 +4,7 @@ import { getAdvancedMarketData, applySynchronizedFuturesDepth } from '@/lib/mark
 import { analyzeTechnical } from '@/lib/technical';
 import { analyzeChartPatterns } from '@/lib/chart-patterns';
 import { buildSignal, buildForecast, applyChartVision, type ChartVisionContext } from '@/lib/signal';
-import { assessRisk } from '@/lib/risk-engine';
+import { assessRisk, riskAllowsDirectionalEntry } from '@/lib/risk-engine';
 import { enrichNews, detectEvents, type NewsItem } from '@/lib/news-intelligence';
 import { assessEventReaction } from '@/lib/event-reaction';
 import { analyzeMultiTimeframe } from '@/lib/multi-timeframe';
@@ -219,6 +219,8 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const disagreementPenalty = Math.min(18, Math.max(0, Number(consensus.dissent?.length || 0) * 2));
   if (disagreementPenalty > 0) warnings.push(`Analyst disagreement penalty applied: -${disagreementPenalty}%.`);
   if (disagreementPenalty > 10) warnings.push('High analyst disagreement: DRO should prefer NO TRADE until independent evidence converges.');
+  const riskAllowsEntry = riskAllowsDirectionalEntry(risk);
+  if (!riskAllowsEntry) warnings.push(`Risk engine blocked directional entry: ${risk.level} / ${risk.positionRisk}.`);
   const invalidation = evaluateInvalidation(signal, technical, advanced, { confidenceGate: { ...confidenceGate, after: Math.max(0, confidenceGate.after - disagreementPenalty) }, eventReaction, multiTimeframe: multiTimeFrame, scenarios });
   if (invalidation.status === 'NO_TRADE') warnings.push(`Invalidation engine blocked directional execution: ${invalidation.reasons.join(' | ')}`);
   else if (invalidation.status === 'CAUTION') warnings.push(`Invalidation engine raised caution: ${invalidation.reasons.join(' | ')}`);
@@ -267,7 +269,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
   const cognitiveApproved=cognitiveDecision.approvedAction===proposedAction&&proposedAction!=='NO_TRADE';
   const strategyApproved=strategySelection.status==='SELECTED'&&strategySelection.selected?.direction===proposedAction;
   if(proposedAction!=='NO_TRADE'&&!strategyApproved)warnings.push('Adaptive strategy router did not select a strategy aligned with the proposed direction; directional signal is blocked.');
-  const finalSignal = invalidation.finalSignal === signal.signal && !liquidityConflict && cognitiveApproved && strategyApproved && futuresCandleFreshness.fresh ? signal : {
+  const finalSignal = invalidation.finalSignal === signal.signal && riskAllowsEntry && !liquidityConflict && cognitiveApproved && strategyApproved && futuresCandleFreshness.fresh ? signal : {
     ...signal,
     signal: 'NO TRADE' as const,
     confidence: Math.min(signal.confidence, gatedConfidence),
@@ -278,7 +280,7 @@ async function runCycleInternal(safeSymbol:string,safeInterval:string,chart:Char
     invalidation: invalidation.reasons[0] ?? signal.invalidation,
   };
   const tradeSide = finalSignal.signal === 'LONG' || finalSignal.signal === 'SHORT' ? finalSignal.signal : 'NO TRADE';
-  const entryAllowed = invalidation.canEnter && !liquidityConflict && cognitiveApproved && strategyApproved && futuresCandleFreshness.fresh && tradeSide !== 'NO TRADE' && Number.isFinite(Number(finalSignal.entry));
+  const entryAllowed = invalidation.canEnter && riskAllowsEntry && !liquidityConflict && cognitiveApproved && strategyApproved && futuresCandleFreshness.fresh && tradeSide !== 'NO TRADE' && Number.isFinite(Number(finalSignal.entry));
   const horizonMinutes = Math.max(5, Math.round(horizonMs(safeInterval) / 60000));
   const entryAt = entryAllowed ? new Date().toISOString() : null;
   const exitAt = entryAllowed ? new Date(Date.now() + horizonMinutes * 60000).toISOString() : null;
