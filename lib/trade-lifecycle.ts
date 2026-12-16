@@ -77,7 +77,7 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
      const priorFilled=num(row.filled_quantity)??0;
      const deltaFilled=Math.max(0,executed-priorFilled);
      if(deltaFilled>0){
-      const parent=await db().query("SELECT id,state,side,average_fill_price,realized_pnl,filled_quantity,closed_quantity,original_quantity,stop_price,take_profit_price FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[row.parent_trade_id,userId]);
+      const parent=await db().query("SELECT id,state,side,average_fill_price,realized_pnl,filled_quantity,closed_quantity,original_quantity FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[row.parent_trade_id,userId]);
       const p=parent.rows[0];
       if(p){
        const currentFilled=Math.max(0,num(p.filled_quantity)??0);
@@ -87,7 +87,20 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
        const remainingPosition=Math.max(0,currentFilled-nextClosed);
        const fullyClosed=remainingPosition<=1e-12;
        const previousParentState=String(p.state||'UNKNOWN').toUpperCase();
-       const nextParentState=fullyClosed?'CLOSED':previousParentState;
+       const protection=await db().query("SELECT stop_order_id,take_profit_order_id FROM trade_protection WHERE trade_id=$1 LIMIT 1",[row.parent_trade_id]);
+       const pr=protection.rows[0];
+       let cancelFailed=false;
+       if(pr){
+        for(const siblingId of [pr.stop_order_id,pr.take_profit_order_id]){
+         if(!siblingId) continue;
+         try{
+          const canceled=await exchangeManager.cancel(x.record.name,x.credentials,row.symbol,String(siblingId));
+          const cancelStatus=String(canceled?.status||'').toUpperCase();
+          if(cancelStatus!=='CANCELED'&&cancelStatus!=='CANCELLED') cancelFailed=true;
+         }catch{cancelFailed=true;}
+        }
+       }
+       const nextParentState=fullyClosed?'CLOSED':(pr?'PROTECTION_PENDING':previousParentState);
        const entryPrice=num(p.average_fill_price);
        const exitPrice=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price)??num(remote?.lastFillPrice??remote?.price);
        const priorRealized=num(p.realized_pnl)??0;
@@ -98,34 +111,23 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
        const nextRealized=priorRealized+realizedDelta;
        await db().query("UPDATE trades SET closed_quantity=$1,remaining_quantity=$2,realized_pnl=$3,unrealized_pnl=CASE WHEN $4<=1e-12 THEN 0 ELSE unrealized_pnl END,state=$5,closed_at=CASE WHEN $5='CLOSED' THEN COALESCE(closed_at,now()) ELSE closed_at END,updated_at=now() WHERE id=$6",[nextClosed,remainingPosition,nextRealized,remainingPosition,nextParentState,row.parent_trade_id]);
        if(nextParentState!==previousParentState){
-        await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason) VALUES($1,$2,$3,$4,$5,$6)",[row.parent_trade_id,previousParentState,nextParentState,'POSITION_CLOSE_RECONCILED','system',fullyClosed?'Closing order fully filled on exchange':'Closing order partially filled on exchange']);
+        await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason) VALUES($1,$2,$3,$4,$5,$6)",[row.parent_trade_id,previousParentState,nextParentState,'POSITION_CLOSE_RECONCILED','system',fullyClosed?'Closing order fully filled on exchange':'Partial close filled; protection must be re-established for the remaining quantity']);
         events++;
-        if(!fullyClosed){
-         const protection=await db().query("SELECT stop_order_id,take_profit_order_id FROM trade_protection WHERE trade_id=$1 LIMIT 1",[row.parent_trade_id]);
-         const pr=protection.rows[0];
-         if(pr){
-          for(const siblingId of [pr.stop_order_id,pr.take_profit_order_id]){
-           if(!siblingId) continue;
-           try{await exchangeManager.cancel(x.record.name,x.credentials,row.symbol,String(siblingId));}catch{}
-          }
-          await db().query("UPDATE trade_protection SET status='RECONCILIATION_REQUIRED',stop_order_id=NULL,take_profit_order_id=NULL,updated_at=now() WHERE trade_id=$1",[row.parent_trade_id]);
-          await db().query("UPDATE trades SET state='PROTECTION_PENDING',updated_at=now() WHERE id=$1 AND state NOT IN ('CLOSED','CANCELED','CANCELLED','FAILED','REJECTED')",[row.parent_trade_id]);
-          await db().query("INSERT INTO trade_alerts(trade_id,user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,'PROTECTION_REVIEW','CRITICAL',$3,$4) ON CONFLICT(user_id,dedupe_key) DO NOTHING",[row.parent_trade_id,userId,'Partial close filled: previous protection orders were canceled and protection must be re-established for the remaining quantity.','PARTIAL_PROTECTION:'+row.parent_trade_id+':'+String(nextClosed)]);
-         }
+       }
+       if(pr){
+        if(fullyClosed&&!cancelFailed){
+         await db().query("UPDATE trade_protection SET status='CLOSED',updated_at=now() WHERE trade_id=$1",[row.parent_trade_id]);
+        }else if(!fullyClosed&&!cancelFailed){
+         await db().query("UPDATE trade_protection SET status='RECONCILIATION_REQUIRED',stop_order_id=NULL,take_profit_order_id=NULL,updated_at=now() WHERE trade_id=$1",[row.parent_trade_id]);
+        }else{
+         await db().query("UPDATE trade_protection SET status='RECONCILIATION_REQUIRED',updated_at=now() WHERE trade_id=$1",[row.parent_trade_id]);
+         await db().query("INSERT INTO trade_alerts(trade_id,user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,'PROTECTION_CANCEL_UNVERIFIED','CRITICAL',$3,$4) ON CONFLICT(user_id,dedupe_key) DO NOTHING",[row.parent_trade_id,userId,'A protection-order cancellation could not be verified after a close fill. Check the exchange before replacing protection.','PROTECTION_CANCEL_UNVERIFIED:'+row.parent_trade_id+':'+String(nextClosed)]);
         }
-        if(nextParentState==='CLOSED'){
-         const protection=await db().query("SELECT stop_order_id,take_profit_order_id FROM trade_protection WHERE trade_id=$1 LIMIT 1",[row.parent_trade_id]);
-         const pr=protection.rows[0];
-         if(pr){
-          for(const siblingId of [pr.stop_order_id,pr.take_profit_order_id]){
-           if(!siblingId) continue;
-           try{await exchangeManager.cancel(x.record.name,x.credentials,row.symbol,String(siblingId));}catch{}
-          }
-          await db().query("UPDATE trade_protection SET status='CLOSED',updated_at=now() WHERE trade_id=$1",[row.parent_trade_id]);
-         }
-         await finalizeTradeOutcome(userId,row.parent_trade_id);
+        if(!fullyClosed){
+         await db().query("INSERT INTO trade_alerts(trade_id,user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,'PROTECTION_REVIEW','CRITICAL',$3,$4) ON CONFLICT(user_id,dedupe_key) DO NOTHING",[row.parent_trade_id,userId,'Partial close filled: prior protection was canceled or requires verification; re-establish protection for the remaining quantity.','PARTIAL_PROTECTION:'+row.parent_trade_id+':'+String(nextClosed)]);
         }
        }
+       if(fullyClosed) await finalizeTradeOutcome(userId,row.parent_trade_id);
       }
      }
     }
