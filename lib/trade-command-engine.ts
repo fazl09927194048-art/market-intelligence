@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import {db,ensureExchangeSchema,getExchange,getTradingRisk,audit} from '@/lib/exchange/db';
+import {db,ensureExchangeSchema,getExchange,getTradingRisk,audit,withExchangeReconciliationLock} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {createTradeForOrder,reconcileOrderLifecycle} from '@/lib/trade-lifecycle';
 
@@ -87,7 +87,7 @@ export async function executeProtectionCommand(userId:string,tradeId:string,stop
  await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason) VALUES($1,$2,$3,$4,$5,$6)",[tradeId,trade.state,'PROTECTED','PROTECTION_PLACED','DRO_TOOL','Stop-loss and take-profit orders submitted']);
  return {mode,protected:true,stop,takeProfit:tp,verified:true};
 }
-export async function executeStopAdjustmentCommand(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
+async function executeStopAdjustmentCommandUnlocked(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
  await ensureExchangeSchema();
  const r=await db().query("SELECT * FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
  if(!r.rows[0]) throw new Error('Trade not found.');
@@ -151,6 +151,16 @@ export async function executeStopAdjustmentCommand(userId:string,tradeId:string,
  await db().query("UPDATE trades SET stop_price=$1,state=CASE WHEN state IN ('CLOSING','CLOSED') THEN state ELSE 'PROTECTED' END,updated_at=now() WHERE id=$2",[stop,tradeId]);
  await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)",[tradeId,trade.state,'PROTECTED',intent,'DRO_TOOL','Stop adjusted',order]);
  return {mode,adjusted:true,stopPrice:stop,order,verified:true};
+}
+
+
+export async function executeStopAdjustmentCommand(userId:string,tradeId:string,intent:Extract<TradeIntent,'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'>,requestedStop?:number){
+ await ensureExchangeSchema();
+ const trade=await db().query("SELECT exchange_id FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
+ if(!trade.rows[0]) throw new Error('Trade not found.');
+ const exchangeId=String(trade.rows[0].exchange_id||'');
+ if(!exchangeId) throw new Error('Trade has no exchange association.');
+ return withExchangeReconciliationLock(userId,exchangeId,()=>executeStopAdjustmentCommandUnlocked(userId,tradeId,intent,requestedStop));
 }
 
 export async function executeCloseCommand(userId:string,tradeId:string,intent:TradeIntent,quantityPct=100,commandId?:string){
