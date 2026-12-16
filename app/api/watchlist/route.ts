@@ -3,18 +3,12 @@ import { consumeRateLimit, tooLarge } from '@/lib/request-guard';
 import { addCustomMarketSymbol, getCustomMarketSymbols, removeCustomMarketSymbol } from '@/lib/shared-watchlist';
 import { clearMarketServiceCache } from '@/lib/market-provider';
 import { getCurrentUser } from '@/lib/auth';
+import { isSameOriginRequest } from '@/lib/origin-guard';
 
 export const dynamic = 'force-dynamic';
 
 function mutationRequestError(request: NextRequest): NextResponse | null {
-  const origin = request.headers.get('origin');
-  const host = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim() || request.headers.get('host');
-  if (!origin || !host) return NextResponse.json({ ok: false, error: 'A same-origin browser request is required.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
-  try {
-    if (new URL(origin).host.toLowerCase() !== host.toLowerCase()) return NextResponse.json({ ok: false, error: 'Cross-origin watchlist changes are not allowed.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
-  } catch {
-    return NextResponse.json({ ok: false, error: 'Invalid request origin.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
-  }
+  if (!isSameOriginRequest(request)) return NextResponse.json({ ok: false, error: 'Cross-origin watchlist changes are not allowed.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
   if (!request.headers.get('content-type')?.toLowerCase().includes('application/json')) return NextResponse.json({ ok: false, error: 'Content-Type must be application/json.' }, { status: 415, headers: { 'Cache-Control': 'no-store' } });
   if (tooLarge(request, 1024)) return NextResponse.json({ ok: false, error: 'Request body is too large.' }, { status: 413, headers: { 'Cache-Control': 'no-store' } });
   return null;
