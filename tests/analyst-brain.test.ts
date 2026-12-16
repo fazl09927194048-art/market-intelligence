@@ -74,3 +74,31 @@ test('does not fabricate directional votes or non-finite scores when market evid
   assert.equal(item.direction,'NEUTRAL',id+' must not invent a directional vote without evidence');
  }
 });
+
+test('Spot-only candles and trades cannot generate Futures analyst votes',async()=>{
+ const {runAnalystBrain}=await import('../lib/analyst-brain');
+ const data:any={
+  symbol:'BTCUSDT',
+  spot:{price:101,candles:[
+   {openTime:1,open:100,high:103,low:99,close:102,volume:10,closeTime:2},
+   {openTime:3,open:102,high:105,low:101,close:104,volume:20,closeTime:4},
+  ],orderBook:{bids:[{price:100,quantity:10}],asks:[{price:101,quantity:10}],lastUpdateId:1},trades:[{id:1,price:101,quantity:10,time:Date.now(),isBuyerMaker:false}]},
+  futures:{price:null,candles:[],orderBook:{bids:[],asks:[],lastUpdateId:null},trades:[],fundingRate:null,fundingTime:null,openInterest:null,openInterestTime:null,liquidations:[]},
+  microstructure:{spreadPct:null,orderBookImbalance:null,buyNotional:0,sellNotional:0,deltaNotional:0,tradeCount:0,liquidationBuyNotional:0,liquidationSellNotional:0,liquidationNetNotional:0},
+  derivatives:{basisPct:null},sourceHealth:{},warnings:[],fetchedAt:new Date().toISOString(),
+ };
+ const technical:any={
+  indicators:{ema20:104,ema50:100,sma20:102,rsi14:68,macd:2,macdSignal:1,bollingerUpper:110,bollingerMiddle:102,bollingerLower:94,vwap:102,atr14:2},
+  structure:{trend:'UP',support:102,resistance:100,higherHighs:true,higherLows:true},
+  volatility:{atrPercent:1,realizedPercent:1,regime:'NORMAL'},
+  liquidity:{bidNotional:0,askNotional:0,imbalance:0.5,spreadPercent:0.01},
+  divergence:'NONE',confidence:85,warnings:[],
+ };
+ const opinions=await runAnalystBrain(data,technical,[]);
+ for(const id of ['volume','orderflow','fibonacci','support','resistance']){
+  const item=opinions.find(x=>x.id===id);
+  assert.ok(item);
+  assert.equal(item.direction,'NEUTRAL',id+' must not treat Spot observations as Futures evidence');
+  assert.equal(item.score,0);
+ }
+});
