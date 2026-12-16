@@ -6,6 +6,11 @@ concurrency:
 
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - ".github/workflows/build-android.yml"
   pull_request:
     paths:
       - "android/**"
