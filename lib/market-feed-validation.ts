@@ -29,8 +29,7 @@ const finite = (value: unknown): number | null => {
 export function validateFuturesKlineRows(rows: unknown, interval: string, now = Date.now()): {
   candles: ValidatedFuturesCandle[]; rejected: number;
 } {
-  const intervalMs = INTERVAL_MS[interval];
-  if (!Array.isArray(rows) || !intervalMs || !Number.isFinite(now) || now <= 0) {
+  if (!Array.isArray(rows) || !(INTERVAL_MS[interval] || interval === '1M') || !Number.isFinite(now) || now <= 0) {
     return { candles: [], rejected: Array.isArray(rows) ? rows.length : 0 };
   }
   const candles: ValidatedFuturesCandle[] = [];
