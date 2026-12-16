@@ -74,3 +74,55 @@ test('blocks open-order pagination when order IDs are not descending', async () 
     globalThis.fetch = originalFetch;
   }
 });
+
+function trade(id: string, orderId = 'other-order', qty = '1') {
+  return { id, orderId, qty, symbol: 'BTC-SWAP-USDT', price: '50000', commission: '0', commissionAsset: 'USDT', realizedPnl: '0' };
+}
+
+test('paginates Toobit fills across pages and multiplies contract quantity exactly', async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedCursors: string[] = [];
+  const firstPage = Array.from({ length: 1000 }, (_, i) => trade(String(2000 - i)));
+  const secondPage = [trade('1000'), trade('999', 'target-order', '123456789.12345678')];
+  try {
+    (globalThis as any).fetch = async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/exchangeInfo') {
+        return jsonResponse({ contracts: [{ symbol: 'BTC-SWAP-USDT', contractMultiplier: '0.000001' }] });
+      }
+      requestedCursors.push(url.searchParams.get('fromId') || '');
+      return jsonResponse(requestedCursors.length === 1 ? firstPage : secondPage);
+    };
+    const result = await adapter.getOrderTrades(credentials, 'BTCUSDT', 'target-order');
+    assert.equal(result.complete, true);
+    assert.deepEqual(requestedCursors, ['', '1001']);
+    assert.equal(result.rows.length, 1);
+    assert.equal(result.rows[0].qty, '123.45678912345678');
+    assert.equal(result.rows[0].contractQty, '123456789.12345678');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('blocks Toobit fill pagination when the next page is not below the prior cursor', async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedCursors: string[] = [];
+  const firstPage = Array.from({ length: 1000 }, (_, i) => trade(String(2000 - i)));
+  const secondPage = [trade('1002'), trade('1000', 'target-order', '1')];
+  try {
+    (globalThis as any).fetch = async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/api/v1/exchangeInfo') {
+        return jsonResponse({ contracts: [{ symbol: 'BTC-SWAP-USDT', contractMultiplier: '0.001' }] });
+      }
+      requestedCursors.push(url.searchParams.get('fromId') || '');
+      return jsonResponse(requestedCursors.length === 1 ? firstPage : secondPage);
+    };
+    const result = await adapter.getOrderTrades(credentials, 'BTCUSDT', 'target-order');
+    assert.equal(result.complete, false);
+    assert.ok(result.blockers.some((item: string) => item.includes('strictly below the prior-page cursor')));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
