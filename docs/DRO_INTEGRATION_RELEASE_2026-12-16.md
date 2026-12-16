@@ -22,3 +22,7 @@
 ## Deployment
 
 The Render production service remains on `feature/dro-chat-workspace`. This staging integration does not itself deploy to the live website.
+
+## Toobit adapter reconciliation
+
+The integrated staging tree uses the full contract-aware Toobit adapter from the hardening branch. Toobit remains read-only: both order submission and cancellation are disabled at the adapter boundary. The staging compatibility tests were aligned with the full adapter contract after the first combined test run exposed an older adapter overwrite.
