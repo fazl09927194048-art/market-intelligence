@@ -19,3 +19,33 @@ export async function setTradingRisk(userId:string,patch:any){
  );
  return r.rows[0];
 }
+
+
+export class ReconciliationLockUnavailableError extends Error {
+ constructor(){super('Reconciliation is already running for this exchange. Retry shortly.');this.name='ReconciliationLockUnavailableError';}
+}
+
+/**
+ * Holds a PostgreSQL session advisory lock across the complete reconciliation
+ * workflow. The dedicated client is retained until the callback finishes;
+ * ordinary queries may continue using the pool, while competing workers
+ * attempting this same lock are rejected.
+ */
+export async function withExchangeReconciliationLock<T>(userId:string,exchangeId:string,work:()=>Promise<T>):Promise<T>{
+ const client=await db().connect();
+ const lockNamespace='dro:trade-reconciliation:'+exchangeId;
+ let acquired=false;
+ let destroyClient=false;
+ try{
+  const result=await client.query('SELECT pg_try_advisory_lock(hashtext($1),hashtext($2)) AS locked',[userId,lockNamespace]);
+  acquired=Boolean(result.rows[0]?.locked);
+  if(!acquired) throw new ReconciliationLockUnavailableError();
+  return await work();
+ }finally{
+  if(acquired){
+   try{await client.query('SELECT pg_advisory_unlock(hashtext($1),hashtext($2))',[userId,lockNamespace]);}
+   catch{destroyClient=true;}
+  }
+  client.release(destroyClient);
+ }
+}
