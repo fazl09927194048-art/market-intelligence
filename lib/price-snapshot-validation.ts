@@ -16,7 +16,7 @@ function finite(value: unknown): number | null {
 }
 
 /** Reject partial or malformed ticker batches rather than caching incomplete market state. */
-export function normalizeBinanceTickerRows(rows: unknown, requestedSymbols: string[]): Record<string, NormalizedPriceRow> | null {
+export function normalizeBinanceTickerRows(rows: unknown, requestedSymbols: string[], now = Date.now()): Record<string, NormalizedPriceRow> | null {
   if (!Array.isArray(rows) || requestedSymbols.length === 0) return null;
   const requested = new Set(requestedSymbols);
   const result: Record<string, NormalizedPriceRow> = {};
@@ -31,7 +31,7 @@ export function normalizeBinanceTickerRows(rows: unknown, requestedSymbols: stri
         high24h === null || low24h === null || high24h <= 0 || low24h <= 0 || high24h < low24h ||
         bid === null || ask === null || bid <= 0 || ask < bid ||
         trades === null || !Number.isSafeInteger(trades) || trades < 0 ||
-        exchangeTime === null || !Number.isSafeInteger(exchangeTime) || exchangeTime <= 0) return null;
+        exchangeTime === null || !Number.isSafeInteger(exchangeTime) || exchangeTime <= 0 || !Number.isFinite(now) || exchangeTime > now + 30_000 || now - exchangeTime > 120_000) return null;
     result[row.symbol] = { symbol: row.symbol, price, change24h, volume24h, high24h, low24h, bid, ask, trades, exchangeTime, source: 'Binance' };
   }
   return requestedSymbols.every(symbol => Boolean(result[symbol])) ? result : null;
