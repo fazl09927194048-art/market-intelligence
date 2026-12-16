@@ -76,6 +76,26 @@ export function normalizeToobitSymbol(input: unknown) {
   const symbol = String(input || '').trim().toUpperCase();
   return symbol.replace(/-SWAP-/g, '');
 }
+
+function multiplyDecimalStrings(left: unknown, right: unknown): string {
+  const parse = (value: unknown) => {
+    const text = String(value ?? '').trim();
+    if (!/^\\d+(?:\\.\\d+)?$/.test(text)) {
+      throw new Error('Toobit fill quantity or contract multiplier is not a plain decimal; reconciliation is blocked.');
+    }
+    const [whole, fraction = ''] = text.split('.');
+    return { digits: BigInt(whole + fraction), scale: fraction.length };
+  };
+  const a = parse(left);
+  const b = parse(right);
+  const product = a.digits * b.digits;
+  const scale = a.scale + b.scale;
+  if (scale === 0) return product.toString();
+  const padded = product.toString().padStart(scale + 1, '0');
+  const whole = padded.slice(0, -scale);
+  const fraction = padded.slice(-scale).replace(/0+$/, '');
+  return fraction ? whole + '.' + fraction : whole;
+}
 function normalizeOrder(row: any) {
   const multiplier = Number(row?.contractMultiplier);
   const originalContracts = Number(row?.origQty ?? row?.quantity);
@@ -406,9 +426,10 @@ const adapter: ExchangeAdapter = {
     const marketData = dataOf(marketResponse);
     const contractRow = (Array.isArray(marketData?.contracts) ? marketData.contracts : [])
       .find((item: any) => String(item?.symbol || '').toUpperCase() === contract);
-    const multiplier = Number(contractRow?.contractMultiplier);
-    if (!Number.isFinite(multiplier) || multiplier <= 0) {
-      throw new Error('Toobit contract multiplier is unavailable; fill quantities cannot be normalized safely.');
+    const multiplierText = String(contractRow?.contractMultiplier ?? '').trim();
+    const multiplier = Number(multiplierText);
+    if (!Number.isFinite(multiplier) || multiplier <= 0 || !/^\\d+(?:\\.\\d+)?$/.test(multiplierText)) {
+      throw new Error('Toobit contract multiplier is unavailable or malformed; fill quantities cannot be normalized safely.');
     }
     const rows: any[] = [];
     const seen = new Set<string>();
@@ -430,27 +451,53 @@ const adapter: ExchangeAdapter = {
       let minId: bigint | null = null;
       for (const raw of batch) {
         const idText = String(raw?.id ?? '').trim();
-        if (!/^\d+$/.test(idText)) { blockers.push('Toobit trade row has a missing or invalid 64-bit trade id.'); continue; }
+        if (!/^\\d+$/.test(idText)) { blockers.push('Toobit trade row has a missing or invalid 64-bit trade id.'); continue; }
         const id = BigInt(idText);
+        if (id > 9223372036854775807n) { blockers.push('Toobit trade ID exceeds the supported signed 64-bit range.'); continue; }
+        if (cursor !== undefined && id >= BigInt(cursor)) {
+          blockers.push('Toobit trade IDs did not move strictly below the prior-page cursor; pagination completeness is unverified.');
+          continue;
+        }
         if (seen.has(idText)) { blockers.push('Toobit fill pagination returned a duplicate trade id.'); continue; }
         if (previous !== null && id >= previous) blockers.push('Toobit trade IDs are not strictly descending within a page.');
         previous = id;
         if (minId === null || id < minId) minId = id;
         seen.add(idText);
         if (String(raw?.orderId ?? '') === String(orderId)) {
-          rows.push({ ...raw, id: idText, orderId: String(raw.orderId), contractQty: raw.qty, qty: String(Number(raw.qty) * multiplier), contractMultiplier: multiplier, quantityUnit: 'BASE_ASSET', commission: raw.commission, commissionAsset: raw.commissionAsset, realizedPnl: raw.realizedPnl });
+          let normalizedQty: string;
+          try {
+            normalizedQty = multiplyDecimalStrings(raw?.qty, multiplierText);
+          } catch (error) {
+            blockers.push(error instanceof Error ? error.message : 'Toobit fill quantity is invalid.');
+            continue;
+          }
+          rows.push({
+            ...raw,
+            id: idText,
+            orderId: String(raw.orderId),
+            contractQty: String(raw.qty),
+            qty: normalizedQty,
+            contractMultiplier: multiplier,
+            quantityUnit: 'BASE_ASSET',
+            commission: raw.commission,
+            commissionAsset: raw.commissionAsset,
+            realizedPnl: raw.realizedPnl,
+          });
         }
       }
       if (blockers.length) break;
       if (batch.length < pageLimit) { complete = true; break; }
       if (minId === null) { blockers.push('Toobit fill page did not provide a usable pagination cursor.'); break; }
       const nextCursor = minId.toString();
-      if (nextCursor === cursor) { blockers.push('Toobit fill pagination cursor did not advance.'); break; }
+      if (cursor !== undefined && BigInt(nextCursor) >= BigInt(cursor)) {
+        blockers.push('Toobit fill pagination cursor did not move strictly backward.');
+        break;
+      }
       cursor = nextCursor;
     }
     if (!complete && blockers.length === 0) blockers.push('Toobit fill history reached the 20-page safety cap; completeness is unverified.');
     return { rows, complete, blockers, pagesScanned, source: 'TOOBIT_V2_USER_TRADES' };
-  },
+  }
 };
 
 export default adapter;
