@@ -1,3 +1,4 @@
+import { assessFuturesCandleFreshness } from './futures-candle-freshness';
 import { getIndependentVenueSnapshots } from './independent-venue-data';
 export type Candle = {
   openTime: number;
@@ -235,9 +236,16 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
     }),
   ]);
 
+  const futuresFreshness = assessFuturesCandleFreshness(futuresCandles, interval, Date.now());
+  const usableFuturesCandles = futuresFreshness.fresh ? futuresCandles : [];
+  if (!futuresFreshness.fresh) {
+    sourceHealth['Binance Futures OHLCV'] = futuresCandles.length ? 'degraded' : 'down';
+    warnings.push(futuresFreshness.reason || 'Futures candle feed is not fresh; stale candles were excluded from analysis.');
+  }
+
   const primaryMicrostructure = selectPrimaryMicrostructure({
     spot: { price: spotPrice, candles: spotCandles, orderBook, trades },
-    futures: { price: futuresPrice, candles: futuresCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
+    futures: { price: futuresPrice, candles: usableFuturesCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
   });
   const activeOrderBook = primaryMicrostructure.orderBook;
   const activeTrades = primaryMicrostructure.trades;
@@ -256,7 +264,7 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
     symbol,
     independentVenues,
     spot: { price: spotPrice, candles: spotCandles, orderBook, trades },
-    futures: { price: futuresPrice, candles: futuresCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
+    futures: { price: futuresPrice, candles: usableFuturesCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
     microstructure: { spreadPct, orderBookImbalance, buyNotional, sellNotional, deltaNotional: buyNotional - sellNotional, tradeCount: activeTrades.length, liquidationBuyNotional, liquidationSellNotional, liquidationNetNotional: liquidationBuyNotional - liquidationSellNotional },
     derivatives: { basisPct: derivativesBasis },
     sourceHealth,
