@@ -256,7 +256,12 @@ export async function executeCloseCommand(userId:string,tradeId:string,intent:Tr
   try{
    const lookup=await db().query("SELECT exchange_id FROM trades WHERE id=$1 AND user_id=$2 LIMIT 1",[tradeId,userId]);
    const exchangeId=String(lookup.rows[0]?.exchange_id||'');
-   if(exchangeId) await reconcileOrderLifecycle(userId,exchangeId,String(result.intent?.symbol||''));
+   if(exchangeId){
+    const sync=await reconcileOrderLifecycle(userId,exchangeId,String(result.intent?.symbol||''));
+    if(sync.errors.length)return {...result,reconciliationRequired:true,reconciliation:sync,message:'The exchange order could not be fully reconciled. Do not submit a duplicate close command.'};
+    if(result.reconciliationRequired)return {...result,reconciliationRequired:false,reconciliation:sync,message:'The reserved client order id was found and synchronized with the exchange. Do not retry while the order remains open.'};
+    return {...result,reconciliation:sync};
+   }
   }catch(error){
    return {...result,reconciliationRequired:true,reconciliationError:error instanceof Error?error.message:'Post-close reconciliation failed',message:'The exchange close was submitted, but reconciliation needs retry. Do not submit a duplicate close command.'};
   }
