@@ -3,9 +3,8 @@ import {isSameOriginRequest} from '@/lib/origin-guard';
 import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
-import {getExchange,getTradingRisk,audit,listExchanges} from '@/lib/exchange/db';
+import {getExchange,getTradingRisk,audit,listExchanges,ensureExchangeSchema,db,withExchangeReconciliationLock,ReconciliationLockUnavailableError} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
-import {ensureExchangeSchema,db,withExchangeReconciliationLock} from '@/lib/exchange/db';
 import {createTradeForOrder,runExchangeReconciliation} from '@/lib/trade-lifecycle';
 
 export const dynamic='force-dynamic';
@@ -169,6 +168,9 @@ export async function POST(req:NextRequest){
   }
   return response;
  }catch(error){
+  if(error instanceof ReconciliationLockUnavailableError){
+   return NextResponse.json({ok:false,error:'RECONCILIATION_IN_PROGRESS',message:'Another exchange reconciliation or close operation is already running. Retry shortly.'},{status:409,headers:{'Cache-Control':'no-store','Retry-After':'3'}});
+  }
   return NextResponse.json({ok:false,error:error instanceof Error?error.message:'Close position failed'},{status:502,headers:{'Cache-Control':'no-store'}});
  }
 }
