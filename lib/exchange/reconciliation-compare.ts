@@ -58,9 +58,14 @@ export function compareFuturesPositions(localTrades:LocalTrade[],remotePositions
   const status=String(order.status||'NEW').toUpperCase();
   if(!['NEW','PENDING_NEW','ACKNOWLEDGED'].includes(status))return false;
   if(!truthy(order.closePosition)){
-   const orderQty=Number(order.origQty??order.quantity);
+   // Toobit algo protection reports origQty in contracts and the adapter
+   // supplies baseQuantity after applying the verified contract multiplier.
+   const orderQty=Number(order.baseQuantity??order.origQty??order.quantity);
    const remaining=Math.max(0,n(trade.remaining_quantity)||Math.max(0,n(trade.filled_quantity)-n(trade.closed_quantity)));
-   if(!Number.isFinite(orderQty)||orderQty+1e-12<remaining)return false;
+   const quantityTolerance=Math.max(1e-10,remaining*1e-8);
+   // Protection must cover exactly the remaining exposure; accepting an
+   // oversized order can conceal a stale/incorrect protection configuration.
+   if(!Number.isFinite(orderQty)||Math.abs(orderQty-remaining)>quantityTolerance)return false;
   }
   return true;
  };

@@ -122,3 +122,26 @@ test('does not call a partially filled protective order fully active protection'
  ]);
  assert.deepEqual(report.protection.issues[0].missing,['STOP']);
 });
+
+
+test('requires protection quantity to match the remaining position exactly',()=>{
+ const baseTrade={id:'p',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:0.5,filled_quantity:1,closed_quantity:0.5,original_quantity:1,protection_status:'PROTECTED',stop_order_id:'s',take_profit_order_id:'t'};
+ const position=[{symbol:'BTCUSDT',positionAmt:'0.5',positionSide:'BOTH'}];
+ const make=(qty:number)=>[
+  {symbol:'BTCUSDT',orderId:'s',type:'STOP_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true,origQty:String(qty)},
+  {symbol:'BTCUSDT',orderId:'t',type:'TAKE_PROFIT_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true,origQty:String(qty)}
+ ];
+ assert.equal(compareFuturesPositions([baseTrade],position,make(0.5)).protection.issues.length,0);
+ assert.deepEqual(compareFuturesPositions([baseTrade],position,make(0.6)).protection.issues[0].missing,['STOP','TAKE_PROFIT']);
+ assert.deepEqual(compareFuturesPositions([baseTrade],position,make(0.4)).protection.issues[0].missing,['STOP','TAKE_PROFIT']);
+});
+
+test('uses normalized base quantity rather than Toobit contract count for protection coverage',()=>{
+ const trade={id:'toobit',symbol:'BTCUSDT',side:'BUY',state:'PROTECTED',remaining_quantity:0.25,filled_quantity:0.25,closed_quantity:0,original_quantity:0.25,protection_status:'PROTECTED',stop_order_id:'s',take_profit_order_id:'t'};
+ const position=[{symbol:'BTCUSDT',positionAmt:'0.25',positionSide:'BOTH'}];
+ const orders=[
+  {symbol:'BTCUSDT',orderId:'s',type:'STOP_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true,origQty:'25',baseQuantity:0.25,quantityUnit:'CONTRACTS'},
+  {symbol:'BTCUSDT',orderId:'t',type:'TAKE_PROFIT_MARKET',side:'SELL',positionSide:'BOTH',status:'NEW',reduceOnly:true,origQty:'25',baseQuantity:0.25,quantityUnit:'CONTRACTS'}
+ ];
+ assert.equal(compareFuturesPositions([trade],position,orders).protection.issues.length,0);
+});
