@@ -4,18 +4,14 @@ import {deleteExchange,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {evaluateTestnetPreflight} from '@/lib/exchange/testnet-preflight';
 import {consumeRateLimit} from '@/lib/request-guard';
+import {isSameOriginRequest} from '@/lib/origin-guard';
 
 export const dynamic='force-dynamic';
 
 function noStore(body:unknown,status=200){
  return NextResponse.json(body,{status,headers:{'Cache-Control':'no-store','Pragma':'no-cache'}});
 }
-function sameOrigin(req:NextRequest){
- const origin=req.headers.get('origin');
- if(!origin)return true;
- try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}
- catch{return false;}
-}
+
 function safeExchangeError(error:unknown,credentials?:{apiKey?:string;apiSecret?:string}){
  let message=typeof error==='string'?error:error instanceof Error?error.message:'Exchange request failed safely.';
  for(const secret of [credentials?.apiKey,credentials?.apiSecret])if(secret)message=message.split(secret).join('[REDACTED]');
@@ -32,7 +28,7 @@ async function boundedProbe<T>(name:string,fn:()=>Promise<T>,summarize:(value:T)
 }
 
 export async function DELETE(req:NextRequest,{params}:{params:Promise<{id:string}>}){
- if(!sameOrigin(req))return noStore({ok:false,error:'Cross-origin exchange changes are blocked.'},403);
+ if(!isSameOriginRequest(req))return noStore({ok:false,error:'Cross-origin exchange changes are blocked.'},403);
  const rate=consumeRateLimit(req,'exchange-delete',5);
  if(!rate.allowed)return noStore({ok:false,error:'RATE_LIMITED',retryAfter:rate.retryAfter},429);
  const id=(await params).id;
