@@ -25,6 +25,23 @@ const finite = (value: unknown): number | null => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
+
+/** Returns false for missing intervals; indicators must not bridge silent candle gaps. */
+export function hasContiguousFuturesCandles(candles: Array<{ time: number }>, interval: string): boolean {
+  if (!Array.isArray(candles) || candles.length < 2) return Array.isArray(candles);
+  if (!(INTERVAL_MS[interval] || interval === '1M')) return false;
+  for (let i = 1; i < candles.length; i++) {
+    const previous = candles[i - 1]?.time;
+    const current = candles[i]?.time;
+    if (!Number.isSafeInteger(previous) || !Number.isSafeInteger(current)) return false;
+    const expected = interval === '1M'
+      ? Date.UTC(new Date(previous).getUTCFullYear(), new Date(previous).getUTCMonth() + 1, 1)
+      : previous + INTERVAL_MS[interval];
+    if (current !== expected) return false;
+  }
+  return true;
+}
+
 /** Validates Binance USD-M Futures kline rows before exposing them to analysis clients. */
 export function validateFuturesKlineRows(rows: unknown, interval: string, now = Date.now()): {
   candles: ValidatedFuturesCandle[]; rejected: number;
