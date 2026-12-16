@@ -1,4 +1,5 @@
-import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
+import {db,ensureExchangeSchema,getExchange,audit,withExchangeReconciliationLock} from '@/lib/exchange/db';
+import {evaluateTradeExits} from '@/lib/trade-exit-engine';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {convertFillsToQuoteFees,splitTradingSymbol,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation,calculateIncrementalFeeDelta,hasMaterialFeeAdjustment} from '@/lib/trade-fees';
 import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity,protectionStateAfterPartialClose,isActiveProtectionStatus} from '@/lib/exchange/lifecycle-state';
@@ -26,7 +27,7 @@ async function cancelProtectionOrderSet(exchangeName:string,credentials:any,symb
  return {confirmed:remaining.length===0,remaining};
 }
 
-export async function reconcileOrderLifecycle(userId:string,exchangeId:string,symbol?:string):Promise<LifecycleSync>{
+async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,symbol?:string):Promise<LifecycleSync>{
  await ensureExchangeSchema();
  const x=await getExchange(userId,exchangeId);
  const params:any[]=[userId,exchangeId];
@@ -266,6 +267,22 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
  const readyToFinalize=await db().query("SELECT t.id FROM trades t WHERE t.user_id=$1 AND t.exchange_id=$2 AND t.parent_trade_id IS NULL AND t.state='CLOSED' AND (UPPER(t.execution_mode)='PAPER' OR t.fees_complete=true) AND NOT EXISTS (SELECT 1 FROM trade_outcomes o WHERE o.trade_id=t.id) ORDER BY t.closed_at ASC LIMIT 100",[userId,exchangeId]);
  for(const row of readyToFinalize.rows){try{await finalizeTradeOutcome(userId,String(row.id));}catch(e){errors.push('outcome-finalization:'+String(row.id)+':'+(e instanceof Error?e.message:'failed'));}}
  return{checked:rows.rows.length,updated,events,open,terminal,errors,checkedAt:new Date().toISOString()};
+}
+
+
+/** Public single-phase entry point: every caller acquires the shared exchange lock. */
+export async function reconcileOrderLifecycle(userId:string,exchangeId:string,symbol?:string):Promise<LifecycleSync>{
+ return withExchangeReconciliationLock(userId,exchangeId,()=>reconcileOrderLifecycleUnlocked(userId,exchangeId,symbol));
+}
+
+/** Holds one lock across lifecycle sync, valuation and advisory exit evaluation. */
+export async function runExchangeReconciliation(userId:string,exchangeId:string,symbol?:string){
+ return withExchangeReconciliationLock(userId,exchangeId,async()=>{
+  const lifecycle=await reconcileOrderLifecycleUnlocked(userId,exchangeId,symbol);
+  const valuation=await syncActiveTradeValuations(userId,exchangeId,symbol);
+  const exits=await evaluateTradeExits(userId,exchangeId,symbol);
+  return {lifecycle,valuation,exits};
+ });
 }
 
 export async function finalizeTradeOutcome(userId:string,tradeId:string){
