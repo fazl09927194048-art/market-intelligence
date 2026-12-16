@@ -16,6 +16,10 @@ export async function setTradingRisk(userId:string,patch:any){await ensureExchan
 export {ReconciliationLockUnavailableError} from './reconciliation-lock';
 
 /** Serializes reconciliation work by user and exchange without holding a pooled session unlocked. */
+export async function withUserTradingControlLock<T>(userId:string,work:()=>Promise<T>):Promise<T>{
+ return withSessionAdvisoryLock(()=>reconciliationLockPool().connect(),userId,'dro:user-trading-control',work);
+}
+
 export async function withExchangeReconciliationLock<T>(userId:string,exchangeId:string,work:()=>Promise<T>):Promise<T>{
  return withSessionAdvisoryLock(()=>reconciliationLockPool().connect(),userId,'dro:trade-reconciliation:'+exchangeId,work);
 }
