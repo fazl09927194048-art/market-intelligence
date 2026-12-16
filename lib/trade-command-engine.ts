@@ -232,7 +232,7 @@ async function executeCloseCommandUnlocked(userId:string,tradeId:string,intent:T
  }
  if(['REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH'].includes(status)){
   await db().query("UPDATE orders SET exchange_order_id=$1,status=$2,raw=$3,updated_at=now() WHERE id=$4",[remoteId,status,result,reservation.rows[0].id]);
-  await db().query("UPDATE trades SET state=$1,updated_at=now() WHERE id=$2",[status==='CANCELLED'?'CANCELED':status,closeTradeId]);
+  await db().query("UPDATE trades SET state=$1,updated_at=now() WHERE id=$2",[status==='CANCELLED'?'CANCELED':status==='EXPIRED_IN_MATCH'?'EXPIRED':status,closeTradeId]);
   await db().query("UPDATE trade_commands SET status='REJECTED',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='SUBMITTING' AND intent=$3",[tradeId,userId,intent]);
   await audit({userId,action:intent,exchange:x.record.name,symbol:trade.symbol,orderId:remoteId||clientOrderId,source:'DRO_COMMAND',result:'Exchange rejected close order',status});
   throw new Error('Exchange rejected the close order ('+status+').');
