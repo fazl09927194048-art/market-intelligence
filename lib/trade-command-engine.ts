@@ -215,8 +215,8 @@ async function executeCloseCommandUnlocked(userId:string,tradeId:string,intent:T
  }catch(error){
   const message=error instanceof Error?error.message:'Exchange submission outcome is unknown.';
   await db().query("UPDATE orders SET status='SUBMISSION_UNKNOWN',raw=$1,updated_at=now() WHERE id=$2",[{submission:'unknown',clientOrderId,error:message},reservation.rows[0].id]);
-  await db().query("UPDATE trades SET state='RECONCILIATION_REQUIRED',updated_at=now() WHERE id=$1",[closeTradeId]);
-  await db().query("UPDATE trade_commands SET status='SUBMISSION_UNKNOWN',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND idempotency_key IN (SELECT idempotency_key FROM trade_commands WHERE trade_id=$1 AND user_id=$2 ORDER BY created_at DESC LIMIT 1)",[tradeId,userId]);
+  await db().query("UPDATE trades SET state='SUBMITTING',updated_at=now() WHERE id=$1",[closeTradeId]);
+  await db().query("UPDATE trade_commands SET status='SUBMISSION_UNKNOWN',updated_at=now() WHERE trade_id=$1 AND user_id=$2 AND status='SUBMITTING' AND intent=$3",[tradeId,userId,intent]);
   await db().query("INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)",[reservation.rows[0].id,'SUBMITTING','SUBMISSION_UNKNOWN','COMMAND_CLOSE_OUTCOME_UNKNOWN',{error:message}]);
   return {mode,action:intent,intent:intentData,tradeId,closeTradeId,clientOrderId,reconciliationRequired:true,message:'Exchange submission outcome is unknown. The reserved client order id is retained; reconcile before retrying.'};
  }
