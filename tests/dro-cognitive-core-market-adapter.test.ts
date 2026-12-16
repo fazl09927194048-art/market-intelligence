@@ -38,8 +38,11 @@ test('records batch receipt time separately from analysis time for latency measu
  const p=buildMarketEvidencePacket({data:d,technical:{} as any,news:[],scenarios:[],symbol:'BTCUSDT',timeframe:'1m',nowMs:now});
  const candleRecord=p.records.find(x=>x.key==='futures.ohlcv');
  const tradeRecord=p.records.find(x=>x.key==='futures.trades');
+ const volumeRecord=p.records.find(x=>x.key==='futures.volume');
  assert.equal(candleRecord?.receivedAt,new Date(now-2_500).toISOString());
  assert.equal(candleRecord?.processingDelayMs,2_500);
+ assert.equal(volumeRecord?.receivedAt,new Date(now-2_500).toISOString());
+ assert.equal(volumeRecord?.processingDelayMs,2_500);
  assert.equal(tradeRecord?.processingDelayMs,2_500);
 });
 
