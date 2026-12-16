@@ -8,6 +8,7 @@ import {runIntelligenceCycle} from '@/lib/intelligence-loop';
 import {createTradeForOrder} from '@/lib/trade-lifecycle';
 import {calculateDynamicRisk} from '@/lib/dynamic-risk-engine';
 import {validateOrderQuantityInput} from '@/lib/exchange/order-input-validation';
+import {getAutonomousExecutionBlocker} from '@/lib/exchange/account-capability-guards';
 export const dynamic='force-dynamic';
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
 async function postOrderUnlocked(req:NextRequest){
@@ -51,6 +52,8 @@ async function postOrderUnlocked(req:NextRequest){
   if(!['PAPER','CONFIRM','AUTONOMOUS'].includes(mode)) return NextResponse.json({ok:false,error:'Invalid execution mode.'},{status:500});
   if(Array.isArray(risk.allowed_symbols)&&risk.allowed_symbols.length&&!risk.allowed_symbols.includes(symbol)) return NextResponse.json({ok:false,error:'Symbol is blocked by the active risk policy.'},{status:403});
   const x=await getExchange(userId,exchangeId);
+  const executionBlocker=mode==='AUTONOMOUS'?getAutonomousExecutionBlocker(x.credentials.accountType):null;
+  if(executionBlocker) return NextResponse.json({ok:false,code:'EXECUTION_CAPABILITY_UNAVAILABLE',error:executionBlocker},{status:409});
   try{validateOrderQuantityInput(quantity,quoteQuantity,String(x.record.account_type||''));}catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Invalid order quantity for exchange account.'},{status:400});}
   if(Array.isArray(risk.allowed_exchanges)&&risk.allowed_exchanges.length&&!risk.allowed_exchanges.includes(x.record.name)) return NextResponse.json({ok:false,error:'Exchange is blocked by the active risk policy.'},{status:403});
   let effectivePrice=price;
