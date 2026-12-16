@@ -5,14 +5,14 @@ import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
 import {getExchange,getTradingRisk,audit,listExchanges} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
-import {ensureExchangeSchema,db} from '@/lib/exchange/db';
-import {createTradeForOrder,reconcileOrderLifecycle} from '@/lib/trade-lifecycle';
+import {ensureExchangeSchema,db,withExchangeReconciliationLock} from '@/lib/exchange/db';
+import {createTradeForOrder,runExchangeReconciliation} from '@/lib/trade-lifecycle';
 
 export const dynamic='force-dynamic';
 
 function n(v:unknown){const x=Number(v);return Number.isFinite(x)?x:0}
 
-export async function POST(req:NextRequest){
+async function postCloseUnlocked(req:NextRequest){
  let reservedCommandId:string|undefined;
  try{
   if(!isSameOriginRequest(req)) return NextResponse.json({ok:false,error:'Cross-origin trading requests are blocked.'},{status:403});
@@ -126,11 +126,49 @@ export async function POST(req:NextRequest){
   await db().query("INSERT INTO trade_events(trade_id,previous_state,new_state,event,actor,reason,raw) VALUES($1,$2,$3,$4,$5,$6,$7)",[tradeId,'CREATED','CLOSING','CLOSE_SUBMITTED','DRO_TOOL',intent.reason,result]);
   await db().query("UPDATE trade_commands SET status='SUBMITTED',payload=$1,updated_at=now() WHERE id=$2",[{...intent,exchangeOrderId:String(result.orderId||''),clientOrderId,status},reservedCommandId]);
   let verification:any=null;
-  try{verification=await exchangeManager.status(x.record.name,x.credentials,symbol,String(result.orderId||''),clientOrderId);await reconcileOrderLifecycle(userId,exchangeId,symbol);}catch{}
+  try{verification=await exchangeManager.status(x.record.name,x.credentials,symbol,String(result.orderId||''),clientOrderId);}catch{}
   await audit({userId,action:'CLOSE_POSITION',exchange:x.record.name,symbol,orderId:String(result.orderId||clientOrderId),source:'DRO_TOOL',result:'Position close submitted; verification attempted',status:status});
   return NextResponse.json({ok:true,mode:'AUTONOMOUS',action:'CLOSE_POSITION',symbol,side:orderSide,quantity,tradeId,order:result,verification,reason:intent.reason});
  }catch(e){
   if(reservedCommandId){try{await db().query("UPDATE trade_commands SET status='RECONCILIATION_REQUIRED',updated_at=now() WHERE id=$1 AND status='SUBMITTING'",[reservedCommandId]);}catch{}}
   return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Close position failed',reconciliationRequired:Boolean(reservedCommandId)},{status:502});
+ }
+}
+
+/**
+ * Serialize close-position reads, exchange submission and ledger writes with
+ * reconciliation for the same user/exchange. Reconciliation itself runs only
+ * after the lock is released to avoid nested advisory-lock acquisition.
+ */
+export async function POST(req:NextRequest){
+ try{
+  const userId=await getSessionUserId();
+  const parsed=await readBoundedJsonBody<Record<string,unknown>>(req.clone(),16_384);
+  if(!parsed.ok) return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
+  let exchangeId=String(parsed.value.exchangeId||'');
+  if(!exchangeId){
+   const xs=await listExchanges(userId);
+   if(xs.length===1) exchangeId=String(xs[0].id);
+  }
+  if(!exchangeId) return postCloseUnlocked(req);
+  const response=await withExchangeReconciliationLock(userId,exchangeId,()=>postCloseUnlocked(req));
+  if(response.ok){
+   const payload=await response.clone().json().catch(()=>null);
+   if(payload?.ok===true && payload?.mode==='AUTONOMOUS'){
+    try{
+     await runExchangeReconciliation(userId,exchangeId,String(payload.symbol||parsed.value.symbol||''));
+    }catch(error){
+     return NextResponse.json({
+      ...payload,
+      reconciliationRequired:true,
+      reconciliationError:error instanceof Error?error.message:'Post-close reconciliation failed',
+      message:'The exchange close request was accepted, but ledger reconciliation needs retry. Do not submit a duplicate close request.'
+     },{status:202,headers:{'Cache-Control':'no-store','Retry-After':'3'}});
+    }
+   }
+  }
+  return response;
+ }catch(error){
+  return NextResponse.json({ok:false,error:error instanceof Error?error.message:'Close position failed'},{status:502,headers:{'Cache-Control':'no-store'}});
  }
 }
