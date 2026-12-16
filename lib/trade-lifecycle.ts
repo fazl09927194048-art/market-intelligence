@@ -2,6 +2,7 @@ import {db,ensureExchangeSchema,getExchange,audit} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {convertFillsToQuoteFees,splitTradingSymbol,calculateUnallocatedEntryFees,calculateTargetEntryFeeAllocation} from '@/lib/trade-fees';
 import {normalizeRemoteStatus,lifecycleState,validTransition,remainingPositionQuantity} from '@/lib/exchange/lifecycle-state';
+import {aggregateExecutionFills,matchesExecutionFillTotals} from '@/lib/exchange/fill-accounting';
 
 const TERMINAL=new Set(['FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH']);
 export type LifecycleSync={checked:number;updated:number;events:number;open:number;terminal:number;errors:string[];checkedAt:string};
@@ -42,6 +43,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    const remoteStatus=normalizeRemoteStatus(remote?.status||remote?.orderStatus,row.status);
    let feeAccounting:any={complete:false,quoteFees:0,unresolvedAssets:['FILLS_NOT_CHECKED']};
    let fills:any[]=[];
+   let executionVerified=false;
    if(row.exchange_order_id){
     try{
      const fillResponse=await exchangeManager.fills(x.record.name,x.credentials,row.symbol,String(row.exchange_order_id));
@@ -49,6 +51,12 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
      const rawFills=Array.isArray(fillResponse)?fillResponse:Array.isArray(fillEnvelope?.rows)?fillEnvelope.rows:[];
      const paginationComplete=Array.isArray(fillResponse)?rawFills.length<1000:fillEnvelope?.complete===true;
      fills=rawFills.filter((fill:any)=>String(fill?.orderId||row.exchange_order_id)===String(row.exchange_order_id));
+     const executionFills=aggregateExecutionFills({rows:fills,complete:paginationComplete,blockers:fillEnvelope?.blockers});
+     const reportedExecuted=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??0;
+     const reportedAverage=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
+     executionVerified=reportedExecuted<=0
+      ? executionFills.complete===false && fills.length===0
+      : matchesExecutionFillTotals(executionFills,reportedExecuted,reportedAverage??null);
      const pair=splitTradingSymbol(row.symbol);
      const thirdAssetPrices:Record<string,number>={};
      if(pair){
@@ -69,15 +77,21 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    const priorRaw=row.order_raw&&typeof row.order_raw==='object'?row.order_raw:{};
    const priorFeeTotal=num((priorRaw as any).feeQuoteTotal)??0;
    const reportedFeeQuoteTotal=Number(feeAccounting.quoteFees||0);
-   const executed=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
+   const reportedExecuted=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
    const requested=num(row.quantity)??0;
-   if(executed>0&&fills.length===0) feeAccounting={...feeAccounting,complete:false,unresolvedAssets:['FILLS_NOT_RETURNED']};
+   const reportedAverage=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
+   const hasExecution=reportedExecuted>0;
+   if(hasExecution&&!executionVerified){
+    feeAccounting={...feeAccounting,complete:false,unresolvedAssets:['FILL_EXECUTION_MISMATCH']};
+   }
+   const executed=hasExecution&&executionVerified?reportedExecuted:0;
+   const lifecycleOrderStatus=hasExecution&&!executionVerified?'RECONCILIATION_REQUIRED':remoteStatus;
    // Persist only the last confirmed complete fee total. Partial pages are diagnostic
    // data only and must not become the baseline for a later incremental fee delta.
    const feeQuoteTotal=feeAccounting.complete?reportedFeeQuoteTotal:priorFeeTotal;
    const feeDelta=feeAccounting.complete?Math.max(0,feeQuoteTotal-priorFeeTotal):0;
    const nextRaw={...(remote&&typeof remote==='object'?remote:{}),fills,feeQuoteTotal,feeAccounting};
-   const nextOrder=remoteStatus;
+   const nextOrder=lifecycleOrderStatus;
    const currentOrder=String(row.status||'UNKNOWN').toUpperCase();
    await db().query('UPDATE orders SET raw=$1,updated_at=now() WHERE id=$2',[nextRaw,row.id]);
    if(nextOrder!==currentOrder){
@@ -98,8 +112,9 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
     }
     const tradeState=String(row.trade_state||'UNKNOWN').toUpperCase();
     let nextTrade=lifecycleState(nextOrder,tradeState,executed,requested,Boolean(row.parent_trade_id));
+    if(hasExecution&&!executionVerified) nextTrade='RECONCILIATION_REQUIRED';
     if(!validTransition(tradeState,nextTrade)) nextTrade='RECONCILIATION_REQUIRED';
-    const avg=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
+    const avg=executionVerified?reportedAverage:undefined;
     const last=num(remote?.lastFillPrice??remote?.price);
     const remaining=remainingPositionQuantity(Boolean(row.parent_trade_id),requested,executed,num(row.closed_quantity)??0);
     await db().query(`UPDATE trades SET state=$1,filled_quantity=$2,remaining_quantity=$3,average_fill_price=COALESCE($4,average_fill_price),last_fill_price=COALESCE($5,last_fill_price),submitted_at=COALESCE(submitted_at,created_at),first_fill_at=CASE WHEN $2>0 AND first_fill_at IS NULL THEN now() ELSE first_fill_at END,filled_at=CASE WHEN $1='FILLED' THEN COALESCE(filled_at,now()) ELSE filled_at END,updated_at=now() WHERE id=$6`,[nextTrade,executed,remaining,avg,last,row.trade_id]);
@@ -112,7 +127,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
 
     // Close orders are linked to their parent position. Apply only the newly filled
     // quantity so repeated reconciliation cannot double-count partial closes.
-    if(row.parent_trade_id){
+    if(row.parent_trade_id&&executionVerified){
      await db().query("UPDATE trades SET fees_complete=COALESCE(entry_fees_complete,false) AND $2,updated_at=now() WHERE id=$1 AND user_id=$3",[row.parent_trade_id,Boolean(feeAccounting.complete),userId]);
      const priorFilled=num(row.filled_quantity)??0;
      const deltaFilled=Math.max(0,executed-priorFilled);
