@@ -57,3 +57,39 @@ test('PostgreSQL session lock is released after a callback failure',integrationO
   await pool.end();
  }
 });
+
+test('PostgreSQL session termination releases the lock and allows recovery',integrationOptions,async()=>{
+ if(!connectionString)return;
+ const ownerPool=new Pool({connectionString,max:2});
+ const recoveryPool=new Pool({connectionString,max:2});
+ const entered=deferred<void>();
+ const gate=deferred<void>();
+ const userId='dro-lock-terminated-user';
+ const namespace='dro:trade-reconciliation:terminated-exchange';
+ let backendPid:number|undefined;
+ try{
+  const first=withSessionAdvisoryLock(async()=>{
+   const client=await ownerPool.connect();
+   const pid=await client.query('SELECT pg_backend_pid() AS pid');
+   backendPid=Number(pid.rows[0]?.pid);
+   return client;
+  },userId,namespace,async()=>{
+   entered.resolve();
+   await gate.promise;
+   return 'terminated-session-finished';
+  });
+  await entered.promise;
+  assert.ok(backendPid);
+  const terminated=await recoveryPool.query('SELECT pg_terminate_backend($1) AS terminated',[backendPid]);
+  assert.equal(terminated.rows[0]?.terminated,true);
+  gate.resolve();
+  assert.equal(await first,'terminated-session-finished');
+  assert.equal(
+   await withSessionAdvisoryLock(()=>recoveryPool.connect(),userId,namespace,async()=>'recovered-after-termination'),
+   'recovered-after-termination',
+  );
+ }finally{
+  gate.resolve();
+  await Promise.all([ownerPool.end(),recoveryPool.end()]);
+ }
+});
