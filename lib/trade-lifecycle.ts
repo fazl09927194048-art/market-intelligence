@@ -34,7 +34,7 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
  const params:any[]=[userId,exchangeId];
  let where='o.user_id=$1 AND o.exchange_id=$2';
  if(symbol){params.push(symbol.toUpperCase());where+=' AND o.symbol=$3';}
- const rows=await db().query(`SELECT o.id,o.symbol,o.client_order_id,o.exchange_order_id,o.status,o.quantity,o.raw,t.id AS trade_id,t.state AS trade_state,t.filled_quantity,t.remaining_quantity,t.parent_trade_id FROM orders o LEFT JOIN trades t ON t.order_id=o.id WHERE ${where} ORDER BY o.created_at DESC LIMIT 100`,params);
+ const rows=await db().query(`SELECT o.id,o.symbol,o.client_order_id,o.exchange_order_id,o.status,o.quantity,o.raw,t.id AS trade_id,t.state AS trade_state,t.filled_quantity,t.remaining_quantity,t.original_quantity,t.parent_trade_id FROM orders o LEFT JOIN trades t ON t.order_id=o.id WHERE ${where} ORDER BY o.created_at DESC LIMIT 100`,params);
  let updated=0,events=0,open=0,terminal=0; const errors:string[]=[];
  for(const row of rows.rows){
   try{
@@ -51,7 +51,7 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
     await db().query("UPDATE trade_commands SET status=$1,updated_at=now() WHERE trade_id=$2 AND status='SUBMISSION_UNKNOWN' AND intent IN ('CLOSE_POSITION','PARTIAL_CLOSE')",[commandStatus,row.parent_trade_id]);
    }
    const executed=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
-   const requested=num(row.quantity)??0;
+   const requested=num(row.quantity)??num(row.original_quantity)??0;
    const nextOrder=remoteStatus;
    const currentOrder=String(row.status||'UNKNOWN').toUpperCase();
    // Refresh raw exchange fields on every pass, even when the status label is unchanged.
