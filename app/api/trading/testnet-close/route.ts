@@ -69,7 +69,14 @@ export async function POST(request: NextRequest) {
     if (quantity * referencePrice > 100) {
       return NextResponse.json({ ok: false, error: 'Testnet partial-close notional is capped at 100 USDT.' }, { status: 400 });
     }
-    const plan = buildFuturesReduceOnlyClosePlan({ symbol, positionAmount, requestedQuantity: quantity, referencePrice, market });
+    const positionSide = String(position?.positionSide || '');
+    if (positionSide !== 'BOTH') {
+      return NextResponse.json({ ok: false, error: 'Exchange position side is not explicitly verified as BOTH; no order was submitted.' }, { status: 409 });
+    }
+    const plan = buildFuturesReduceOnlyClosePlan({
+      symbol, positionAmount, requestedQuantity: quantity, referencePrice, market,
+      positionMode: 'ONE_WAY', positionSide: 'BOTH',
+    });
     if (!plan.ok || !plan.order) {
       return NextResponse.json({ ok: false, error: 'Partial-close request failed exchange position/filter validation.', blockers: plan.blockers }, { status: 409 });
     }
