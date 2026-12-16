@@ -1,13 +1,12 @@
 import { createHash } from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUserId } from '@/lib/exchange/session';
-import { getExchange, ensureExchangeSchema, db } from '@/lib/exchange/db';
+import { getExchange, ensureExchangeSchema, db, withExchangeReconciliationLock } from '@/lib/exchange/db';
 import { exchangeManager } from '@/lib/exchange/manager';
 import { buildFuturesReduceOnlyClosePlan } from '@/lib/exchange/reduce-only-close';
 import { aggregateBinanceFills, matchesBinanceOrderExecution } from '@/lib/exchange/fill-accounting';
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 import { isSameOriginRequest } from '@/lib/origin-guard';
-import { withExchangeReconciliationLock } from '@/lib/exchange/db';
 import { assessTestnetCloseProtection } from '@/lib/exchange/testnet-close-protection';
 
 export const dynamic = 'force-dynamic';
