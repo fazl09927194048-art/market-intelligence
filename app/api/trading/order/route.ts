@@ -4,7 +4,7 @@ import {isSameOriginRequest} from '@/lib/origin-guard';
 import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
-import {getExchange,ensureExchangeSchema,db,audit,getTradingRisk} from '@/lib/exchange/db';
+import {getExchange,ensureExchangeSchema,db,audit,getTradingRisk,withExchangeReconciliationLock,ReconciliationLockUnavailableError} from '@/lib/exchange/db';
 import {runIntelligenceCycle} from '@/lib/intelligence-loop';
 import {calculateDynamicRisk} from '@/lib/dynamic-risk-engine';
 import {exchangeManager} from '@/lib/exchange/manager';
@@ -13,7 +13,7 @@ import {isWithinPositionLimit,orderAddsExposure} from '@/lib/exchange/position-e
 export const dynamic='force-dynamic';
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
 function requestedSideForOrder(side:string){return side==='BUY'?'LONG':'SHORT'}
-export async function POST(req:NextRequest){
+async function postOrderUnlocked(req:NextRequest){
  try{
   if(!isSameOriginRequest(req)) return NextResponse.json({ok:false,error:'Cross-origin trading requests are blocked.'},{status:403});
   const rate=consumeRateLimit(req,'trading-order',20); if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
@@ -131,4 +131,21 @@ export async function POST(req:NextRequest){
   return NextResponse.json({ok:false,error:'AUTONOMOUS LIVE ENTRY IS TEMPORARILY BLOCKED: exchange-side stop-loss and take-profit protection must be submitted and verified before live entry can be enabled. PAPER mode remains available; CONFIRM mode creates an intent only.',droGuard:{status:'BLOCKED',reason:'PROTECTION_WORKFLOW_NOT_VERIFIED'}},{status:409});
 
  }catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Order failed'},{status:502})}
+}
+
+/** Serialize order risk checks and order/ledger writes against reconciliation. */
+export async function POST(req:NextRequest){
+ try{
+  const userId=await getSessionUserId();
+  const parsed=await readBoundedJsonBody<Record<string,unknown>>(req.clone(),16_384);
+  if(!parsed.ok) return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
+  const exchangeId=String(parsed.value.exchangeId||'').trim();
+  if(!exchangeId) return NextResponse.json({ok:false,error:'exchangeId is required.'},{status:400});
+  return await withExchangeReconciliationLock(userId,exchangeId,()=>postOrderUnlocked(req));
+ }catch(error){
+  if(error instanceof ReconciliationLockUnavailableError){
+   return NextResponse.json({ok:false,error:'RECONCILIATION_IN_PROGRESS',message:'Another exchange operation is in progress. Retry shortly.'},{status:409,headers:{'Cache-Control':'no-store','Retry-After':'3'}});
+  }
+  return NextResponse.json({ok:false,error:error instanceof Error?error.message:'Order failed'},{status:502,headers:{'Cache-Control':'no-store'}});
+ }
 }
