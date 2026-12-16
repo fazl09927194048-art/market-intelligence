@@ -201,7 +201,7 @@ export async function createTradeForOrder(input:{userId:string;exchangeId:string
 async function syncActiveTradeValuationsUnlocked(userId:string,exchangeId:string,symbol?:string){
  await ensureExchangeSchema();
  const x=await getExchange(userId,exchangeId);
- const params:any[]=[userId,exchangeId]; let where="user_id=$1 AND exchange_id=$2 AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH','FAILED','EMERGENCY_CLOSED')";
+ const params:any[]=[userId,exchangeId]; let where="user_id=$1 AND exchange_id=$2 AND parent_trade_id IS NULL AND (client_order_id IS NULL OR client_order_id NOT LIKE 'FLI_CLOSE_%') AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','EXPIRED_IN_MATCH','FAILED','EMERGENCY_CLOSED')";
  if(symbol){params.push(symbol.toUpperCase());where+=" AND symbol=$3";}
  const rows=await db().query("SELECT * FROM trades WHERE "+where+" ORDER BY created_at DESC LIMIT 100",params);
  let updated=0; const alerts:any[]=[];
