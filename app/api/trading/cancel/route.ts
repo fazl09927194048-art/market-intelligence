@@ -2,11 +2,11 @@ import {NextRequest,NextResponse} from 'next/server';
 import {isSameOriginRequest} from '@/lib/origin-guard';
 import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 import {getSessionUserId} from '@/lib/exchange/session';
-import {getExchange,audit} from '@/lib/exchange/db';
+import {getExchange,audit,withExchangeReconciliationLock,ReconciliationLockUnavailableError} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 export const dynamic='force-dynamic';
 const PROTECTION_TYPES=new Set(['STOP','STOP_MARKET','STOP_LOSS','STOP_LOSS_LIMIT','TAKE_PROFIT','TAKE_PROFIT_MARKET','TAKE_PROFIT_LIMIT','TRAILING_STOP_MARKET']);
-export async function POST(req:NextRequest){
+async function postCancelUnlocked(req:NextRequest){
  try{
   if(!isSameOriginRequest(req))return NextResponse.json({ok:false,error:'Cross-origin order cancellation is blocked.'},{status:403});
   const rate=consumeRateLimit(req,'trading-cancel',8);if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Cache-Control':'no-store','Retry-After':String(rate.retryAfter)}});
@@ -29,4 +29,22 @@ export async function POST(req:NextRequest){
   await audit({userId,action:'CANCEL_ORDER',exchange:x.record.name,symbol,orderId:orderId||clientOrderId,source:'DRO_TOOL',result:'Cancelled',status:String(result.status||'CANCELED')});
   return NextResponse.json({ok:true,order:result},{headers:{'Cache-Control':'no-store'}});
  }catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Cancel failed'},{status:502,headers:{'Cache-Control':'no-store'}})}
+}
+
+
+/** Serialize order cancellation with reconciliation and protection changes. */
+export async function POST(req:NextRequest){
+ try{
+  const userId=await getSessionUserId();
+  const parsed=await readBoundedJsonBody<Record<string,unknown>>(req.clone(),8_192);
+  if(!parsed.ok) return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
+  const exchangeId=String(parsed.value.exchangeId||'').trim();
+  if(!exchangeId||exchangeId.length>128) return NextResponse.json({ok:false,error:'Valid exchangeId is required.'},{status:400});
+  return await withExchangeReconciliationLock(userId,exchangeId,()=>postCancelUnlocked(req));
+ }catch(error){
+  if(error instanceof ReconciliationLockUnavailableError){
+   return NextResponse.json({ok:false,error:'RECONCILIATION_IN_PROGRESS',message:'Another exchange operation is in progress. Retry shortly.'},{status:409,headers:{'Cache-Control':'no-store','Retry-After':'3'}});
+  }
+  return NextResponse.json({ok:false,error:error instanceof Error?error.message:'Cancel failed'},{status:502,headers:{'Cache-Control':'no-store'}});
+ }
 }
