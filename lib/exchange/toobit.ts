@@ -159,7 +159,7 @@ async function fetchOpenAlgoOrders(c: ExchangeCredentials, symbol: string | unde
     if (batch.length > limit) { blockers.push('Toobit returned more open algo rows than requested.'); break; }
     for (const row of batch) {
       const id = String(row?.orderId ?? '').trim();
-      if (!/^\\d+$/.test(id) || BigInt(id) <= 0n || BigInt(id) > 9223372036854775807n) {
+      if (!/^\d+$/.test(id) || BigInt(id) <= 0n || BigInt(id) > 9223372036854775807n) {
         blockers.push('Toobit open algo pagination contains a missing or invalid signed 64-bit order ID.');
         continue;
       }
@@ -175,7 +175,7 @@ async function fetchOpenAlgoOrders(c: ExchangeCredentials, symbol: string | unde
     // order. Use the final row's ID as the next cursor without assuming ascending
     // or descending order; duplicate detection and bounded pages fail closed.
     const nextCursor = String(batch[batch.length - 1]?.orderId ?? '').trim();
-    if (!/^\\d+$/.test(nextCursor) || nextCursor === cursor) {
+    if (!/^\d+$/.test(nextCursor) || nextCursor === cursor) {
       blockers.push('Toobit open algo cursor is missing or did not advance.');
       break;
     }
