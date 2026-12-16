@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import {db,ensureExchangeSchema,getExchange,getTradingRisk,audit,withExchangeReconciliationLock} from '@/lib/exchange/db';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {createTradeForOrder,reconcileOrderLifecycle} from '@/lib/trade-lifecycle';
+import {assertSpotOnlyTradeCommand} from '@/lib/exchange/account-capability-guards';
 
 export type TradeIntent='CLOSE_POSITION'|'PARTIAL_CLOSE'|'MOVE_STOP_TO_BREAKEVEN'|'TIGHTEN_STOP'|'MONITOR_ONLY'|'CONDITIONAL_CLOSE'|'UNKNOWN';
 function openPositionQuantity(trade:any){
@@ -60,6 +61,7 @@ async function executeProtectionCommandUnlocked(userId:string,tradeId:string,sto
  const trade=t.rows[0]; const risk=await getTradingRisk(userId);
  if(risk.emergency_stop) throw new Error('Emergency stop is active.');
  const x=await getExchange(userId,String(trade.exchange_id));
+ assertSpotOnlyTradeCommand(x.credentials.accountType,'protection placement');
  if(String(x.record.name).toLowerCase()!=='binance') throw new Error('Protection execution currently supports Binance.');
  if(!x.record.permissions?.trading) throw new Error('Trading permission is disabled on this API key.');
  if(String(trade.side).toUpperCase()!=='BUY') throw new Error('Spot protection currently requires a long BUY position.');
@@ -120,6 +122,7 @@ async function executeStopAdjustmentCommandUnlocked(userId:string,tradeId:string
  }
  if(stop>=current&&Number.isFinite(current)) throw new Error('Stop must remain below current price.');
  const x=await getExchange(userId,String(trade.exchange_id));
+ assertSpotOnlyTradeCommand(x.credentials.accountType,'stop adjustment');
  if(String(x.record.name).toLowerCase()!=='binance'||!x.record.permissions?.trading) throw new Error('Binance trading permission is required.');
  const mode=String(risk.execution_mode||'PAPER').toUpperCase();
  if(mode==='PAPER') return {mode,simulated:true,stopPrice:stop,verified:true};
@@ -184,6 +187,7 @@ async function executeCloseCommandUnlocked(userId:string,tradeId:string,intent:T
  const pendingReservation=await db().query("SELECT o.id,o.status FROM orders o LEFT JOIN trades child ON child.order_id=o.id WHERE o.user_id=$1 AND o.exchange_id=$2 AND o.symbol=$3 AND o.side='SELL' AND o.type='MARKET' AND ((left(o.client_order_id,8)='FLI_CMD_' AND (child.parent_trade_id=$4 OR child.id IS NULL)) OR left(o.client_order_id,10)='FLI_CLOSE_') AND o.status NOT IN ('FILLED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH') LIMIT 1",[userId,trade.exchange_id,trade.symbol,tradeId]);
  if(pendingReservation.rows[0]) throw new Error('A previous close submission is still unresolved, including its reservation record. Reconcile its exchange status before retrying.');
  const x=await getExchange(userId,String(trade.exchange_id));
+ assertSpotOnlyTradeCommand(x.credentials.accountType,'position close');
  if(String(x.record.name).toLowerCase()!=='binance') throw new Error('Command execution currently supports Binance.');
  if(!x.record.permissions?.trading) throw new Error('Trading permission is disabled on this API key.');
  const base=String(trade.symbol).replace(/USDT$|USDC$|BUSD$|FDUSD$/,'');
