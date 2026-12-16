@@ -12,6 +12,14 @@ const INTERVAL_MS: Record<string, number> = {
   '12h': 43_200_000, '1d': 86_400_000, '3d': 259_200_000,
   '1w': 604_800_000, '1M': 2_592_000_000,
 };
+function intervalDurationMs(interval: string, openTime: number): number {
+  if (interval === '1M') {
+    const date = new Date(openTime);
+    return Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1) -
+      Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1);
+  }
+  return INTERVAL_MS[interval] ?? 0;
+}
 const finite = (value: unknown): number | null => {
   const parsed = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
   return Number.isFinite(parsed) ? parsed : null;
@@ -38,7 +46,7 @@ export function validateFuturesKlineRows(rows: unknown, interval: string, now = 
     const v = volume as number, qv = quoteVolume as number, count = trades as number;
     const buyBase = takerBuyBaseVolume as number, buyQuote = takerBuyQuoteVolume as number;
     if (!Number.isSafeInteger(t) || !Number.isSafeInteger(ct) || !Number.isSafeInteger(count) ||
-        t < 0 || t > now + 30_000 || ct < t || ct >= t + intervalMs + 2_000 ||
+        t < 0 || t > now + 30_000 || ct < t || ct >= t + intervalDurationMs(interval, t) + 2_000 ||
         o <= 0 || h <= 0 || l <= 0 || c <= 0 || v < 0 || qv < 0 || count < 0 ||
         buyBase < 0 || buyBase > v + Math.max(1e-10, v * 1e-8) ||
         buyQuote < 0 || buyQuote > qv + Math.max(1e-8, qv * 1e-8) ||
