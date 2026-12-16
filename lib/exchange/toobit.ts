@@ -282,20 +282,12 @@ const adapter: ExchangeAdapter = {
       if (batch.length > pageLimit) {
         throw new Error('TOOBIT_OPEN_ORDERS_PAGE_OVERFLOW: Exchange returned more rows than requested; reconciliation is blocked.');
       }
-      let previousId: bigint | null = null;
-      let minId: bigint | null = null;
       for (const raw of batch) {
         const id = String(raw?.orderId ?? '').trim();
-        if (!/^\d+$/.test(id)) {
-          throw new Error('TOOBIT_OPEN_ORDERS_INVALID_ID: An open order has a missing or invalid numeric orderId; reconciliation is blocked.');
-        }
-        const numericId = BigInt(id);
-        if (previousId !== null && numericId >= previousId) {
-          throw new Error('TOOBIT_OPEN_ORDERS_ORDER_UNVERIFIED: Order IDs are not strictly descending; pagination completeness is unverified.');
+        if (!/^\d+$/.test(id) || BigInt(id) <= 0n || BigInt(id) > 9223372036854775807n) {
+          throw new Error('TOOBIT_OPEN_ORDERS_INVALID_ID: An open order has a missing or invalid signed 64-bit orderId; reconciliation is blocked.');
         }
         if (seen.has(id)) throw new Error('TOOBIT_OPEN_ORDERS_DUPLICATE_ID: Pagination returned a duplicate orderId; reconciliation is blocked.');
-        previousId = numericId;
-        if (minId === null || numericId < minId) minId = numericId;
         seen.add(id);
         rows.push(normalizeOrder(raw));
       }
@@ -303,12 +295,11 @@ const adapter: ExchangeAdapter = {
         complete = true;
         break;
       }
-      if (minId === null) {
-        throw new Error('TOOBIT_OPEN_ORDERS_CURSOR_MISSING: Full open-order page has no usable numeric cursor; reconciliation is blocked.');
-      }
-      const nextCursor = minId.toString();
-      if (nextCursor === cursor || (cursor !== undefined && BigInt(nextCursor) >= BigInt(cursor))) {
-        throw new Error('TOOBIT_OPEN_ORDERS_CURSOR_STALLED: Pagination cursor did not move strictly backward; reconciliation is blocked.');
+      // V2 documents orderId as a cursor but does not define response sort order.
+      // Continue from the final row without assuming ascending or descending IDs.
+      const nextCursor = String(batch[batch.length - 1]?.orderId ?? '').trim();
+      if (!/^\d+$/.test(nextCursor) || nextCursor === cursor) {
+        throw new Error('TOOBIT_OPEN_ORDERS_CURSOR_STALLED: Pagination cursor is missing or did not advance; reconciliation is blocked.');
       }
       cursor = nextCursor;
     }
