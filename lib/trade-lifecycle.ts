@@ -87,7 +87,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
    const reportedFeeQuoteTotal=Number(feeAccounting.quoteFees||0);
    const reportedExecuted=num(remote?.executedQty??remote?.executedQuantity??remote?.filledQuantity)??num(row.filled_quantity)??0;
    const requested=num(row.quantity)??0;
-   const reportedAverage=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
+   const reportedAverage=remoteAveragePrice(remote,reportedExecuted);
    const hasExecution=reportedExecuted>0;
    if(hasExecution&&!executionVerified){
     feeAccounting={...feeAccounting,complete:false,unresolvedAssets:['FILL_EXECUTION_MISMATCH']};
@@ -163,7 +163,7 @@ export async function reconcileOrderLifecycle(userId:string,exchangeId:string,sy
        const previousCumQuote=num(previousOrderRaw.cummulativeQuoteQty??previousOrderRaw.cumQuote??previousOrderRaw.cumQuoteQty);
        const currentCumQuote=num(remote?.cummulativeQuoteQty??remote?.cumQuote??remote?.cumQuoteQty);
        const cumulativeQuoteDelta=currentCumQuote!==undefined&&previousCumQuote!==undefined?currentCumQuote-previousCumQuote:undefined;
-       const reportedAverage=num(remote?.avgPrice??remote?.averageFillPrice??remote?.price);
+       const reportedAverage=remoteAveragePrice(remote,reportedExecuted);
        const incrementalExitPrice=priorFilled<=0?reportedAverage:
         (cumulativeQuoteDelta!==undefined&&deltaFilled>0&&cumulativeQuoteDelta>0?cumulativeQuoteDelta/deltaFilled:num(remote?.lastFillPrice));
        const priorRealized=num(p.realized_pnl)??0;
