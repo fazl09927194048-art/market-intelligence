@@ -6,7 +6,7 @@ import {isSameOriginRequest} from '@/lib/origin-guard';
 export const dynamic='force-dynamic';
 export async function POST(req:NextRequest){
  try{
-  if(!isSameOriginRequest(req)) return NextResponse.json({ok:false,error:'Cross-origin protection requests are blocked.'},{status:403});
+  if(!isSameOriginRequest(req)) return NextResponse.json({ok:false,error:'Cross-origin protection requests are blocked.'},{status:403,headers:{'Cache-Control':'no-store'}});
   const rate=consumeRateLimit(req,'trading-protection',20); if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   const userId=await getSessionUserId(); const parsed=await readBoundedJsonBody<Record<string,unknown>>(req,8_192); if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status}); const b=parsed.value;
   const tradeId=String(b.tradeId||''); const stop=Number(b.stopPrice); const tp=Number(b.takeProfitPrice);
