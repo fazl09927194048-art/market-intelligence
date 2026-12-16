@@ -54,8 +54,10 @@ async function reconcileOrderLifecycleUnlocked(userId:string,exchangeId:string,s
    const requested=num(row.quantity)??0;
    const nextOrder=remoteStatus;
    const currentOrder=String(row.status||'UNKNOWN').toUpperCase();
+   // Refresh raw exchange fields on every pass, even when the status label is unchanged.
+   // Incremental fill accounting depends on the last observed cumulative quote amount.
+   await db().query('UPDATE orders SET status=$1,raw=$2,exchange_order_id=COALESCE($3,exchange_order_id),updated_at=now() WHERE id=$4',[nextOrder,remote,remote?.orderId!==undefined?String(remote.orderId):null,row.id]);
    if(nextOrder!==currentOrder){
-    await db().query('UPDATE orders SET status=$1,raw=$2,exchange_order_id=COALESCE($3,exchange_order_id),updated_at=now() WHERE id=$4',[nextOrder,remote,remote?.orderId!==undefined?String(remote.orderId):null,row.id]);
     await db().query('INSERT INTO order_events(order_id,from_status,to_status,event,raw) VALUES($1,$2,$3,$4,$5)',[row.id,currentOrder,nextOrder,'LIFECYCLE_RECONCILIATION',remote]);
     updated++;events++;
    }
