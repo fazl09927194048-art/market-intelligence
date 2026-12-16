@@ -432,7 +432,24 @@ const adapter: ExchangeAdapter = {
         executionOrder: executionRaw ?? null, positionSnapshot: null, fills: null,
         blockers: ['Toobit did not return the exact regular execution-order snapshot.'] };
     }
-    const executionOrder = normalizeOrder(executionRaw);
+    const exchangeInfo = dataOf(await request(c, '/api/v1/exchangeInfo', 'GET'));
+    const contract = Array.isArray(exchangeInfo?.contracts)
+      ? exchangeInfo.contracts.find((row: any) => String(row?.symbol || '').toUpperCase() === toobitContractSymbol(symbol))
+      : undefined;
+    const multiplierText = String(contract?.contractMultiplier ?? '').trim();
+    const multiplier = Number(multiplierText);
+    if (!/^\\d+(?:\\.\\d+)?$/.test(multiplierText) || !Number.isFinite(multiplier) || multiplier <= 0) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder: executionRaw, positionSnapshot: null, fills: null,
+        blockers: ['Toobit contract multiplier is unavailable for the triggered execution order.'] };
+    }
+    if (executionRaw.contractMultiplier !== undefined &&
+        Number(executionRaw.contractMultiplier) !== multiplier) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder: executionRaw, positionSnapshot: null, fills: null,
+        blockers: ['Execution-order contract multiplier conflicts with current exchange contract metadata.'] };
+    }
+    const executionOrder = normalizeOrder({ ...executionRaw, contractMultiplier: multiplierText });
     if (normalizeToobitSymbol(executionOrder.symbol) !== expectedSymbol ||
         String(executionOrder.side || '').toUpperCase() !== String(algo.side || '').toUpperCase() ||
         String(executionOrder.positionSide || '').toUpperCase() !== String(algo.positionSide || '').toUpperCase()) {
