@@ -96,6 +96,30 @@ function multiplyDecimalStrings(left: unknown, right: unknown): string {
   const fraction = padded.slice(-scale).replace(/0+$/, '');
   return fraction ? whole + '.' + fraction : whole;
 }
+function sumDecimalStrings(values: unknown[]): string {
+  const parsed = values.map(value => {
+    const text = String(value ?? '').trim();
+    if (!/^\\d+(?:\\.\\d+)?$/.test(text)) {
+      throw new Error('Toobit fill quantity is not a valid decimal; reconciliation is blocked.');
+    }
+    const [whole, fraction = ''] = text.split('.');
+    return { digits: BigInt(whole + fraction), scale: fraction.length };
+  });
+  const scale = parsed.reduce((max, value) => Math.max(max, value.scale), 0);
+  const total = parsed.reduce((sum, value) => sum + value.digits * (10n ** BigInt(scale - value.scale)), 0n);
+  if (scale === 0) return total.toString();
+  const padded = total.toString().padStart(scale + 1, '0');
+  const whole = padded.slice(0, -scale);
+  const fraction = padded.slice(-scale).replace(/0+$/, '');
+  return fraction ? whole + '.' + fraction : whole;
+}
+function canonicalDecimal(value: unknown): string {
+  const text = String(value ?? '').trim();
+  if (!/^\\d+(?:\\.\\d+)?$/.test(text)) throw new Error('Toobit execution quantity is not a valid decimal.');
+  const [whole, fraction = ''] = text.split('.');
+  const normalizedFraction = fraction.replace(/0+$/, '');
+  return normalizedFraction ? whole + '.' + normalizedFraction : whole;
+}
 function normalizeOrder(row: any) {
   const multiplier = Number(row?.contractMultiplier);
   const originalContracts = Number(row?.origQty ?? row?.quantity);
@@ -408,7 +432,13 @@ const adapter: ExchangeAdapter = {
     }
     const algoStatus = String(algo.status || '').toUpperCase();
     if (algoStatus !== 'ORDER_FILLED') {
-      return { complete: true, state: algoStatus || 'UNKNOWN', triggered: false, algoOrder: algo,
+      const knownNonTriggered = ['ORDER_NEW', 'ORDER_CANCELED', 'ORDER_REJECTED', 'ORDER_FAILED'];
+      if (!knownNonTriggered.includes(algoStatus)) {
+        return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: false, algoOrder: algo,
+          executionOrder: null, positionSnapshot: null, fills: null,
+          blockers: ['Toobit returned an unrecognized or non-effective algo status; protection state is not certified.'] };
+      }
+      return { complete: true, state: algoStatus, triggered: false, algoOrder: algo,
         executionOrder: null, positionSnapshot: null, fills: null, blockers: [] };
     }
 
@@ -482,6 +512,16 @@ const adapter: ExchangeAdapter = {
       ? [...(fills?.blockers || []), ...(!fills?.complete ? ['Toobit execution fill history is incomplete.'] : []),
         ...((fills?.rows || []).length === 0 ? ['Execution reports a positive filled quantity but no matching trade fills were found.'] : [])]
       : [];
+    if (Number(executionOrder.executedContracts) > 0 && fillBlockers.length === 0) {
+      try {
+        const filledContracts = sumDecimalStrings((fills?.rows || []).map((row: any) => row.contractQty));
+        if (filledContracts !== canonicalDecimal(executionRaw.executedQty)) {
+          fillBlockers.push('Summed Toobit trade fills do not equal the regular execution order executedQty.');
+        }
+      } catch (error) {
+        fillBlockers.push(error instanceof Error ? error.message : 'Toobit fill totals could not be verified.');
+      }
+    }
     const blockers = [...fillBlockers];
     return { complete: blockers.length === 0, state: blockers.length ? 'RECONCILIATION_REQUIRED' : 'TRIGGERED_EXECUTION_RECONCILED',
       triggered: true, algoOrder: algo, triggerSnapshot, executionOrder, positionSnapshot, fills, blockers };
