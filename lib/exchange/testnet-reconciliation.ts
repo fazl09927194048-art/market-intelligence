@@ -33,7 +33,7 @@ export function assessTestnetReconciliation(input: ReconciliationAssessmentInput
       Math.abs(actualPrice - expectedPrice) <= Math.max(1e-8, expectedPrice * 1e-8);
     return Boolean(id) && clientId(row) === id &&
       String(row.type ?? '').toUpperCase() === type &&
-      String(row.status ?? '').toUpperCase() === 'NEW' &&
+      ['NEW', 'PARTIALLY_FILLED'].includes(String(row.status ?? '').toUpperCase()) &&
       String(row.side ?? '').toUpperCase() === expectedExitSide &&
       String(row.positionSide ?? 'BOTH').toUpperCase() === 'BOTH' &&
       String(row.workingType ?? '').toUpperCase() === 'MARK_PRICE' &&
@@ -65,6 +65,8 @@ export function assessTestnetReconciliation(input: ReconciliationAssessmentInput
   const livePosition = positionAmountValid && positionAmount !== 0;
   const protectionMissing = input.intent === 'TESTNET_ORDER_HARNESS' && livePosition &&
     protections !== null && (!protections.stopVisible || !protections.takeProfitVisible);
+  const orphanedProtectionOrders = input.intent === 'TESTNET_ORDER_HARNESS' && !livePosition &&
+    protections !== null && (protections.stopVisible || protections.takeProfitVisible);
 
   const executedQty = Number(entry?.executedQty ?? 0);
   const entryStatus = String(entry?.status ?? '').toUpperCase();
@@ -74,6 +76,7 @@ export function assessTestnetReconciliation(input: ReconciliationAssessmentInput
   const state = !conclusive ? 'RECONCILIATION_REQUIRED'
     : positionDirectionMatches === false ? 'POSITION_SIDE_MISMATCH'
     : protectionMissing ? 'UNPROTECTED_POSITION'
+    : orphanedProtectionOrders ? 'ORPHANED_PROTECTION_ORDERS'
     : partialFill ? 'PARTIAL_FILL_REVIEW_REQUIRED'
     : 'OBSERVATIONS_COMPLETE_REVIEW_REQUIRED';
 
