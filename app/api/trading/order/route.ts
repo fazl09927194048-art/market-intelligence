@@ -7,6 +7,7 @@ import {exchangeManager} from '@/lib/exchange/manager';
 import {runIntelligenceCycle} from '@/lib/intelligence-loop';
 import {createTradeForOrder} from '@/lib/trade-lifecycle';
 import {calculateDynamicRisk} from '@/lib/dynamic-risk-engine';
+import {validateOrderQuantityInput} from '@/lib/exchange/order-input-validation';
 export const dynamic='force-dynamic';
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
 async function postOrderUnlocked(req:NextRequest){
@@ -15,7 +16,7 @@ async function postOrderUnlocked(req:NextRequest){
   const exchangeId=String(b.exchangeId||''), symbol=String(b.symbol||'').toUpperCase(), side=String(b.side||'').toUpperCase(), type=String(b.type||'MARKET').toUpperCase();
   const quantity=num(b.quantity), quoteQuantity=num(b.quoteOrderQty), price=num(b.price);
   if(!exchangeId||!/^[A-Z0-9]{2,20}$/.test(symbol)||!['BUY','SELL'].includes(side)||!['MARKET','LIMIT'].includes(type)) return NextResponse.json({ok:false,error:'Invalid order parameters.'},{status:400});
-  if((quantity===undefined||quantity<=0)&&(quoteQuantity===undefined||quoteQuantity<=0)) return NextResponse.json({ok:false,error:'A positive quantity or quoteOrderQty is required.'},{status:400});
+  try{validateOrderQuantityInput(quantity,quoteQuantity);}catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Invalid order quantity.'},{status:400});}
   if(type==='LIMIT'&&(price===undefined||price<=0)) return NextResponse.json({ok:false,error:'A valid limit price is required.'},{status:400});
   const risk=await getTradingRisk(userId);
   // DRO autonomous execution must be backed by a fresh intelligence cycle, not a raw signal.
@@ -50,6 +51,7 @@ async function postOrderUnlocked(req:NextRequest){
   if(!['PAPER','CONFIRM','AUTONOMOUS'].includes(mode)) return NextResponse.json({ok:false,error:'Invalid execution mode.'},{status:500});
   if(Array.isArray(risk.allowed_symbols)&&risk.allowed_symbols.length&&!risk.allowed_symbols.includes(symbol)) return NextResponse.json({ok:false,error:'Symbol is blocked by the active risk policy.'},{status:403});
   const x=await getExchange(userId,exchangeId);
+  try{validateOrderQuantityInput(quantity,quoteQuantity,String(x.record.account_type||''));}catch(e){return NextResponse.json({ok:false,error:e instanceof Error?e.message:'Invalid order quantity for exchange account.'},{status:400});}
   if(Array.isArray(risk.allowed_exchanges)&&risk.allowed_exchanges.length&&!risk.allowed_exchanges.includes(x.record.name)) return NextResponse.json({ok:false,error:'Exchange is blocked by the active risk policy.'},{status:403});
   let effectivePrice=price;
   if(droGuard?.entry && type==='MARKET') effectivePrice=Number(droGuard.entry);
