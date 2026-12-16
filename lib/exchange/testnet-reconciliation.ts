@@ -59,9 +59,11 @@ export function assessTestnetReconciliation(input: ReconciliationAssessmentInput
     : isPartialClose
       ? entrySide === 'SELL' ? positionAmount > 0 : positionAmount < 0
       : entrySide === 'BUY' ? positionAmount > 0 : positionAmount < 0;
+  // A successful positions API response is not enough: the requested symbol must
+  // actually be present in the snapshot. Missing symbol data is not proof of flatness.
   const conclusive = input.observations.length > 0 &&
     input.observations.every(item => item.lookup === 'FOUND') &&
-    input.openOrdersAvailable && input.positionsAvailable && positionAmountValid;
+    input.openOrdersAvailable && input.positionsAvailable && input.position !== null && positionAmountValid;
   const livePosition = positionAmountValid && positionAmount !== 0;
   const protectionMissing = input.intent === 'TESTNET_ORDER_HARNESS' && livePosition &&
     protections !== null && (!protections.stopVisible || !protections.takeProfitVisible);
@@ -85,7 +87,7 @@ export function assessTestnetReconciliation(input: ReconciliationAssessmentInput
     conclusive,
     protections,
     position: {
-      amount: rawAmount === undefined || rawAmount === null ? '0' : String(rawAmount),
+      amount: input.position === null || rawAmount === undefined || rawAmount === null ? null : String(rawAmount),
       entryPrice: input.position?.entryPrice === undefined ? null : String(input.position.entryPrice),
       leverage: input.position?.leverage === undefined ? null : String(input.position.leverage),
       directionMatchesEntry: positionDirectionMatches,
