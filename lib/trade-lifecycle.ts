@@ -21,7 +21,7 @@ function validTransition(previous:string,next:string){
  if(previous===next)return true;
  if(STATE_RANK[previous]===undefined||STATE_RANK[next]===undefined)return false;
  if(next==='RECONCILIATION_REQUIRED'||next==='UNKNOWN')return true;
- if(previous==='RECONCILIATION_REQUIRED'||previous==='UNKNOWN')return true;
+ if(previous==='RECONCILIATION_REQUIRED'||previous==='UNKNOWN')return ['ACKNOWLEDGED','PARTIALLY_FILLED','FILLED','CLOSED','CANCELED','CANCELLED','REJECTED','EXPIRED','EXPIRED_IN_MATCH','PROTECTION_PENDING','PROTECTED','MONITORING','ADJUSTING','CLOSING'].includes(next);
  if(STATE_RANK[previous]>=90)return false;
  if(next==='PARTIALLY_FILLED'&&previous==='FILLED')return false;
  if(next==='CLOSED'&&previous!=='CLOSING')return false;
