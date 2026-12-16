@@ -1,3 +1,5 @@
+import { assessFuturesCandleFreshness } from './futures-candle-freshness';
+import { validateFuturesKlineRows, hasContiguousFuturesCandles } from './market-feed-validation';
 import { getIndependentVenueSnapshots } from './independent-venue-data';
 export type Candle = {
   openTime: number;
@@ -200,17 +202,27 @@ async function safe<T>(name: string, task: () => Promise<T>, fallback: T, warnin
 
 export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval = '1m', rawLimit: number | string = DEFAULT_LIMIT): Promise<AdvancedMarketData> {
   const symbol = rawSymbol.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const interval = /^(1s|1m|3m|5m|15m|30m|1h|2h|4h|6h|8h|12h|1d|3d|1w|1M)$/.test(rawInterval) ? rawInterval : '1m';
+  const interval = /^(1m|3m|5m|15m|30m|1h|2h|4h|6h|8h|12h|1d|3d|1w|1M)$/.test(rawInterval) ? rawInterval : '1m';
   const parsedLimit = Number(rawLimit); const limit = Math.min(MAX_LIMIT, Math.max(1, Number.isFinite(parsedLimit) ? parsedLimit : DEFAULT_LIMIT));
   const spotBase = 'https://api.binance.com/api/v3'; const futuresBase = 'https://fapi.binance.com/fapi/v1';
   const warnings: string[] = []; const sourceHealth: Record<string, 'healthy' | 'degraded' | 'down'> = {};
+  let futuresRejectedRows = 0;
+  let futuresContinuityValid = true;
   const [spotPrice, spotCandles, orderBook, trades, futuresPrice, futuresCandles, futuresOrderBook, futuresTrades, funding, oi, liquidations, independentVenues] = await Promise.all([
     safe('Binance Spot Price', async () => n((await getJson(`${spotBase}/ticker/price?symbol=${symbol}`))?.price), null, warnings, sourceHealth),
     safe('Binance Spot OHLCV', async () => (await getJson(`${spotBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`)).map(parseCandleObservation).filter(Boolean) as Candle[], [], warnings, sourceHealth),
     safe<{ bids: OrderBookLevel[]; asks: OrderBookLevel[]; lastUpdateId: number | null }>('Binance Spot Order Book', async () => { const data = await getJson(`${spotBase}/depth?symbol=${symbol}&limit=100`); return parseOrderBookSnapshot(data); }, { bids: [], asks: [], lastUpdateId: null }, warnings, sourceHealth),
     safe('Binance Spot Trades', async () => { const rows = await getJson(`${spotBase}/trades?symbol=${symbol}&limit=100`); const result: Trade[] = []; for (const row of Array.isArray(rows) ? rows : []) { const r = row as Record<string, unknown>; const id = n(r.id), price = n(r.price), quantity = n(r.qty), time = n(r.time); if (id === null || price === null || price <= 0 || quantity === null || quantity < 0 || time === null) continue; result.push({ id, price, quantity, time, isBuyerMaker: Boolean(r.isBuyerMaker) }); } return result; }, [], warnings, sourceHealth),
     safe('Binance Futures Price', async () => n((await getJson(`${futuresBase}/ticker/price?symbol=${symbol}`))?.price), null, warnings, sourceHealth),
-    safe('Binance Futures OHLCV', async () => (await getJson(`${futuresBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`)).map(parseCandleObservation).filter(Boolean) as Candle[], [], warnings, sourceHealth),
+    safe('Binance Futures OHLCV', async () => {
+      const rows = await getJson(`${futuresBase}/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`);
+      const validated = validateFuturesKlineRows(rows, interval);
+      futuresRejectedRows = validated.rejected;
+      futuresContinuityValid = hasContiguousFuturesCandles(validated.candles, interval);
+      return futuresContinuityValid ? validated.candles.map(c => ({
+        openTime:c.time, open:c.open, high:c.high, low:c.low, close:c.close, volume:c.volume, closeTime:c.closeTime,
+      })) : [];
+    }, [], warnings, sourceHealth),
     safe<{ bids: OrderBookLevel[]; asks: OrderBookLevel[]; lastUpdateId: number | null }>('Binance Futures Order Book', async () => { const data = await getJson(`${futuresBase}/depth?symbol=${symbol}&limit=100`); return parseOrderBookSnapshot(data); }, { bids: [], asks: [], lastUpdateId: null }, warnings, sourceHealth),
     safe('Binance Futures Trades', async () => { const rows = await getJson(`${futuresBase}/trades?symbol=${symbol}&limit=100`); const result: Trade[] = []; for (const row of Array.isArray(rows) ? rows : []) { const r = row as Record<string, unknown>; const id = n(r.id), price = n(r.price), quantity = n(r.qty), time = n(r.time); if (id === null || price === null || price <= 0 || quantity === null || quantity < 0 || time === null) continue; result.push({ id, price, quantity, time, isBuyerMaker: Boolean(r.isBuyerMaker) }); } return result; }, [], warnings, sourceHealth),
     safe<{ rate: number | null; time: number | null }>('Binance Futures Funding', async () => { const r = await getJson(`${futuresBase}/premiumIndex?symbol=${symbol}`); return { rate: n(r?.lastFundingRate), time: n(r?.nextFundingTime) }; }, { rate: null, time: null }, warnings, sourceHealth),
@@ -235,9 +247,24 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
     }),
   ]);
 
+  if (futuresRejectedRows > 0) {
+    sourceHealth['Binance Futures OHLCV'] = 'degraded';
+    warnings.push(`Futures OHLCV contained ${futuresRejectedRows} rejected candle row(s); trading signals require a fully validated series.`);
+  }
+  if (!futuresContinuityValid) {
+    sourceHealth['Binance Futures OHLCV'] = 'degraded';
+    warnings.push('Futures OHLCV contains a missing or misaligned candle interval; the series was excluded from directional analysis.');
+  }
+  const futuresFreshness = assessFuturesCandleFreshness(futuresCandles, interval, Date.now());
+  const usableFuturesCandles = futuresFreshness.fresh ? futuresCandles : [];
+  if (!futuresFreshness.fresh) {
+    sourceHealth['Binance Futures OHLCV'] = futuresCandles.length ? 'degraded' : 'down';
+    warnings.push(futuresFreshness.reason || 'Futures candle feed is not fresh; stale candles were excluded from analysis.');
+  }
+
   const primaryMicrostructure = selectPrimaryMicrostructure({
     spot: { price: spotPrice, candles: spotCandles, orderBook, trades },
-    futures: { price: futuresPrice, candles: futuresCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
+    futures: { price: futuresPrice, candles: usableFuturesCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
   });
   const activeOrderBook = primaryMicrostructure.orderBook;
   const activeTrades = primaryMicrostructure.trades;
@@ -256,7 +283,7 @@ export async function getAdvancedMarketData(rawSymbol = 'BTCUSDT', rawInterval =
     symbol,
     independentVenues,
     spot: { price: spotPrice, candles: spotCandles, orderBook, trades },
-    futures: { price: futuresPrice, candles: futuresCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
+    futures: { price: futuresPrice, candles: usableFuturesCandles, orderBook: futuresOrderBook, trades: futuresTrades, fundingRate: funding.rate, fundingTime: funding.time, openInterest: oi.value, openInterestTime: oi.time, liquidations },
     microstructure: { spreadPct, orderBookImbalance, buyNotional, sellNotional, deltaNotional: buyNotional - sellNotional, tradeCount: activeTrades.length, liquidationBuyNotional, liquidationSellNotional, liquidationNetNotional: liquidationBuyNotional - liquidationSellNotional },
     derivatives: { basisPct: derivativesBasis },
     sourceHealth,

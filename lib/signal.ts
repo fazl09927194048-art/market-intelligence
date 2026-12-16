@@ -82,11 +82,16 @@ export function buildSignal(data: AdvancedMarketData, technical: TechnicalAnalys
   const freshnessState = freshness(data);
   const sourceDown = Object.values(data.sourceHealth).filter(v => v === 'down').length;
   const candleCount = data.futures.candles.length;
-  const usable = finite(price) && finite(atr) && technical.confidence >= 75 && candleCount >= 20 && freshnessState.fresh;
+  const futuresSourcesHealthy = data.symbol === 'BACKTEST' || (
+    data.sourceHealth['Binance Futures Price'] === 'healthy' &&
+    data.sourceHealth['Binance Futures OHLCV'] === 'healthy'
+  );
+  const usable = finite(price) && finite(atr) && technical.confidence >= 75 && candleCount >= 20 && freshnessState.fresh && futuresSourcesHealthy;
   const evidence: string[] = [];
   const conflicts: string[] = [];
 
   if (!freshnessState.fresh && data.symbol !== 'BACKTEST') conflicts.push('Market snapshot is stale; directional output is blocked until fresh data arrives.');
+  if (!futuresSourcesHealthy) conflicts.push('Futures price or OHLCV source is not healthy; directional output is blocked.');
   if (sourceDown > 0) conflicts.push(`${sourceDown} market data source(s) are unavailable.`);
   if (!usable) {
     return { signal:'NO TRADE', score:0, confidence:0, entry:price ?? null, stopLoss:null, takeProfits:[], riskReward:null, regime:technical.structure.trend, invalidation:'Wait for sufficient, fresh and internally consistent market data.', evidence, conflicts: conflicts.length ? conflicts : ['Insufficient technical coverage or market data.'], dataFresh:freshnessState.fresh, generatedAt:new Date().toISOString() };
@@ -138,7 +143,8 @@ export function buildForecast(data: AdvancedMarketData, technical: TechnicalAnal
   const price = data.futures.price;
   const atr = technical.indicators.atr14;
   const freshnessState = freshness(data);
-  if (!finite(price) || !finite(atr) || technical.confidence < 75 || !freshnessState.fresh) return { bias:'UNAVAILABLE', horizon:'next 4-12 candles', confidence:0, expectedLow:null, expectedHigh:null, evidence:[], risks:['Insufficient or stale validated data.'], invalidation:'Obtain a fresh technical snapshot with adequate candle history.' };
+  const futuresSourcesHealthy = data.symbol === 'BACKTEST' || (data.sourceHealth['Binance Futures Price'] === 'healthy' && data.sourceHealth['Binance Futures OHLCV'] === 'healthy');
+  if (!finite(price) || !finite(atr) || technical.confidence < 75 || !freshnessState.fresh || !futuresSourcesHealthy) return { bias:'UNAVAILABLE', horizon:'next 4-12 candles', confidence:0, expectedLow:null, expectedHigh:null, evidence:[], risks:['Insufficient or stale validated data.'], invalidation:'Obtain a fresh technical snapshot with adequate candle history.' };
   const bullish = technical.structure.trend === 'UP' && (technical.indicators.rsi14 ?? 50) >= 50;
   const bearish = technical.structure.trend === 'DOWN' && (technical.indicators.rsi14 ?? 50) <= 50;
   const bias = bullish ? 'BULLISH' : bearish ? 'BEARISH' : 'NEUTRAL';

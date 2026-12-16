@@ -12,7 +12,7 @@ export async function buildExchangeReconciliationPreview(userId:string,exchangeI
  await ensureExchangeSchema();
  const x=await getExchange(userId,exchangeId);
  const params:any[]=[userId,exchangeId];
- let where="user_id=$1 AND exchange_id=$2 AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')";
+ let where="t.user_id=$1 AND t.exchange_id=$2 AND t.parent_trade_id IS NULL AND t.state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')";
  if(symbol){params.push(symbol.toUpperCase());where+=' AND symbol=$3';}
  const trades=await db().query(`SELECT t.id,t.symbol,t.side,t.state,t.remaining_quantity,t.filled_quantity,t.closed_quantity,t.original_quantity,p.status AS protection_status,p.stop_order_id,p.take_profit_order_id FROM trades t LEFT JOIN trade_protection p ON p.trade_id=t.id WHERE ${where} ORDER BY t.created_at DESC LIMIT 500`,params);
  const [positionData,openOrderData]=await Promise.all([exchangeManager.positions(x.record.name,x.credentials),exchangeManager.openOrders(x.record.name,x.credentials)]);

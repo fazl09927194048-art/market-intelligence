@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { getAdvancedMarketData } from '@/lib/market-advanced';
 import { consumeRateLimit } from '@/lib/request-guard';
+import { isSameOriginRequest } from '@/lib/origin-guard';
 import { runIntelligenceCycle } from '@/lib/intelligence-loop';
 import { recordPrediction } from '@/lib/dro-learning';
 import { persistPrediction, getPersistentConversation, persistConversationMessage } from '@/lib/dro-learning-db';
@@ -232,6 +233,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  if (!isSameOriginRequest(request)) return jsonError('CROSS_ORIGIN_BLOCKED', 403);
   const guard = consumeRateLimit(request, 'ai-chat', 20);
   if (!guard.allowed) return jsonError('Too many DRO requests. Please retry shortly.', 429, { retryAfterMs: guard.retryAfter * 1000 });
   const MAX_BODY_BYTES = 8_000_000;

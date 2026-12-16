@@ -18,6 +18,9 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  const origin=request.headers.get('origin');
+  if(!origin)return NextResponse.json({ok:false,error:'ORIGIN_REQUIRED'},{status:403,headers:{'Cache-Control':'no-store'}});
+  try{if(new URL(origin).origin!==request.nextUrl.origin)return NextResponse.json({ok:false,error:'CROSS_ORIGIN_BLOCKED'},{status:403,headers:{'Cache-Control':'no-store'}})}catch{return NextResponse.json({ok:false,error:'INVALID_ORIGIN'},{status:403,headers:{'Cache-Control':'no-store'}})}
   const rate = consumeRateLimit(request, 'phone-session-write', 30);
   if (!rate.allowed) return NextResponse.json({ ok: false, error: 'RATE_LIMITED' }, {
     status: 429, headers: { 'Retry-After': String(rate.retryAfter), 'Cache-Control': 'no-store' },

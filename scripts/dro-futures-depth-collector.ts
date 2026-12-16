@@ -1,10 +1,13 @@
 import { createHmac } from 'node:crypto';
 import { BinanceFuturesDepthSynchronizer } from '../lib/binance-futures-depth-sync';
+import { reconnectDelayMs, shouldResetReconnectAttempts } from '../lib/connection-resilience';
 
 const MAX_LEVELS_TO_PUBLISH = 100;
 const SNAPSHOT_TIMEOUT_MS = 8_000;
 const PUBLISH_INTERVAL_MS = 6_000;
 const FRESHNESS_BUDGET_MS = 5_000;
+const CONNECT_TIMEOUT_MS = 10_000;
+const STABLE_CONNECTION_WINDOW_MS = 30_000;
 
 function log(event: string, details: Record<string, unknown> = {}) {
   process.stdout.write(JSON.stringify({
@@ -69,7 +72,10 @@ async function main() {
   const books = new Map<string, BinanceFuturesDepthSynchronizer>(symbols.map(symbol => [symbol, new BinanceFuturesDepthSynchronizer({ maxBufferedEvents: 2_000, maxLevels: 1_000 })] as const));
   let socket: WebSocket | null = null;
   let reconnectTimer: NodeJS.Timeout | null = null;
+  let connectTimer: NodeJS.Timeout | null = null;
+  let stableTimer: NodeJS.Timeout | null = null;
   let reconnectAttempt = 0;
+  const bootstrapping = new Map<string, WebSocket>();
   let stopped = false;
   let received = 0;
   let rejected = 0;
@@ -85,6 +91,8 @@ async function main() {
   }
 
   async function bootstrap(symbol: string, current: WebSocket) {
+    if (bootstrapping.get(symbol) === current) return;
+    bootstrapping.set(symbol, current);
     try {
       const response = await fetch(`https://fapi.binance.com/fapi/v1/depth?symbol=${symbol}&limit=1000`, {
         cache: 'no-store', signal: AbortSignal.timeout(SNAPSHOT_TIMEOUT_MS),
@@ -101,6 +109,8 @@ async function main() {
     } catch (error) {
       log('snapshot_error', { symbol, message: error instanceof Error ? error.message : 'unknown' });
       if (socket === current) forceReconnect(`${symbol}: snapshot request failed`);
+    } finally {
+      if (bootstrapping.get(symbol) === current) bootstrapping.delete(symbol);
     }
   }
 
@@ -109,10 +119,26 @@ async function main() {
     for (const book of books.values()) book.reset();
     const current = new WebSocket(wsUrl);
     socket = current;
+    connectTimer = setTimeout(() => {
+      if (socket === current && current.readyState === WebSocket.CONNECTING) {
+        log('stream_connect_timeout', { timeoutMs: CONNECT_TIMEOUT_MS });
+        current.close(1001, 'Depth stream connection timeout');
+      }
+    }, CONNECT_TIMEOUT_MS);
     current.addEventListener('open', () => {
       if (socket !== current) return;
-      reconnectAttempt = 0;
-      log('stream_connected', { symbols });
+      if (connectTimer) clearTimeout(connectTimer);
+      connectTimer = null;
+      const openedAt = Date.now();
+      if (stableTimer) clearTimeout(stableTimer);
+      stableTimer = setTimeout(() => {
+        if (socket === current && current.readyState === WebSocket.OPEN &&
+            shouldResetReconnectAttempts(Date.now() - openedAt, STABLE_CONNECTION_WINDOW_MS)) {
+          reconnectAttempt = 0;
+          log('stream_connection_stable', { stableForMs: Date.now() - openedAt });
+        }
+      }, STABLE_CONNECTION_WINDOW_MS);
+      log('stream_connected', { symbols, reconnectAttempt });
       for (const symbol of symbols) void bootstrap(symbol, current);
     });
     current.addEventListener('message', event => {
@@ -139,14 +165,17 @@ async function main() {
     });
     current.addEventListener('error', () => log('stream_error'));
     current.addEventListener('close', event => {
-      if (socket === current) socket = null;
-      if (stopped) return;
+      if (connectTimer) clearTimeout(connectTimer);
+      connectTimer = null;
+      if (stableTimer) clearTimeout(stableTimer);
+      stableTimer = null;
+      if (socket !== current || stopped) return;
+      socket = null;
       for (const book of books.values()) book.reset();
       reconnectAttempt++;
-      const base = Math.min(60_000, 1_000 * 2 ** Math.min(reconnectAttempt, 6));
-      const delay = Math.round(base * (0.75 + Math.random() * 0.5));
-      log('stream_disconnected', { code: event.code, reconnectInMs: delay });
-      reconnectTimer = setTimeout(connect, delay);
+      const delay = reconnectDelayMs(reconnectAttempt);
+      log('stream_disconnected', { code: event.code, reconnectAttempt, reconnectInMs: delay });
+      reconnectTimer = setTimeout(() => { reconnectTimer = null; connect(); }, delay);
     });
   }
 
@@ -220,6 +249,11 @@ async function main() {
     clearInterval(freshnessTimer);
     clearInterval(publishTimer);
     if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (connectTimer) clearTimeout(connectTimer);
+    if (stableTimer) clearTimeout(stableTimer);
+    reconnectTimer = null;
+    connectTimer = null;
+    stableTimer = null;
     socket?.close(1000, 'Worker shutdown');
     log('worker_stopped', { signal, received, rejected, published });
   }

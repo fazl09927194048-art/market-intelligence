@@ -45,3 +45,22 @@ test('rejects malformed JSON and missing bodies', async () => {
   assert.equal(missingResult.ok, false);
   if (!missingResult.ok) assert.equal(missingResult.status, 400);
 });
+
+import { consumeRateLimit } from '../lib/request-guard';
+
+test('keeps the in-memory rate-limit bucket map bounded under rotating client keys', () => {
+  const scope = 'bounded-eviction-regression';
+  const first = new Request('https://example.test/api', { headers: { 'x-forwarded-for': '198.51.100.1' } });
+  assert.equal(consumeRateLimit(first, scope, 1).allowed, true);
+
+  for (let index = 0; index < 5_000; index += 1) {
+    const request = new Request('https://example.test/api', {
+      headers: { 'x-forwarded-for': `203.0.113.${index}` },
+    });
+    consumeRateLimit(request, scope, 1);
+  }
+
+  // The oldest bucket must have been evicted to preserve the hard 5,000-key cap.
+  assert.equal(consumeRateLimit(first, scope, 1).allowed, true);
+  assert.equal(consumeRateLimit(first, scope, 1).allowed, false);
+});

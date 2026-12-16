@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {isSameOriginRequest} from '@/lib/origin-guard';
 import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
@@ -8,14 +9,13 @@ import {ensureExchangeSchema,db} from '@/lib/exchange/db';
 import {createTradeForOrder,reconcileOrderLifecycle} from '@/lib/trade-lifecycle';
 
 export const dynamic='force-dynamic';
-function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return true;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
 
 function n(v:unknown){const x=Number(v);return Number.isFinite(x)?x:0}
 
 export async function POST(req:NextRequest){
  let reservedCommandId:string|undefined;
  try{
-  if(!sameOrigin(req)) return NextResponse.json({ok:false,error:'Cross-origin trading requests are blocked.'},{status:403});
+  if(!isSameOriginRequest(req)) return NextResponse.json({ok:false,error:'Cross-origin trading requests are blocked.'},{status:403});
   const rate=consumeRateLimit(req,'trading-close',20); if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   const userId=await getSessionUserId();
   const parsed=await readBoundedJsonBody<Record<string,unknown>>(req,16_384); if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status}); const b=parsed.value;

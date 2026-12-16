@@ -1,15 +1,15 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {isSameOriginRequest} from '@/lib/origin-guard';
 import crypto from 'node:crypto';
 import {getSessionUserId} from '@/lib/exchange/session';
 import {consumeRateLimit,readBoundedJsonBody} from '@/lib/request-guard';
 import {parseTradeIntent,resolveActiveTrades,createCommand,executeCloseCommand,executeStopAdjustmentCommand} from '@/lib/trade-command-engine';
 
 export const dynamic='force-dynamic';
-function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return true;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
 
 export async function POST(req:NextRequest){
  try{
-  if(!sameOrigin(req)) return NextResponse.json({ok:false,error:'Cross-origin trade commands are blocked.'},{status:403});
+  if(!isSameOriginRequest(req)) return NextResponse.json({ok:false,error:'Cross-origin trade commands are blocked.'},{status:403});
   const rate=consumeRateLimit(req,'trading-command',12);if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Cache-Control':'no-store','Retry-After':String(rate.retryAfter)}});
   const parsedBody=await readBoundedJsonBody<Record<string,unknown>>(req,16_384);if(!parsedBody.ok)return NextResponse.json({ok:false,error:parsedBody.error},{status:parsedBody.status});
   const userId=await getSessionUserId();

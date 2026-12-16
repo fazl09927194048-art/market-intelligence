@@ -6,6 +6,7 @@ import { exchangeManager } from '@/lib/exchange/manager';
 import { buildFuturesReduceOnlyClosePlan } from '@/lib/exchange/reduce-only-close';
 import { aggregateBinanceFills, matchesBinanceOrderExecution } from '@/lib/exchange/fill-accounting';
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
+import { isSameOriginRequest } from '@/lib/origin-guard';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -14,16 +15,11 @@ function num(value: unknown): number | null {
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
-function sameOrigin(request: NextRequest): boolean {
-  const origin = request.headers.get('origin');
-  if (!origin) return true;
-  try { return new URL(origin).host.toLowerCase() === request.nextUrl.host.toLowerCase(); }
-  catch { return false; }
-}
+
 
 export async function POST(request: NextRequest) {
   try {
-    if (!sameOrigin(request)) return NextResponse.json({ ok: false, error: 'Cross-origin requests are blocked.' }, { status: 403 });
+    if (!isSameOriginRequest(request)) return NextResponse.json({ ok: false, error: 'Cross-origin requests are blocked.' }, { status: 403 });
     if (process.env.DRO_TESTNET_ORDER_HARNESS_ENABLED !== 'true') {
       return NextResponse.json({ ok: false, error: 'Testnet close harness is disabled by the server.' }, { status: 503 });
     }

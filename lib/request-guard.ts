@@ -12,8 +12,20 @@ function clientKey(request:Request,scope:string){
 export function consumeRateLimit(request:Request,scope:string,limit:number){
   const now=Date.now();
   const key=clientKey(request,scope);
+  if(!Number.isSafeInteger(limit)||limit<1) throw new Error('Rate-limit maximum must be a positive safe integer.');
   const current=buckets.get(key);
   if(!current||now-current.windowStart>=WINDOW_MS){
+    if(!current&&buckets.size>=MAX_KEYS){
+      // Enforce a hard memory bound even if an attacker rotates forwarded-IP headers.
+      for(const [candidate,bucket] of buckets){
+        if(now-bucket.windowStart>=WINDOW_MS) buckets.delete(candidate);
+      }
+      while(buckets.size>=MAX_KEYS){
+        const oldestKey=buckets.keys().next().value as string|undefined;
+        if(oldestKey===undefined) break;
+        buckets.delete(oldestKey);
+      }
+    }
     buckets.set(key,{windowStart:now,count:1});
   }else{
     current.count+=1;
@@ -21,9 +33,6 @@ export function consumeRateLimit(request:Request,scope:string,limit:number){
       const retryAfter=Math.max(1,Math.ceil((WINDOW_MS-(now-current.windowStart))/1000));
       return {allowed:false,retryAfter};
     }
-  }
-  if(buckets.size>MAX_KEYS){
-    for(const [k,v] of buckets){if(now-v.windowStart>=WINDOW_MS)buckets.delete(k);if(buckets.size<=MAX_KEYS)break;}
   }
   return {allowed:true,retryAfter:0};
 }

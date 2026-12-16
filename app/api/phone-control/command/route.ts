@@ -10,7 +10,8 @@ export async function POST(req:NextRequest){
  const rate=consumeRateLimit(req,'phone-command',20);
  if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  const origin=req.headers.get('origin');
- if(origin&&origin!==req.nextUrl.origin)return NextResponse.json({ok:false,error:'CROSS_ORIGIN_REQUEST_BLOCKED'},{status:403});
+ if(!origin)return NextResponse.json({ok:false,error:'ORIGIN_REQUIRED'},{status:403,headers:{'Cache-Control':'no-store'}});
+ try{if(new URL(origin).origin!==req.nextUrl.origin)return NextResponse.json({ok:false,error:'CROSS_ORIGIN_REQUEST_BLOCKED'},{status:403,headers:{'Cache-Control':'no-store'}})}catch{return NextResponse.json({ok:false,error:'INVALID_ORIGIN'},{status:403,headers:{'Cache-Control':'no-store'}})}
  if(!req.headers.get('content-type')?.toLowerCase().includes('application/json'))return NextResponse.json({ok:false,error:'JSON_REQUIRED'},{status:415});
  const u=await getCurrentUser(req.headers.get('cookie'));
  if(!u)return NextResponse.json({ok:false,error:'AUTH_REQUIRED'},{status:401});

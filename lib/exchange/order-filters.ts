@@ -1,5 +1,5 @@
 type Filter = Record<string, unknown>;
-type Market = { filters?: unknown };
+type Market = { filters?: unknown; contractMultiplier?: unknown; quantityUnit?: 'BASE_ASSET' | 'CONTRACTS'; minTradePrecision?: unknown };
 
 const number = (value: unknown): number | null => {
   const parsed = Number(value);
@@ -25,11 +25,17 @@ export function validateFuturesOrderFilters(input: FuturesOrderFilterInput) {
     ? input.market!.filters as Filter[] : [];
   const get = (name: string) => filters.find(filter =>
     String(filter.filterType || '').toUpperCase() === name);
-  const lot = get(input.orderType === 'MARKET' ? 'MARKET_LOT_SIZE' : 'LOT_SIZE');
+  const quantityUnit = input.market?.quantityUnit || 'CONTRACTS';
+  const lot = get(input.orderType === 'MARKET' && quantityUnit !== 'BASE_ASSET' ? 'MARKET_LOT_SIZE' : 'LOT_SIZE');
   const priceFilter = get('PRICE_FILTER');
   const notionalFilter = get('NOTIONAL') || get('MIN_NOTIONAL');
   const quantity = input.quantity;
+  const rawMultiplier = input.market?.contractMultiplier;
+  const multiplier = rawMultiplier === undefined || rawMultiplier === null ? 1 : number(rawMultiplier);
   if (!Number.isFinite(quantity) || quantity <= 0) blockers.push('Quantity must be a positive finite number.');
+  if (multiplier === null || multiplier <= 0) blockers.push('Contract multiplier is missing or invalid.');
+  const exchangeQuantity = multiplier !== null && multiplier > 0 ? quantity / multiplier : NaN;
+  const lotQuantity = quantityUnit === 'BASE_ASSET' ? quantity : exchangeQuantity;
   if (!lot) blockers.push('Required order-type quantity filter is missing.');
   if (lot) {
     const minQty = number(lot.minQty);
@@ -38,8 +44,16 @@ export function validateFuturesOrderFilters(input: FuturesOrderFilterInput) {
     if (minQty === null || minQty <= 0 || maxQty === null || maxQty < minQty || step === null || step <= 0) {
       blockers.push('Quantity filter contains invalid bounds or step size.');
     } else {
-      if (quantity < minQty || quantity > maxQty) blockers.push('Quantity is outside exchange min/max bounds.');
-      if (!aligned(quantity, step)) blockers.push('Quantity is not aligned to the exchange step size.');
+      if (lotQuantity < minQty || lotQuantity > maxQty) blockers.push('Quantity is outside exchange min/max bounds in the filter quantity unit.');
+      if (!aligned(lotQuantity, step)) blockers.push('Quantity is not aligned to the exchange step size in the filter quantity unit.');
+    }
+  }
+  if (quantityUnit === 'BASE_ASSET') {
+    const precisionStep = number(input.market?.minTradePrecision);
+    if (precisionStep === null || precisionStep <= 0) {
+      blockers.push('Contract quantity precision (minTradePrecision) is missing or invalid.');
+    } else if (Number.isFinite(exchangeQuantity) && !aligned(exchangeQuantity, precisionStep)) {
+      blockers.push('Contract quantity is not aligned to minTradePrecision.');
     }
   }
 
@@ -65,12 +79,12 @@ export function validateFuturesOrderFilters(input: FuturesOrderFilterInput) {
   }
 
   if (!notionalFilter) blockers.push('Minimum notional filter is missing.');
-  else if (effectivePrice !== null && effectivePrice > 0 && Number.isFinite(quantity) && quantity > 0) {
+  else if (effectivePrice !== null && effectivePrice > 0 && Number.isFinite(quantity) && quantity > 0 && multiplier !== null && multiplier > 0) {
     const minNotional = number(notionalFilter.notional ?? notionalFilter.minNotional);
     const maxNotional = number(notionalFilter.maxNotional);
     const notional = quantity * effectivePrice;
-    if (minNotional === null || minNotional <= 0) blockers.push('Minimum notional filter is invalid.');
-    else if (notional < minNotional) blockers.push('Order notional is below the exchange minimum.');
+    if (minNotional === null || minNotional < 0) blockers.push('Minimum notional filter is invalid.');
+    else if (minNotional > 0 && notional < minNotional) blockers.push('Order notional is below the exchange minimum.');
     if (maxNotional !== null && maxNotional > 0 && notional > maxNotional) blockers.push('Order notional exceeds the exchange maximum.');
   }
 

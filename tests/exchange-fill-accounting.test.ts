@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregateBinanceFills, matchesBinanceOrderExecution } from '../lib/exchange/fill-accounting';
+import { aggregateBinanceFills, matchesBinanceOrderExecution, aggregateExecutionFills, matchesExecutionFillTotals, resolveReportedAverageFillPrice } from '../lib/exchange/fill-accounting';
 import { fetchAllBinanceOrderFills } from '../lib/exchange/fill-pagination';
 
 test('aggregates execution quantity, weighted average, realized PnL and commissions by asset', () => {
@@ -137,4 +137,54 @@ test('order execution is reconciled only when complete fill quantity and weighte
   const incomplete = { ...complete, complete: false };
   assert.equal(matchesBinanceOrderExecution(incomplete, 1, 106), false);
   assert.equal(matchesBinanceOrderExecution(complete, null, 106), false);
+});
+
+
+test('exchange-neutral fill reconciliation validates complete weighted execution totals', () => {
+  const fills = aggregateExecutionFills({ complete: true, rows: [
+    { id: 'a', orderId: '10', qty: '0.4', price: '100' },
+    { id: 'b', orderId: '10', qty: '0.6', price: '110' },
+  ] });
+  assert.equal(fills.complete, true);
+  assert.equal(fills.executedQuantity, 1);
+  assert.equal(fills.averagePrice, 106);
+  assert.equal(matchesExecutionFillTotals(fills, 1, 106), true);
+  assert.equal(matchesExecutionFillTotals(fills, 1.01, 106), false);
+  assert.equal(matchesExecutionFillTotals(fills, 1, 107), false);
+});
+
+test('exchange-neutral reconciliation fails closed for incomplete, empty, duplicate or malformed fills', () => {
+  assert.equal(aggregateExecutionFills({ complete: false, rows: [{ id: 'a', qty: '1', price: '10' }] }).complete, false);
+  assert.equal(aggregateExecutionFills({ complete: true, rows: [] }).complete, false);
+  assert.equal(aggregateExecutionFills({ complete: true, rows: [
+    { id: 'a', qty: '1', price: '10' }, { id: 'a', qty: '1', price: '10' },
+  ] }).complete, false);
+  assert.equal(aggregateExecutionFills({ complete: true, rows: [
+    { id: 'a', qty: '-1', price: '10' },
+  ] }).complete, false);
+  assert.equal(matchesExecutionFillTotals(aggregateExecutionFills({ complete: true, rows: [] }), 1, 10), false);
+});
+
+test('exchange-neutral fill reconciliation accepts normalized Toobit base-asset quantities', () => {
+  const fills = aggregateExecutionFills({ complete: true, rows: [
+    { id: '9001', orderId: '77', qty: '0.25', price: '40000', contractQty: '25', contractMultiplier: '0.01' },
+    { id: '9002', orderId: '77', qty: '0.25', price: '40400', contractQty: '25', contractMultiplier: '0.01' },
+  ] });
+  assert.equal(fills.complete, true);
+  assert.equal(fills.executedQuantity, 0.5);
+  assert.equal(fills.averagePrice, 40200);
+  assert.equal(matchesExecutionFillTotals(fills, 0.5, 40200), true);
+});
+
+
+test('does not substitute a limit/order price for a missing average execution price', () => {
+  assert.equal(resolveReportedAverageFillPrice({ price: '42000', avgPrice: '0' }, 0.5), null);
+  assert.equal(resolveReportedAverageFillPrice({ price: '42000' }, 0.5), null);
+  assert.equal(resolveReportedAverageFillPrice({ avgPrice: '42100', price: '42000' }, 0.5), 42100);
+  assert.equal(resolveReportedAverageFillPrice({ cumQuote: '21050' }, 0.5), 42100);
+});
+
+test('rejects average fill price resolution when cumulative quote or execution quantity is invalid', () => {
+  assert.equal(resolveReportedAverageFillPrice({ cumQuote: '0', price: '42000' }, 0.5), null);
+  assert.equal(resolveReportedAverageFillPrice({ cumQuote: '21050' }, 0), null);
 });

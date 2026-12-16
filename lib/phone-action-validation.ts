@@ -34,3 +34,11 @@ export function validatePhoneAction(actionType: string, payload: unknown): Valid
   if (serialized.length > 8192) throw new Error('PHONE_ACTION_PAYLOAD_TOO_LARGE');
   return { actionType: normalizedType, payload: p, serialized };
 }
+
+export type PhoneActionResultState='VERIFYING'|'SUCCESS'|'FAILED'|'TIMEOUT';
+export function normalizePhoneActionResultState(value:unknown):PhoneActionResultState {
+  if(typeof value!=='string') throw new Error('ACTION_RESULT_STATE_REQUIRED');
+  const state=value.trim().toUpperCase();
+  if(!['VERIFYING','SUCCESS','FAILED','TIMEOUT'].includes(state)) throw new Error('INVALID_ACTION_RESULT_STATE');
+  return state as PhoneActionResultState;
+}

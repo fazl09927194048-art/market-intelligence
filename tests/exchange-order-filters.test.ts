@@ -37,7 +37,7 @@ test('rejects malformed or non-positive exchange filter bounds', () => {
       { filterType: 'PRICE_FILTER', minPrice: '-1', maxPrice: '100', tickSize: '0.1' },
       { filterType: 'LOT_SIZE', minQty: '0', maxQty: '100', stepSize: '0.001' },
       { filterType: 'MARKET_LOT_SIZE', minQty: '0', maxQty: '100', stepSize: '0.001' },
-      { filterType: 'MIN_NOTIONAL', notional: '0' },
+      { filterType: 'MIN_NOTIONAL', notional: '-1' },
     ],
   };
   const result = validateFuturesOrderFilters({ market: malformed, orderType: 'LIMIT', quantity: 0.01, price: 10 });
@@ -52,4 +52,81 @@ test('fails closed when the required market quantity filter is missing', () => {
   const result = validateFuturesOrderFilters({ market: incomplete, orderType: 'MARKET', quantity: 0.01, referencePrice: 60000 });
   assert.equal(result.valid, false);
   assert.ok(result.blockers.some(x => x.includes('quantity filter is missing')));
+});
+
+
+test('validates Toobit LOT_SIZE in underlying units and contract precision separately', () => {
+  const toobitMarket = {
+    contractMultiplier: '0.01',
+    quantityUnit: 'BASE_ASSET' as const,
+    minTradePrecision: '0.1',
+    filters: [
+      { filterType: 'PRICE_FILTER', minPrice: '0.1', maxPrice: '1000000', tickSize: '0.1' },
+      { filterType: 'LOT_SIZE', minQty: '0.001', maxQty: '100', stepSize: '0.001' },
+      { filterType: 'MIN_NOTIONAL', minNotional: '0' },
+    ],
+  };
+  const accepted = validateFuturesOrderFilters({
+    market: toobitMarket, orderType: 'LIMIT', quantity: 0.001, price: 10000,
+  });
+  assert.equal(accepted.valid, true);
+  assert.equal(accepted.notional, 10);
+
+  const offUnderlyingStep = validateFuturesOrderFilters({
+    market: toobitMarket, orderType: 'LIMIT', quantity: 0.0015, price: 10000,
+  });
+  assert.equal(offUnderlyingStep.valid, false);
+  assert.ok(offUnderlyingStep.blockers.some(x => x.includes('exchange step size')));
+
+  const offContractPrecision = validateFuturesOrderFilters({
+    market: toobitMarket, orderType: 'LIMIT', quantity: 0.0025, price: 10000,
+  });
+  assert.equal(offContractPrecision.valid, false);
+  assert.ok(offContractPrecision.blockers.some(x => x.includes('minTradePrecision')));
+});
+
+test('Toobit market orders reuse the documented LOT_SIZE filter and accept zero minNotional', () => {
+  const toobitMarket = {
+    contractMultiplier: '0.01',
+    quantityUnit: 'BASE_ASSET' as const,
+    minTradePrecision: '0.1',
+    filters: [
+      { filterType: 'PRICE_FILTER', minPrice: '0.1', maxPrice: '1000000', tickSize: '0.1' },
+      { filterType: 'LOT_SIZE', minQty: '0.001', maxQty: '100', stepSize: '0.001' },
+      { filterType: 'MIN_NOTIONAL', minNotional: '0' },
+    ],
+  };
+  const result = validateFuturesOrderFilters({
+    market: toobitMarket, orderType: 'MARKET', quantity: 0.001, referencePrice: 10000,
+  });
+  assert.equal(result.valid, true);
+  assert.equal(result.notional, 10);
+});
+
+test('fails closed when Toobit contract precision is absent', () => {
+  const result = validateFuturesOrderFilters({
+    market: {
+      contractMultiplier: '0.01',
+      quantityUnit: 'BASE_ASSET' as const,
+      filters: [
+        { filterType: 'PRICE_FILTER', minPrice: '0.1', maxPrice: '1000000', tickSize: '0.1' },
+        { filterType: 'LOT_SIZE', minQty: '0.001', maxQty: '100', stepSize: '0.001' },
+        { filterType: 'MIN_NOTIONAL', minNotional: '0' },
+      ],
+    },
+    orderType: 'LIMIT', quantity: 0.001, price: 10000,
+  });
+  assert.equal(result.valid, false);
+  assert.ok(result.blockers.some(x => x.includes('minTradePrecision')));
+});
+
+test('fails closed for missing or invalid Toobit contract multiplier', () => {
+  for (const multiplier of ['0', '-1', 'NaN']) {
+    const result = validateFuturesOrderFilters({
+      market: { ...market, contractMultiplier: multiplier },
+      orderType: 'LIMIT', quantity: 0.01, price: 60000,
+    });
+    assert.equal(result.valid, false);
+    assert.ok(result.blockers.some(x => x.includes('Contract multiplier')));
+  }
 });

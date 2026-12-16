@@ -68,7 +68,7 @@ async function schema(database:Pool){
  ready=true;
 }
 const hash=(v:string)=>createHash('sha256').update(v).digest('hex');
-const code=()=>randomBytes(4).toString('hex').toUpperCase().slice(0,6);
+const code=()=>randomBytes(4).toString('hex').toUpperCase(); // 32 bits of pairing entropy; the code remains one-time and expires after 10 minutes.
 export async function createPairing(userId:string){
  const d=db(); if(!d) throw new Error('Database is not configured'); await schema(d);
  const plain=code(); await d.query(`DELETE FROM device_pairings WHERE user_id=$1 AND used_at IS NULL`,[userId]);
@@ -115,8 +115,10 @@ export async function getDeviceToken(token:string){
  const d=db(); if(!d||!token)return null; await schema(d);
  const q=await d.query(`SELECT s.id session_id,s.user_id,s.device_id,d.device_id device_public_id,d.revoked,d.trusted FROM device_sessions s JOIN devices d ON d.id=s.device_id WHERE s.token_hash=$1 AND s.expires_at>NOW() AND s.revoked_at IS NULL LIMIT 1`,[hash(token)]);
  const r=q.rows[0]; if(!r||r.revoked||!r.trusted)return null;
- await d.query(`UPDATE device_sessions SET last_seen_at=NOW() WHERE id=$1`,[r.session_id]);
- await d.query(`UPDATE devices SET last_seen_at=NOW() WHERE id=$1`,[r.device_id]);
+ // WebRTC polling can occur several times per second. Throttle presence writes so
+ // authentication checks do not turn every poll into two database mutations.
+ await d.query(`UPDATE device_sessions SET last_seen_at=NOW() WHERE id=$1 AND (last_seen_at IS NULL OR last_seen_at<NOW()-INTERVAL '30 seconds')`,[r.session_id]);
+ await d.query(`UPDATE devices SET last_seen_at=NOW() WHERE id=$1 AND (last_seen_at IS NULL OR last_seen_at<NOW()-INTERVAL '30 seconds')`,[r.device_id]);
  return r;
 }
 export async function getPhoneOverview(userId:string){
