@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAdvancedMarketData } from '@/lib/market-advanced';
 import { analyzeTechnical } from '@/lib/technical';
-import { runAnalystBrain, synthesizeOpinions } from '@/lib/analyst-brain';
+import { runAnalystBrain } from '@/lib/analyst-brain';
+import { synthesizeFamilyConsensus } from '@/lib/dro-cognitive-core/family-consensus';
 import { buildMarketEvidencePacket, applyAnalystEvidenceContracts } from '@/lib/dro-cognitive-core/market-evidence-adapter';
 import { enrichNews } from '@/lib/news-intelligence';
 import { consumeRateLimit } from '@/lib/request-guard';
@@ -30,7 +31,7 @@ export async function GET(request:NextRequest){
    data.sourceHealth['Binance Futures OHLCV']==='healthy';
   return NextResponse.json({
    symbol,interval,analysts:readiness.opinions,
-   consensus:synthesizeOpinions(readiness.eligible,symbol,undefined,interval),
+   consensus:synthesizeFamilyConsensus(readiness.eligible),
    analystsReady:readiness.eligible.length,analystsNoData:readiness.noDataCount,
    evidencePacket,dataValid,dataQuality:technical.confidence,
    sourceHealth:data.sourceHealth,
