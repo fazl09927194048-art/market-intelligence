@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getMarketService } from '@/lib/market-provider';
-import { getAdvancedMarketData } from '@/lib/market-advanced';
 import { getConversationStorageStatus, getPersistentMetrics } from '@/lib/dro-learning-db';
-import { consumeRateLimit } from '@/lib/request-guard';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -11,9 +9,7 @@ export const runtime = 'nodejs';
  * Safe operational status for the DRO workspace.
  * Never returns secret values, connection strings, or provider credentials.
  */
-export async function GET(request: Request) {
-  const rate=consumeRateLimit(request,'dro-status',30);
-  if(!rate.allowed)return NextResponse.json({ok:false,error:'RATE_LIMITED'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
+export async function GET() {
   const timestamp = new Date().toISOString();
   const chatConfigured = Boolean(process.env.DRO_CHAT_API_KEY || process.env.OPENAI_API_KEY);
   const visionConfigured = Boolean(process.env.DRO_VISION_API_KEY || process.env.OPENAI_API_KEY);
@@ -26,39 +22,21 @@ export async function GET(request: Request) {
     warnings: ['Market status has not been checked.'],
   };
   let marketOk = false;
-  let futuresStatus: Record<string, unknown> = { available: false, dataValid: false, warnings: ['Futures primary feed has not been checked.'] };
   try {
     const result = await getMarketService();
     const live = result.markets.filter(item => item.quality === 'live');
-    const futures = await getAdvancedMarketData('BTCUSDT','15m',50);
-    const futuresReady = futures.futures.price !== null && futures.futures.candles.length >= 20 &&
-      futures.sourceHealth['Binance Futures Price'] === 'healthy' &&
-      futures.sourceHealth['Binance Futures OHLCV'] === 'healthy';
-    marketOk = live.length > 0 && live.length === result.markets.length && futuresReady;
-    futuresStatus = {
-      available: futures.futures.price !== null || futures.futures.candles.length > 0,
-      dataValid: futuresReady,
-      symbol: 'BTCUSDT',
-      sourceHealth: {
-        price: futures.sourceHealth['Binance Futures Price'],
-        ohlcv: futures.sourceHealth['Binance Futures OHLCV'],
-      },
-      candleCount: futures.futures.candles.length,
-    };
+    marketOk = live.length > 0;
     market = {
       available: result.markets.length > 0,
       provider: result.selectedProvider,
-      dataValid: result.markets.length > 0 && live.length === result.markets.length && futuresReady,
+      dataValid: result.markets.length > 0 && live.length === result.markets.length,
       marketCount: result.markets.length,
       fetchedAt: result.fetchedAt,
       sourceHealth: result.sourceHealth,
-      futures: futuresStatus,
-      warnings: [...result.warnings, ...(futuresReady ? [] : ['Futures primary feed is unavailable, stale or degraded.'])],
+      warnings: result.warnings,
     };
   } catch {
-    marketOk = false;
-    futuresStatus = { available: false, dataValid: false, warnings: ['Futures primary feed check failed.'] };
-    market = { available: false, provider: 'unavailable', dataValid: false, futures: futuresStatus, warnings: ['Market provider check failed.'] };
+    market = { available: false, provider: 'unavailable', dataValid: false, warnings: ['Market provider check failed.'] };
   }
 
   let database: Record<string, unknown> = {

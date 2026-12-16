@@ -8,7 +8,7 @@ test('serializes competing reconciliation attempts and releases lock after work'
  let held=false;let releases=0;
  const connect=async()=>({
   query:async(sql:string)=>({rows:[{locked:sql.includes('pg_try_advisory_lock')?!held:(held=false,true)}]}),
-  release:()=>{releases++;}
+  release:()=>{releases++;},
  });
  const gate=deferred<void>();const entered=deferred<void>();
  const first=withSessionAdvisoryLock(connect,'user-1','exchange-1',async()=>{held=true;entered.resolve();await gate.promise;return 'first';});
@@ -46,7 +46,7 @@ test('destroys the connection if PostgreSQL reports that the session lock was no
  let releaseArg:unknown;
  const connect=async()=>({
   query:async(sql:string)=>({rows:[{locked:sql.includes('pg_try_advisory_lock')?true:false,unlocked:false}]}),
-  release:(arg?:Error|boolean)=>{releaseArg=arg;}
+  release:(arg?:Error|boolean)=>{releaseArg=arg;},
  });
  assert.equal(await withSessionAdvisoryLock(connect,'u','e',async()=>'ok'),'ok');
  assert.equal(releaseArg,true);

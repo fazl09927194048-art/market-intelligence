@@ -1,46 +1,38 @@
-import { NextResponse } from 'next/server';
-import { getSessionUserId } from '@/lib/exchange/session';
-import { setEmergencyStop, audit } from '@/lib/exchange/db';
-import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
-import { isSameOriginRequest } from '@/lib/origin-guard';
+import {NextResponse} from 'next/server';
+import {setEmergencyStop,audit,withUserTradingControlLock,ReconciliationLockUnavailableError} from '@/lib/exchange/db';
+import {getSessionUserId} from '@/lib/exchange/session';
 
-export const dynamic = 'force-dynamic';
+export const dynamic='force-dynamic';
 
-export async function POST(request: Request) {
-  const rate = consumeRateLimit(request, 'trading-emergency-stop', 10);
-  if (!rate.allowed) {
-    return NextResponse.json({ ok: false, error: 'RATE_LIMITED' }, {
-      status: 429,
-      headers: { 'Retry-After': String(rate.retryAfter), 'Cache-Control': 'no-store' },
-    });
+export async function POST(req:Request){
+ try{
+  const userId=await getSessionUserId();
+  const body=await req.json().catch(()=>({}));
+  const enabled=body.enabled!==false;
+  await withUserTradingControlLock(userId,async()=>{
+   await setEmergencyStop(userId,enabled);
+   await audit({
+    userId,
+    action:enabled?'EMERGENCY_STOP_ON':'EMERGENCY_STOP_OFF',
+    source:'USER',
+    result:enabled?'Trading blocked':'Trading unblocked',
+    status:'OK'
+   });
+  });
+  return NextResponse.json({ok:true,emergencyStop:enabled},{headers:{'Cache-Control':'no-store'}});
+ }catch(error){
+  if(error instanceof ReconciliationLockUnavailableError){
+   return NextResponse.json({
+    ok:false,
+    emergencyStop:'NOT_CONFIRMED',
+    code:'TRADING_CONTROL_BUSY',
+    error:'Emergency-stop change was not applied because a trading operation is in progress. Retry and verify the returned emergencyStop state.'
+   },{status:409,headers:{'Retry-After':'2','Cache-Control':'no-store'}});
   }
-
-  if (!isSameOriginRequest(request)) {
-    return NextResponse.json({ ok: false, error: 'CROSS_ORIGIN_BLOCKED' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
-  }
-
-  if (!(request.headers.get('content-type') || '').toLowerCase().includes('application/json')) {
-    return NextResponse.json({ ok: false, error: 'JSON_REQUIRED' }, { status: 415 });
-  }
-  const parsed = await readBoundedJsonBody<Record<string, unknown>>(request, 4_096);
-  if (!parsed.ok) return NextResponse.json({ ok: false, error: parsed.error }, { status: parsed.status });
-  if (typeof parsed.value.enabled !== 'boolean') {
-    return NextResponse.json({ ok: false, error: 'ENABLED_BOOLEAN_REQUIRED' }, { status: 400 });
-  }
-
-  try {
-    const userId = await getSessionUserId();
-    const enabled = parsed.value.enabled;
-    await setEmergencyStop(userId, enabled);
-    await audit({
-      userId,
-      action: enabled ? 'EMERGENCY_STOP_ON' : 'EMERGENCY_STOP_OFF',
-      source: 'USER',
-      result: enabled ? 'Trading blocked' : 'Trading unblocked',
-      status: 'OK',
-    });
-    return NextResponse.json({ ok: true, emergencyStop: enabled }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch (error) {
-    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : 'Emergency stop failed' }, { status: 503 });
-  }
+  return NextResponse.json({
+   ok:false,
+   emergencyStop:'NOT_CONFIRMED',
+   error:error instanceof Error?error.message:'Emergency stop failed'
+  },{status:503,headers:{'Cache-Control':'no-store'}});
+ }
 }
