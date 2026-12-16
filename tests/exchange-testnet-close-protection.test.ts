@@ -49,7 +49,7 @@ test('requires no orphaned certified protections after a full close', () => {
 test('supports short position protection with the opposite BUY exit side', () => {
   const shortOrders = protections.map(row => ({ ...row, side: 'BUY' }));
   const result = assess({
-    entrySide: 'SELL', positionAmount: -0.01, openOrders: shortOrders,
+    entrySide: 'SELL', positionAmount: -0.01,
     expectedPrices: { stop: 61000, takeProfit: 58000 },
     openOrders: shortOrders.map((row, i) => ({ ...row, stopPrice: i === 0 ? '61000' : '58000' })),
   });
