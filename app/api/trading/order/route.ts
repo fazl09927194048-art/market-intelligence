@@ -8,6 +8,7 @@ import {runIntelligenceCycle} from '@/lib/intelligence-loop';
 import {calculateDynamicRisk} from '@/lib/dynamic-risk-engine';
 import {exchangeManager} from '@/lib/exchange/manager';
 import {calculateOrderNotional} from '@/lib/order-pricing';
+import {isWithinPositionLimit,orderAddsExposure} from '@/lib/exchange/position-exposure';
 export const dynamic='force-dynamic';
 function num(v:unknown){const n=Number(v);return Number.isFinite(n)?n:undefined}
 function sameOrigin(req:NextRequest){const origin=req.headers.get('origin');if(!origin)return false;try{return new URL(origin).host.toLowerCase()===req.nextUrl.host.toLowerCase();}catch{return false;}}
@@ -87,11 +88,11 @@ export async function POST(req:NextRequest){
   // Apply the position ceiling to every potentially exposure-increasing order,
   // not only DRO-autonomous proposals. Spot sells are treated as reductions;
   // Futures orders remain conservative because this endpoint does not accept reduceOnly.
-  const addsExposure=droGuard!==null||accountType==='FUTURES'||side==='BUY';
+  const addsExposure=orderAddsExposure({droGuard:droGuard!==null,accountType,side});
   if(addsExposure){
    const exposure=await db().query("SELECT COALESCE(SUM(COALESCE(current_notional,0)),0)::numeric AS exposure FROM trades WHERE user_id=$1 AND parent_trade_id IS NULL AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')",[userId]);
    openExposure=Number(exposure.rows[0]?.exposure||0);
-   if(!Number.isFinite(openExposure)||openExposure+notional>Number(risk.max_position_usd)) return NextResponse.json({ok:false,error:'Order blocked: projected account exposure exceeds max_position_usd.',currentExposure:openExposure,requestedNotional:notional,maxPositionUsd:Number(risk.max_position_usd)},{status:403});
+   if(!isWithinPositionLimit(openExposure,notional,Number(risk.max_position_usd))) return NextResponse.json({ok:false,error:'Order blocked: projected account exposure exceeds max_position_usd.',currentExposure:openExposure,requestedNotional:notional,maxPositionUsd:Number(risk.max_position_usd)},{status:403});
   }
   if(droGuard){
    const realized=await db().query("SELECT COALESCE(SUM(CASE WHEN realized_pnl<0 THEN -realized_pnl ELSE 0 END),0)::numeric AS loss FROM trades WHERE user_id=$1 AND closed_at>=CURRENT_DATE",[userId]);
