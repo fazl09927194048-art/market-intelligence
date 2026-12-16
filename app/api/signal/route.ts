@@ -7,14 +7,15 @@ import { normalizeMarketQuery } from '@/lib/market-request-validation';
 
 export const dynamic = 'force-dynamic';
 
-const NO_STORE = { 'Cache-Control': 'no-store' };
+// This endpoint is a public, read-only market feed; preserve extension CORS compatibility.
+const RESPONSE_HEADERS = { 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' };
 
 export async function GET(request: NextRequest) {
   const rate = consumeRateLimit(request, 'market-signal', 60);
   if (!rate.allowed) {
     return NextResponse.json(
       { error: 'Too many requests. Please retry shortly.', dataValid: false },
-      { status: 429, headers: { ...NO_STORE, 'Retry-After': String(rate.retryAfter) } },
+      { status: 429, headers: { ...RESPONSE_HEADERS, 'Retry-After': String(rate.retryAfter) } },
     );
   }
 
@@ -24,7 +25,7 @@ export async function GET(request: NextRequest) {
     limit: request.nextUrl.searchParams.get('limit'),
   });
   if (!parsed.ok) {
-    return NextResponse.json({ error: parsed.error, dataValid: false }, { status: 400, headers: NO_STORE });
+    return NextResponse.json({ error: parsed.error, dataValid: false }, { status: 400, headers: RESPONSE_HEADERS });
   }
 
   const { symbol, interval, limit } = parsed.value;
@@ -62,7 +63,7 @@ export async function GET(request: NextRequest) {
       fetchedAt: data.fetchedAt,
     }, {
       status: dataValid ? 200 : 503,
-      headers: { ...NO_STORE, 'X-Market-Data-Mode': 'futures-only', 'X-Data-Valid': String(dataValid) },
+      headers: { ...RESPONSE_HEADERS, 'X-Market-Data-Mode': 'futures-only', 'X-Data-Valid': String(dataValid) },
     });
   } catch {
     return NextResponse.json({
