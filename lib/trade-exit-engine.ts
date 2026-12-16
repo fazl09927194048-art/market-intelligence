@@ -1,9 +1,9 @@
-import { db, ensureExchangeSchema } from '@/lib/exchange/db';
+import { db, ensureExchangeSchema, withExchangeReconciliationLock } from '@/lib/exchange/db';
 
 type ExitDecision={tradeId:string;action:'HOLD'|'REVIEW'|'CLOSE'|'PROTECT';reason:string;confidence:number;context:any};
 const n=(v:unknown)=>{const x=Number(v);return Number.isFinite(x)?x:undefined};
 
-export async function evaluateTradeExits(userId:string,exchangeId:string,symbol?:string):Promise<{checked:number;decisions:ExitDecision[]}>{
+async function evaluateTradeExitsUnlocked(userId:string,exchangeId:string,symbol?:string):Promise<{checked:number;decisions:ExitDecision[]}>{
  await ensureExchangeSchema();
  const args:any[]=[userId,exchangeId];
  let where="user_id=$1 AND exchange_id=$2 AND state NOT IN ('CLOSED','REJECTED','CANCELED','CANCELLED','EXPIRED','FAILED','EMERGENCY_CLOSED')";
@@ -35,4 +35,9 @@ export async function evaluateTradeExits(userId:string,exchangeId:string,symbol?
   }
  }
  return {checked:r.rows.length,decisions};
+}
+
+/** Serialize conditional-exit evaluation and command transitions with exchange reconciliation. */
+export async function evaluateTradeExits(userId:string,exchangeId:string,symbol?:string):Promise<{checked:number;decisions:ExitDecision[]}>{
+ return withExchangeReconciliationLock(userId,exchangeId,()=>evaluateTradeExitsUnlocked(userId,exchangeId,symbol));
 }
