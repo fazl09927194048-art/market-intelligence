@@ -13,11 +13,9 @@ export async function POST(request: Request) {
     const body=parsed.value;
     const user = await registerUser({
       name: String(body.name || ''),
-      email: String(body.email || ''),
-      phone: undefined,
       password: String(body.password || '')
     });
-    return NextResponse.json({ ok: true, user }, { status: 201 });
+    return NextResponse.json({ ok: true, user: user.user, accountToken: user.accountToken }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     const message = e instanceof Error ? e.message : 'ثبت‌نام انجام نشد';
     const status = message.includes('قبلاً') ? 409 : message.includes('Database') ? 503 : 400;
