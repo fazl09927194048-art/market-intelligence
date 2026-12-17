@@ -208,7 +208,7 @@ async function generateConversationalReply(message:string,history:any[],cycle:an
     imageTradePlan,
   };
   try{
-    const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({model,temperature:providerConfig?.temperature??0.3,max_tokens:providerConfig?.maxTokens??1400,messages:[{role:'system',content:system},{role:'system',content:'Current structured context: '+JSON.stringify(payload)},...history.slice(-10).map((m:any)=>({role:m.role==='assistant'?'assistant':'user',content:String(m.text||'').slice(0,3000)})),{role:'user',content:message||'Please analyze the uploaded chart using the supplied vision evidence.'}]}),cache:'no-store',signal:AbortSignal.timeout(18000)});
+    const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({model,temperature:providerConfig?.temperature??0.3,max_tokens:providerConfig?.maxTokens??1400,messages:[{role:'system',content:system},{role:'system',content:'Current structured context (bounded snapshot): '+safeText(payload,48000)},...history.slice(-8).map((m:any)=>({role:m.role==='assistant'?'assistant':'user',content:String(m.text||'').slice(0,1500)})),{role:'user',content:safeText(message||'Please analyze the uploaded chart using the supplied vision evidence.',6000)}]}),cache:'no-store',signal:AbortSignal.timeout(18000)});
     if(!response.ok)throw new Error('chat provider returned HTTP '+response.status);
     const data:any=await response.json();const text=typeof data?.choices?.[0]?.message?.content==='string'?data.choices[0].message.content.trim():'';
     if(!text)throw new Error('chat provider returned an empty answer');
