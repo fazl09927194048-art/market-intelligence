@@ -219,6 +219,11 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
     `INSERT INTO auth_sessions(user_id,token_hash,expires_at,ip,user_agent) VALUES($1,$2,$3,$4,$5)`,
     [row.id, tokenHash(token), expires, meta?.ip?.slice(0,128) || null, meta?.userAgent?.slice(0,512) || null]
   );
+  // Bound the number of concurrently valid devices per account.
+  await database.query(
+    `DELETE FROM auth_sessions WHERE id IN (SELECT id FROM auth_sessions WHERE user_id=$1 ORDER BY last_seen_at DESC OFFSET 10)`,
+    [row.id]
+  );
   return { user: await userFromRow({...row,last_login_at:new Date()}), token, expires };
 }
 
