@@ -138,7 +138,7 @@ test('retrieves paginated V2 user trades and filters fills by the requested orde
   assert.equal(requests[1].pathname, '/api/v2/futures/user-trades');
   assert.equal(requests[1].searchParams.get('symbol'), 'BTC-SWAP-USDT');
   assert.equal(requests[2].searchParams.get('fromId'), '1');
-  assert.equal(result.complete, true);
+  assert.equal(result.complete, true, JSON.stringify(result));
   assert.equal(result.rows.length, 1);
   assert.equal(result.rows[0].id, '500');
   assert.equal(result.rows[0].orderId, 'target-order');
