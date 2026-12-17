@@ -109,3 +109,15 @@ test('does not mark a malformed position row as flat', () => {
     { symbol: 'ETHUSDT', positionAmt: '', quantity: 'bad', positionSide: 'LONG' },
   ] }), /malformed/);
 });
+
+
+test('does not trust a protective order when native status or closing direction is missing', () => {
+  const findings = buildRecoveryFindings({
+    remotePositions: [remote],
+    localTrades: [trade],
+    protection: { complete: true, orders: [{
+      symbol: 'BTCUSDT', type: 'STOP_MARKET', reduceOnly: true, quantity: '0.5',
+    }] },
+  });
+  assert.equal(findings[0]?.code, 'POSITION_UNPROTECTED');
+});
