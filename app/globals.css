@@ -135,3 +135,73 @@
   .big strong{font-size:24px}
   .sectionHead small{max-width:42%;text-align:end;overflow-wrap:anywhere}
 }
+
+
+/* DRO professional workspace containment pass */
+.aiPage,
+.aiPage *,
+.droSite,
+.droSite *{box-sizing:border-box}
+.aiPage{width:100%;min-width:0;overflow-x:clip}
+.aiPageTop,.aiHero,.aiPanelHead,.aiControls,.analystToolbar,.aiWorkspace,
+.aiDecision,.decisionStats,.deepSignalGrid,.auditGrid,.auditCols{min-width:0}
+.aiPageTop>*{min-width:0}
+.aiPageTop .brand{flex:0 0 auto}
+.aiPageTitle{min-width:0;overflow-wrap:anywhere}
+.aiControls{flex-wrap:wrap}
+.aiControls select,.aiControls button{min-height:42px;max-width:100%}
+.aiPanel,.aiDecision,.aiSide,.aiWorkspace>*,.chatHost{min-width:0;max-width:100%}
+.aiPanel{overflow:hidden}
+.analystToolbar{flex-wrap:wrap}
+.analystToolbar>input{min-width:0;width:100%}
+.analystToolbar>div{max-width:100%;flex-wrap:wrap}
+.analystGrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.analystCard{min-width:0;overflow-wrap:anywhere}
+.deepSignalGrid{grid-template-columns:repeat(auto-fit,minmax(120px,1fr))}
+.auditGrid{grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}
+.auditCols{grid-template-columns:repeat(2,minmax(0,1fr))}
+.aiChatPanel .chatHost{min-height:420px;max-height: min(680px,78dvh)}
+.droSite{max-width:calc(100vw - 12px);max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 12px)}
+.droPanel{width:min(430px,calc(100vw - 24px));max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 100px);display:flex;flex-direction:column}
+.droPanel main{min-height:0;max-height:none;flex:1 1 auto;overscroll-behavior:contain}
+.droPanel nav{flex:0 0 auto}
+.droPanel header,.droSettings{flex:0 0 auto}
+.droPanel nav button,.droPanel header button,.droSettings button{min-height:36px}
+.droPanel button:focus-visible,.aiPage button:focus-visible,.aiPage a:focus-visible,.aiPage select:focus-visible,.aiPage input:focus-visible{outline:2px solid #78e69b;outline-offset:2px}
+@media(max-width:760px){
+ .aiPage{padding:12px 12px calc(76px + env(safe-area-inset-bottom))}
+ .aiHero{gap:16px}
+ .aiHero h1{max-width:100%;overflow-wrap:anywhere}
+ .aiControls{width:100%;gap:7px}
+ .aiControls select{min-width:0;flex:1 1 120px}
+ .aiWorkspace{grid-template-columns:minmax(0,1fr)}
+ .aiSide{grid-template-columns:minmax(0,1fr)}
+ .analystGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .decisionStats{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .auditCols{grid-template-columns:minmax(0,1fr)}
+ .chatHost{height: min(620px,72dvh)}
+}
+@media(max-width:430px){
+ .aiPage{padding-left:10px;padding-right:10px}
+ .aiPageTop{gap:10px}
+ .aiPageTitle strong{font-size:12px}
+ .aiHero{padding-top:28px}
+ .aiHero h1{font-size:clamp(34px,10vw,43px)}
+ .analystGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:8px}
+ .analystCard{padding:8px}
+ .analystCard h3{font-size:10px}
+ .analystCard p{font-size:8px}
+ .decisionStats{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+ .decisionStats div{padding:9px}
+ .aiPanelHead{gap:8px;padding:12px}
+ .aiPanelHead h2{font-size:12px}
+ .aiChatPanel .chatHost{min-height:390px;height:68dvh}
+ .droPanel{width:calc(100vw - 20px);max-height:calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 88px)}
+ .droPanel.panelRight{right:0;left:auto}
+ .droPanel nav{grid-template-columns:repeat(5,minmax(0,1fr))}
+ .droPanel nav button{min-width:0}
+ .droPanel nav small{font-size:7px}
+}
+@media(prefers-reduced-motion:reduce){
+ .droSite *, .aiPage *{scroll-behavior:auto!important;animation-duration:.01ms!important;transition-duration:.01ms!important}
+}
