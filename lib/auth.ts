@@ -396,6 +396,36 @@ export async function disableTwoFactor(userId:string,password:string,code:string
   } finally { client.release(); }
 }
 
+export async function regenerateRecoveryCodes(userId:string,password:string,code:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  if(typeof password!=='string'||password.length<1||password.length>128) throw new Error('رمز عبور نادرست است');
+  if(typeof code!=='string'||!/^\\d{6}$/.test(code)) throw new Error('کد Authenticator باید ۶ رقمی باشد');
+  const client=await database.connect();
+  try {
+    await client.query('BEGIN');
+    const {rows}=await client.query(
+      'SELECT password_hash,totp_enabled,totp_secret_encrypted,totp_last_used_step FROM users WHERE id=$1 FOR UPDATE',[userId]
+    );
+    const row=rows[0];
+    if(!row||!(await verifyPassword(password,row.password_hash))) throw new Error('رمز عبور نادرست است');
+    if(!row.totp_enabled||!row.totp_secret_encrypted) throw new Error('احراز هویت دومرحله‌ای فعال نیست');
+    const step=matchTotpStep(decryptTotpSecret(row.totp_secret_encrypted),code);
+    if(step===null||(row.totp_last_used_step!==null&&row.totp_last_used_step!==undefined&&step<=Number(row.totp_last_used_step)))
+      throw new Error('کد Authenticator نامعتبر یا قبلاً استفاده‌شده است');
+    const codes=createRecoveryCodes(10);
+    await client.query('DELETE FROM auth_recovery_codes WHERE user_id=$1',[userId]);
+    for(const recoveryCode of codes) await client.query(
+      'INSERT INTO auth_recovery_codes(user_id,code_hash) VALUES($1,$2)',[userId,hashRecoveryCode(recoveryCode)]
+    );
+    await client.query('UPDATE users SET totp_last_used_step=$1,updated_at=NOW() WHERE id=$2',[step,userId]);
+    await client.query('COMMIT');
+    return codes;
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>undefined);
+    throw error;
+  } finally { client.release(); }
+}
+
 export async function getTwoFactorStatus(userId:string) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   const {rows}=await database.query(
