@@ -35,9 +35,9 @@ export default function MarketsTerminal(){
    if(!r.ok||d.dataValid!==true||!Array.isArray(d.markets))throw new Error(d.error||'Exchange market catalogue unavailable');
    const rows:Asset[]=d.markets.map((x:any)=>({symbol:String(x.symbol),name:String(x.name||x.baseAsset),price:Number(x.price),change24h:Number(x.change24h),volume24h:Number(x.volume24h),high24h:Number(x.high24h),low24h:Number(x.low24h),source:x.source,quality:x.quality}));
    setAssets(rows);const next:Record<string,number>={};for(const row of rows)if(Number.isFinite(row.price)&&row.price>0)next[row.symbol]=row.price;setPrices(next);
-   if(rows.length&&!rows.some(x=>x.symbol===symbol))setSymbol(rows[0].symbol);
+   if(rows.length&&assets.length===0&&!rows.some(x=>x.symbol===symbol))setSymbol(rows[0].symbol);
   }catch(e){setError(e instanceof Error?e.message:'Exchange markets unavailable');}
- },[market,symbol]);
+ },[market,assets.length]);
  const loadCandles=useCallback(async()=>{
   setLoading(true);setError('');
   try{const endpoint=market==='SPOT'?'/api/spot-klines':'/api/klines';
