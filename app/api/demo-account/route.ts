@@ -47,6 +47,11 @@ async function settleWeeklyFunding(userId: string) {
     `, [userId, WEEKLY_CREDIT]);
     const accountResult = await client.query('SELECT * FROM demo_accounts WHERE user_id=$1 FOR UPDATE', [userId]);
     let account = accountResult.rows[0];
+    await client.query(`
+      INSERT INTO demo_ledger(user_id, entry_type, amount, balance_after, reference, description)
+      VALUES($1,'WEEKLY_FUNDING',$2,$2,$3,'Initial demo account funding')
+      ON CONFLICT(reference) DO NOTHING
+    `, [userId, WEEKLY_CREDIT, `initial:${userId}`]);
     let nextAt = new Date(account.next_funding_at).getTime();
     const now = Date.now();
     let credits = 0;
