@@ -75,6 +75,23 @@ export function validateFuturesKlineRows(rows: unknown, interval: string, now = 
   return { candles: unique, rejected: rejected + candles.length - unique.length };
 }
 
+
+export type ValidatedBybitCandle = { time:number; open:number; high:number; low:number; close:number; volume:number };
+
+/** Validates Bybit V5 kline arrays (reverse chronological at source) and returns sorted unique candles. */
+export function validateBybitKlineRows(rows:unknown, interval:string, now=Date.now()): {candles:ValidatedBybitCandle[];rejected:number} {
+ if(!Array.isArray(rows)||!(INTERVAL_MS[interval]||interval==='1M')||!Number.isFinite(now)||now<=0)return {candles:[],rejected:Array.isArray(rows)?rows.length:0};
+ const candles:ValidatedBybitCandle[]=[];let rejected=0;
+ for(const row of rows){
+  if(!Array.isArray(row)||row.length<6){rejected++;continue;}
+  const [time,open,high,low,close,volume]=row.slice(0,6).map(finite);
+  if([time,open,high,low,close,volume].some(v=>v===null)||!Number.isSafeInteger(time)||time!<=0||time!>now+30_000||open!<=0||high!<=0||low!<=0||close!<=0||volume!<0||high!<Math.max(open!,close!,low!)||low!>Math.min(open!,close!)){rejected++;continue;}
+  candles.push({time:time!,open:open!,high:high!,low:low!,close:close!,volume:volume!});
+ }
+ candles.sort((x,y)=>x.time-y.time);const unique=candles.filter((x,i)=>i===0||candles[i-1].time!==x.time);
+ return {candles:unique,rejected:rejected+candles.length-unique.length};
+}
+
 export type ValidatedToobitCandle = {
   time: number; open: number; high: number; low: number; close: number; volume: number;
   quoteVolume?: number; trades?: number; takerBuyBaseVolume?: number; takerBuyQuoteVolume?: number;
