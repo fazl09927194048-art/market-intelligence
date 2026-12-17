@@ -412,6 +412,7 @@ export async function isLoginTemporarilyBlocked(identifier:string,ip:string) {
 export async function recordFailedLogin(identifier:string,ip:string) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   const key=loginAttemptBucket(identifier,ip);
+  await database.query("DELETE FROM auth_login_attempts WHERE window_started_at < NOW()-INTERVAL '1 day'");
   const {rows}=await database.query(
     `INSERT INTO auth_login_attempts(bucket_key,failures,window_started_at,blocked_until)
      VALUES($1,1,NOW(),NULL)
