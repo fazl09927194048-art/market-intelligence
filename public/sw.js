@@ -13,9 +13,9 @@ self.addEventListener('fetch',event=>{
  if(request.mode==='navigate'){
   // Never cache HTML documents: authenticated pages may contain account or trading data.
   // Use a generic reconnect screen only when the server cannot be reached.
-  event.respondWith(fetch(request).then(response=>{
-   if([502,503,504].includes(response.status))return caches.match('/offline.html').then(fallback=>fallback||response);
+  event.respondWith(fetch(request).catch(()=>caches.match('/offline.html')).then(response=>{
+   if(response&&[502,503,504].includes(response.status))return caches.match('/offline.html').then(fallback=>fallback||response);
    return response;
-  }).catch(()=>caches.match('/offline.html')));
+  }));
  }
 });
