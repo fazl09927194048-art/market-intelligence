@@ -356,6 +356,9 @@ export async function enableTwoFactor(userId:string,code:string) {
     for(const recoveryCode of codes) await client.query(
       'INSERT INTO auth_recovery_codes(user_id,code_hash) VALUES($1,$2)',[userId,hashRecoveryCode(recoveryCode)]
     );
+    // Force every device to re-authenticate with the newly enabled second factor.
+    await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+    await client.query('DELETE FROM auth_login_challenges WHERE user_id=$1',[userId]);
     await client.query('COMMIT');
     return codes;
   } catch(error) {
