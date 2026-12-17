@@ -64,7 +64,8 @@ function safeModel(value: unknown, fallback: string) {
 
 export async function getDroAiProviderConfig(userId: string): Promise<DroAiProviderConfig> {
   const environmentKey = process.env.DRO_CHAT_API_KEY || process.env.OPENAI_API_KEY || '';
-  const rawEnvironmentEndpoint = (process.env.DRO_CHAT_ENDPOINT || process.env.DRO_VISION_ENDPOINT || DEFAULTS.baseUrl).replace(/\\/+$/, '');
+  let rawEnvironmentEndpoint = String(process.env.DRO_CHAT_ENDPOINT || process.env.DRO_VISION_ENDPOINT || DEFAULTS.baseUrl);
+  while (rawEnvironmentEndpoint.endsWith('/')) rawEnvironmentEndpoint = rawEnvironmentEndpoint.slice(0, -1);
   const environmentBase = rawEnvironmentEndpoint.endsWith('/chat/completions') ? rawEnvironmentEndpoint.slice(0, -'/chat/completions'.length) : rawEnvironmentEndpoint;
   const environmentChatModel = process.env.DRO_CHAT_MODEL || process.env.OPENAI_CHAT_MODEL || DEFAULTS.chatModel;
   const environmentVisionModel = process.env.DRO_VISION_MODEL || process.env.OPENAI_VISION_MODEL || environmentChatModel;
