@@ -157,16 +157,16 @@ export default function StrategyLabClient() {
   const clearToken=()=>setToken('');
   const cell=(value:unknown)=>String(value??'—');
   const styles:Record<string,React.CSSProperties>={
-    page:{minHeight:'100vh',background:'#05070a',color:'#f4f7fb',padding:'28px 18px 90px',fontFamily:'Inter,system-ui,sans-serif'},
-    wrap:{maxWidth:1250,margin:'0 auto'},
-    panel:{background:'linear-gradient(145deg,#0d1219,#090d12)',border:'1px solid #202936',borderRadius:16,padding:18,marginTop:16},
+    page:{minHeight:'100vh',background:'#05070a',color:'#f4f7fb',padding:'clamp(16px,3vw,32px) clamp(12px,2.5vw,24px) 72px',fontFamily:'Inter,system-ui,sans-serif',boxSizing:'border-box',width:'100%',overflowX:'hidden'},
+    wrap:{maxWidth:1250,width:'100%',minWidth:0,margin:'0 auto'},
+    panel:{background:'linear-gradient(145deg,#0d1219,#090d12)',border:'1px solid #202936',borderRadius:16,padding:'clamp(12px,2.2vw,20px)',marginTop:16,minWidth:0,maxWidth:'100%',boxSizing:'border-box'},
     label:{display:'block',fontSize:11,color:'#9aa6b7',marginBottom:7,fontWeight:700},
-    input:{width:'100%',background:'#080c11',color:'#edf2f8',border:'1px solid #2a3442',borderRadius:9,padding:'11px 12px',fontSize:13,minWidth:0},
-    button:{background:'#153a28',border:'1px solid #2d754b',color:'#b8f5cd',borderRadius:9,padding:'11px 16px',fontWeight:800,cursor:'pointer'},
-    secondary:{background:'#101923',border:'1px solid #344254',color:'#d2dbe7',borderRadius:9,padding:'11px 16px',fontWeight:800,cursor:'pointer'},
+    input:{width:'100%',maxWidth:'100%',boxSizing:'border-box',background:'#080c11',color:'#edf2f8',border:'1px solid #2a3442',borderRadius:9,padding:'11px 12px',fontSize:13,minWidth:0,minHeight:44},
+    button:{background:'#153a28',border:'1px solid #2d754b',color:'#b8f5cd',borderRadius:9,padding:'11px 14px',fontWeight:800,cursor:'pointer',minHeight:44,maxWidth:'100%',whiteSpace:'normal',lineHeight:1.35},
+    secondary:{background:'#101923',border:'1px solid #344254',color:'#d2dbe7',borderRadius:9,padding:'11px 14px',fontWeight:800,cursor:'pointer',minHeight:44,maxWidth:'100%',whiteSpace:'normal',lineHeight:1.35},
     muted:{color:'#8793a4',fontSize:12,lineHeight:1.6},
-    grid:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(180px,1fr))',gap:12},
-    tableWrap:{overflowX:'auto',marginTop:12},
+    grid:{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,190px),1fr))',gap:12,minWidth:0},
+    tableWrap:{overflowX:'auto',overscrollBehaviorX:'contain',WebkitOverflowScrolling:'touch',maxWidth:'100%',minWidth:0,marginTop:12},
     th:{textAlign:'left',fontSize:10,color:'#91a0b3',padding:'11px 10px',borderBottom:'1px solid #293341',whiteSpace:'nowrap'},
     td:{fontSize:12,padding:'12px 10px',borderBottom:'1px solid #1b2530',whiteSpace:'nowrap'},
   };
