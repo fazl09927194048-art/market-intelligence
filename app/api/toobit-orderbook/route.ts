@@ -5,8 +5,9 @@ export const dynamic='force-dynamic';
 export async function GET(request:NextRequest){
  const rate=consumeRateLimit(request,'toobit-orderbook',90);
  if(!rate.allowed)return NextResponse.json({error:'Too many requests.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
- const symbol=(request.nextUrl.searchParams.get('symbol')||'BTC-SWAP-USDT').toUpperCase();
- if(!/^[A-Z0-9-]{2,32}$/.test(symbol))return NextResponse.json({error:'Invalid market symbol.'},{status:400});
+ const marketType=(request.nextUrl.searchParams.get('market')||'FUTURES').toUpperCase();
+ const symbol=(request.nextUrl.searchParams.get('symbol')||(marketType==='SPOT'?'BTCUSDT':'BTC-SWAP-USDT')).toUpperCase();
+ if(!['SPOT','FUTURES'].includes(marketType)||!(/^[A-Z0-9]{2,20}$/.test(symbol)&&marketType==='SPOT'||/^[A-Z0-9-]{2,32}$/.test(symbol)&&marketType==='FUTURES'&&symbol.endsWith('-SWAP-USDT')))return NextResponse.json({error:'Invalid market symbol.'},{status:400});
  const limit=Math.min(100,Math.max(20,Math.floor(Number(request.nextUrl.searchParams.get('limit')||20))));
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4500);
  try{
@@ -19,7 +20,7 @@ export async function GET(request:NextRequest){
   const bids=validated.bids,asks=validated.asks,buyValue=bids.reduce((s,x)=>s+x.value,0),sellValue=asks.reduce((s,x)=>s+x.value,0),total=buyValue+sellValue;
   if(!Number.isFinite(total)||total<=0)throw new Error('Invalid aggregate depth.');
   const buyPct=buyValue/total*100;
-  return NextResponse.json({symbol,bids,asks,buyValue,sellValue,buyPct,sellPct:100-buyPct,imbalance:(buyValue-sellValue)/total*100,latencyMs:Math.round(performance.now()-started),source:'Toobit',marketType:'FUTURES',fetchedAt:new Date().toISOString(),providerTime:book.t,dataValid:true},{headers:{'Cache-Control':'no-store','X-Data-Quality':'valid'}});
+  return NextResponse.json({symbol,bids,asks,buyValue,sellValue,buyPct,sellPct:100-buyPct,imbalance:(buyValue-sellValue)/total*100,latencyMs:Math.round(performance.now()-started),source:'Toobit',marketType,fetchedAt:new Date().toISOString(),providerTime:book.t,dataValid:true},{headers:{'Cache-Control':'no-store','X-Data-Quality':'valid'}});
  }catch(error){return NextResponse.json({error:error instanceof Error?error.message:'Toobit order book unavailable.',dataValid:false},{status:503,headers:{'Cache-Control':'no-store'}});}
  finally{clearTimeout(timer);}
 }
