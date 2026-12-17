@@ -26,7 +26,7 @@ async function ensureAuthSchema(database: Pool) {
     CREATE TABLE IF NOT EXISTS users (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       name TEXT NOT NULL,
-      email TEXT NOT NULL,
+      email TEXT,
       phone TEXT,
       password_hash TEXT NOT NULL,
       email_verified BOOLEAN NOT NULL DEFAULT FALSE,
@@ -35,7 +35,11 @@ async function ensureAuthSchema(database: Pool) {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       last_login_at TIMESTAMPTZ
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx ON users (LOWER(email));
+    ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS account_token_hash TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS account_token_hint TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx ON users (LOWER(email)) WHERE email IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS users_account_token_hash_uidx ON users (account_token_hash) WHERE account_token_hash IS NOT NULL;
     ALTER TABLE users ALTER COLUMN phone DROP NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS users_phone_uidx ON users (phone);
     CREATE TABLE IF NOT EXISTS auth_sessions (
@@ -74,6 +78,7 @@ export type AuthUser = {
   id: string;
   name: string;
   email: string;
+  accountTokenHint?: string | null;
   phone: string | null;
   emailVerified: boolean;
   phoneVerified: boolean;
@@ -88,16 +93,19 @@ function normalizePhone(v: string) {
 function validEmail(v: string) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); }
 function validPhone(v: string) { return /^\+?[0-9]{8,16}$/.test(v); }
 
+const SCRYPT_V2 = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+
 async function hashPassword(password: string) {
   const salt = randomBytes(16).toString('hex');
-  const key = (await scrypt(password, salt, 64)) as Buffer;
-  return `scrypt:${salt}:${key.toString('hex')}`;
+  const key = (await scrypt(password, salt, 64, SCRYPT_V2)) as Buffer;
+  return `scrypt-v2:${salt}:${key.toString('hex')}`;
 }
 
 async function verifyPassword(password: string, stored: string) {
   const [scheme, salt, hex] = stored.split(':');
-  if (scheme !== 'scrypt' || !salt || !hex) return false;
-  const key = (await scrypt(password, salt, 64)) as Buffer;
+  if (!['scrypt','scrypt-v2'].includes(scheme) || !salt || !hex) return false;
+  // Preserve compatibility with accounts created before the stronger work factor.
+  const key = (await scrypt(password, salt, 64, scheme === 'scrypt-v2' ? SCRYPT_V2 : undefined)) as Buffer;
   const expected = Buffer.from(hex, 'hex');
   return expected.length === key.length && timingSafeEqual(expected, key);
 }
@@ -143,7 +151,8 @@ async function userFromRow(row: any): Promise<AuthUser> {
   return {
     id: String(row.id),
     name: String(row.name),
-    email: String(row.email),
+    email: row.email ? String(row.email) : '',
+    accountTokenHint: row.account_token_hint ? String(row.account_token_hint) : null,
     phone: row.phone ? String(row.phone) : null,
     emailVerified: Boolean(row.email_verified),
     phoneVerified: Boolean(row.phone_verified),
@@ -152,31 +161,31 @@ async function userFromRow(row: any): Promise<AuthUser> {
   };
 }
 
-export async function registerUser(input: {name:string; email:string; phone?:string; password:string}) {
+function createAccountToken() {
+  // 250 decimal digits = ~830 bits of entropy. Each digit comes from the
+  // operating system CSPRNG; no Math.random or predictable identifiers.
+  return Array.from({ length: 250 }, () => String(randomInt(0, 10))).join('');
+}
+
+export async function registerUser(input: {name:string; password:string}) {
   const database = db();
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
   const name = input.name.trim().replace(/\s+/g, ' ');
-  const email = normalizeEmail(input.email);
-  const phone = normalizePhone(input.phone || '');
   if (name.length < 2 || name.length > 80) throw new Error('نام باید بین ۲ تا ۸۰ کاراکتر باشد');
-  if (!validEmail(email)) throw new Error('ایمیل معتبر نیست');
-  const normalizedPhone = phone || null;
-  if (input.password.length < 8 || input.password.length > 128) throw new Error('رمز عبور باید حداقل ۸ کاراکتر باشد');
-
-  const passwordHash = await hashPassword(input.password);
-  try {
-    const { rows } = await database.query(
-      `INSERT INTO users(name,email,phone,password_hash)
-       VALUES($1,$2,$3,$4)
-       RETURNING id,name,email,phone,email_verified,phone_verified,created_at,last_login_at`,
-      [name,email,normalizedPhone,passwordHash]
-    );
-    return userFromRow(rows[0]);
-  } catch (e: any) {
-    if (e?.code === '23505') throw new Error('این ایمیل یا شماره تلفن قبلاً ثبت شده است');
-    throw e;
+  if (typeof input.password !== 'string' || input.password.length < 10 || input.password.length > 128) {
+    throw new Error('رمز عبور باید حداقل ۱۰ و حداکثر ۱۲۸ کاراکتر باشد');
   }
+  const accountToken = createAccountToken();
+  const accountTokenHash = tokenHash(accountToken);
+  const passwordHash = await hashPassword(input.password);
+  const { rows } = await database.query(
+    `INSERT INTO users(name,email,phone,password_hash,account_token_hash,account_token_hint)
+     VALUES($1,NULL,NULL,$2,$3,$4)
+     RETURNING id,name,email,phone,account_token_hint,email_verified,phone_verified,created_at,last_login_at`,
+    [name,passwordHash,accountTokenHash,accountToken.slice(-6)]
+  );
+  return { user: await userFromRow(rows[0]), accountToken };
 }
 
 export async function loginUser(identifier: string, password: string, meta?: {ip?:string; userAgent?:string}) {
@@ -184,10 +193,14 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
   if (typeof password !== 'string' || password.length < 1 || password.length > 128) throw new Error('اطلاعات ورود نادرست است');
-  const normalized = identifier.includes('@') ? normalizeEmail(identifier) : normalizePhone(identifier);
+  const isAccountToken = /^\d{250}$/.test(identifier);
+  const normalized = isAccountToken ? tokenHash(identifier) : (identifier.includes('@') ? normalizeEmail(identifier) : normalizePhone(identifier));
   const { rows } = await database.query(
-    `SELECT id,name,email,phone,password_hash,email_verified,phone_verified,created_at,last_login_at
-     FROM users WHERE LOWER(email)=LOWER($1) OR (phone IS NOT NULL AND phone=$1) LIMIT 1`, [normalized]
+    `SELECT id,name,email,phone,account_token_hint,password_hash,email_verified,phone_verified,created_at,last_login_at
+     FROM users
+     WHERE (account_token_hash IS NOT NULL AND account_token_hash=$1)
+        OR ($2=FALSE AND (LOWER(email)=LOWER($3) OR (phone IS NOT NULL AND phone=$3)))
+     LIMIT 1`, [normalized,isAccountToken,normalized]
   );
   const row = rows[0];
   if (!row || !(await verifyPassword(password, row.password_hash))) throw new Error('اطلاعات ورود نادرست است');
@@ -208,7 +221,7 @@ export async function getCurrentUser(cookieHeader: string | null) {
   if (database) await ensureAuthSchema(database);
   if (!database || !token) return null;
   const { rows } = await database.query(
-    `SELECT u.id,u.name,u.email,u.phone,u.email_verified,u.phone_verified,u.created_at,u.last_login_at
+    `SELECT u.id,u.name,u.email,u.phone,u.account_token_hint,u.email_verified,u.phone_verified,u.created_at,u.last_login_at
      FROM auth_sessions s JOIN users u ON u.id=s.user_id
      WHERE s.token_hash=$1 AND s.expires_at>NOW() LIMIT 1`, [tokenHash(token)]
   );
@@ -317,4 +330,23 @@ export async function findUserForVerification(identifier:string) {
   const normalized=identifier.includes('@')?normalizeEmail(identifier):normalizePhone(identifier);
   const {rows}=await database.query(`SELECT id,name,email,phone,email_verified,phone_verified,created_at,last_login_at FROM users WHERE LOWER(email)=LOWER($1) OR phone=$1 LIMIT 1`,[normalized]);
   return rows[0]?userFromRow(rows[0]):null;
+}
+
+export async function changeUserPassword(userId:string,currentPassword:string,newPassword:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  if(typeof newPassword!=='string'||newPassword.length<10||newPassword.length>128) throw new Error('رمز جدید باید حداقل ۱۰ و حداکثر ۱۲۸ کاراکتر باشد');
+  const {rows}=await database.query('SELECT password_hash FROM users WHERE id=$1 LIMIT 1',[userId]);
+  if(!rows[0]||!(await verifyPassword(currentPassword,rows[0].password_hash))) throw new Error('رمز فعلی نادرست است');
+  const hash=await hashPassword(newPassword);
+  await database.query('UPDATE users SET password_hash=$1,updated_at=NOW() WHERE id=$2',[hash,userId]);
+  await database.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+}
+export async function rotateUserAccountToken(userId:string,password:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const {rows}=await database.query('SELECT password_hash FROM users WHERE id=$1 LIMIT 1',[userId]);
+  if(!rows[0]||!(await verifyPassword(password,rows[0].password_hash))) throw new Error('برای تعویض توکن، رمز عبور فعلی را درست وارد کن');
+  const accountToken=createAccountToken();
+  await database.query('UPDATE users SET account_token_hash=$1,account_token_hint=$2,updated_at=NOW() WHERE id=$3',[tokenHash(accountToken),accountToken.slice(-6),userId]);
+  await database.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+  return accountToken;
 }

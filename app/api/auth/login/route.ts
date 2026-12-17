@@ -17,7 +17,7 @@ export async function POST(request: Request) {
       ip: request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || undefined,
       userAgent: request.headers.get('user-agent') || undefined
     });
-    const response = NextResponse.json({ ok:true, user:result.user });
+    const response = NextResponse.json({ ok:true, user:result.user }, { headers: { 'Cache-Control': 'no-store' } });
     response.headers.append('Set-Cookie', sessionCookie(result.token, result.expires));
     return response;
   } catch (e) {
