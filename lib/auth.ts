@@ -399,7 +399,7 @@ export async function revokeOtherUserSessions(userId:string,cookieHeader:string|
 function loginAttemptBucket(identifier:string,ip:string) {
   const secret=process.env.AUTH_SECRET;
   if(!secret) throw new Error('AUTH_SECRET is not configured');
-  const normalized=/^\\d{250}$/.test(identifier)?tokenHash(identifier):(identifier.includes('@')?normalizeEmail(identifier):normalizePhone(identifier));
+  const normalized=/^\d{250}$/.test(identifier)?tokenHash(identifier):(identifier.includes('@')?normalizeEmail(identifier):normalizePhone(identifier));
   return createHmac('sha256',secret).update('dro-login-attempt-v1\\0').update(ip.slice(0,128)).update('\\0').update(normalized).digest('hex');
 }
 export async function isLoginTemporarilyBlocked(identifier:string,ip:string) {
