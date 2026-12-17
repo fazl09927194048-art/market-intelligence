@@ -1,24 +1,72 @@
 <!doctype html>
-<html lang="en">
+<html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#05070a">
-  <title>DRO · Offline</title>
+  <meta name="robots" content="noindex,nofollow">
+  <title>DRO · در حال اتصال مجدد</title>
   <style>
-    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#05070a;color:#eef4f0;font:15px/1.6 system-ui,sans-serif}
-    main{width:min(520px,100%);padding:28px;border:1px solid #26352c;border-radius:18px;background:#0a100d}
-    .mark{color:#7ee6a0;font-size:12px;font-weight:900;letter-spacing:.16em}
-    h1{margin:14px 0 8px;font-size:clamp(28px,7vw,42px);line-height:1.05}
-    p{color:#a1afa6}button{margin-top:12px;padding:11px 16px;border:1px solid #477957;border-radius:10px;background:#102219;color:#a5f0b8;font-weight:800}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:#05070a;color:#eef4f0;font:15px/1.9 system-ui,sans-serif}
+    main{width:min(520px,100%);padding:28px;border:1px solid #26352c;border-radius:18px;background:#0a100d;box-shadow:0 20px 70px #0008}
+    .mark{color:#7ee6a0;font-size:12px;font-weight:900;letter-spacing:.12em;direction:ltr;text-align:left}
+    .state{display:inline-flex;align-items:center;gap:8px;margin-top:18px;padding:5px 10px;border:1px solid #455b4b;border-radius:99px;color:#b9d8c1;font-size:12px}
+    .dot{width:7px;height:7px;border-radius:50%;background:#e5b85c;box-shadow:0 0 12px #e5b85c88}
+    h1{margin:14px 0 8px;font-size:clamp(25px,7vw,36px);line-height:1.35}
+    p{color:#a1afa6;margin:8px 0}
+    .hint{font-size:13px;color:#829187}
+    .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:20px}
+    button{padding:11px 16px;border:1px solid #477957;border-radius:10px;background:#102219;color:#a5f0b8;font-weight:800;font-size:14px}
+    #count{color:#829187;font-size:12px}
   </style>
 </head>
 <body>
   <main>
     <div class="mark">DRO · MARKET INTELLIGENCE</div>
-    <h1>You’re offline</h1>
-    <p>Live prices, analysis, exchange status and account data need an active connection. Reconnect to the internet and try again. This offline page does not display cached account or trading information.</p>
-    <button type="button" onclick="location.reload()">Try again</button>
+    <div class="state"><span class="dot"></span><span id="state">در حال بررسی اتصال به سرور</span></div>
+    <h1>ارتباط با DRO موقتاً برقرار نیست</h1>
+    <p>ممکن است سرور در حال راه‌اندازی مجدد باشد یا ارتباط اینترنت برای لحظه‌ای قطع شده باشد. این صفحه به‌تنهایی به معنی آفلاین بودن گوشی نیست.</p>
+    <p class="hint">به محض در دسترس قرار گرفتن سرویس، صفحه به‌صورت خودکار دوباره بارگذاری می‌شود. اطلاعات حساب و معاملات از این صفحه نمایش داده یا ذخیره نمی‌شوند.</p>
+    <div class="actions">
+      <button type="button" id="retry">تلاش مجدد</button>
+      <span id="count">تلاش مجدد خودکار تا ۸ ثانیه دیگر</span>
+    </div>
   </main>
+  <script>
+    (() => {
+      const state = document.getElementById('state');
+      const count = document.getElementById('count');
+      const retry = document.getElementById('retry');
+      let remaining = 8;
+      let busy = false;
+      const attempt = async () => {
+        if (busy) return;
+        busy = true;
+        state.textContent = 'در حال بررسی اتصال به DRO';
+        try {
+          const response = await fetch('/api/health?reconnect=' + Date.now(), { cache: 'no-store', headers: { 'cache-control': 'no-cache' } });
+          if (response.ok) {
+            location.replace('/?reconnected=' + Date.now());
+            return;
+          }
+          state.textContent = 'سرور هنوز آماده نیست؛ تلاش ادامه دارد';
+        } catch {
+          state.textContent = navigator.onLine ? 'سرور فعلاً پاسخ نمی‌دهد' : 'اتصال اینترنت گوشی برقرار نیست';
+        } finally {
+          busy = false;
+        }
+        remaining = 8;
+      };
+      retry.addEventListener('click', attempt);
+      window.addEventListener('online', attempt);
+      window.setInterval(() => {
+        if (busy) return;
+        remaining -= 1;
+        if (remaining <= 0) { attempt(); return; }
+        count.textContent = 'تلاش مجدد خودکار تا ' + remaining + ' ثانیه دیگر';
+      }, 1000);
+      window.setTimeout(attempt, 1200);
+    })();
+  </script>
 </body>
 </html>
