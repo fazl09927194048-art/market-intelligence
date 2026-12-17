@@ -59,3 +59,28 @@ test('flags exchange positions without a local DRO trade', () => {
 test('rejects unknown position snapshot shapes', () => {
   assert.throws(() => normalizeRecoveryPositions({ data: [] }), /unknown shape/);
 });
+
+test('flags exchange and local position quantity mismatches', () => {
+  const findings = buildRecoveryFindings({
+    remotePositions: [{ ...remote, quantity: 0.8 }],
+    localTrades: [{ ...trade, remaining_quantity: '0.5' }],
+    protection: { complete: true, orders: [{
+      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', reduceOnly: true,
+      status: 'NEW', quantity: '0.8',
+    }] },
+  });
+  assert.equal(findings[0]?.code, 'POSITION_QUANTITY_MISMATCH');
+  assert.equal(findings[0]?.severity, 'CRITICAL');
+});
+
+test('keeps partially filled canceled trades in exposure reconciliation when remaining quantity is non-zero', () => {
+  const findings = buildRecoveryFindings({
+    remotePositions: [remote],
+    localTrades: [{ ...trade, state: 'CANCELED', filled_quantity: '0.5', closed_quantity: '0', remaining_quantity: '0.5' }],
+    protection: { complete: true, orders: [{
+      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', reduceOnly: true,
+      status: 'NEW', quantity: '0.5',
+    }] },
+  });
+  assert.deepEqual(findings, []);
+});
