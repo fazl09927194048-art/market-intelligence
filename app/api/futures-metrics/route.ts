@@ -6,7 +6,7 @@ export async function GET(request:NextRequest){
  const rate=consumeRateLimit(request,'futures-market-metrics',60);
  if(!rate.allowed)return NextResponse.json({error:'Too many requests.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  const exchange=(request.nextUrl.searchParams.get('exchange')||'BINANCE').toUpperCase(),symbol=(request.nextUrl.searchParams.get('symbol')||'BTCUSDT').toUpperCase();
- if(!['BINANCE','TOOBIT'].includes(exchange)||!(/^[A-Z0-9-]{2,32}$/.test(symbol)))return NextResponse.json({error:'Invalid exchange or symbol.'},{status:400});
+ if(!['BINANCE','TOOBIT','BYBIT'].includes(exchange)||!(/^[A-Z0-9-]{2,32}$/.test(symbol)))return NextResponse.json({error:'Invalid exchange or symbol.'},{status:400});
  if(symbol.includes('-')&&exchange!=='TOOBIT'||!symbol.includes('-')&&exchange==='TOOBIT')return NextResponse.json({error:'Symbol format does not match the selected exchange.'},{status:400});
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4500);
  try{
@@ -16,7 +16,7 @@ export async function GET(request:NextRequest){
    if(!pr.ok||!oi.ok)throw new Error('Binance Futures metrics unavailable.');
    const [p,o]=await Promise.all([pr.json(),oi.json()]);
    fundingRate=num(p.lastFundingRate);nextFundingTime=num(p.nextFundingTime);markPrice=num(p.markPrice);indexPrice=num(p.indexPrice);openInterest=num(o.openInterest);
-  }else{
+  }else if(exchange==='TOOBIT'){
    const [fr,mr,or]=await Promise.all([
     fetch('https://api.toobit.com/api/v1/futures/fundingRate?symbol='+encodeURIComponent(symbol),{signal:controller.signal,cache:'no-store'}),
     fetch('https://api.toobit.com/quote/v1/markPrice?symbol='+encodeURIComponent(symbol),{signal:controller.signal,cache:'no-store'}),
@@ -27,6 +27,12 @@ export async function GET(request:NextRequest){
    const funding=Array.isArray(f)?f.find((x:any)=>x?.symbol===symbol):f;
    const interest=Array.isArray(o?.openInterestList)?o.openInterestList.find((x:any)=>x?.symbol===symbol):null;
    fundingRate=num(funding?.rate);nextFundingTime=num(funding?.nextFundingTime);markPrice=num(m?.price);openInterest=num(interest?.size);
+  }else{
+   const response=await fetch('https://api.bybit.com/v5/market/tickers?category=linear&symbol='+encodeURIComponent(symbol),{signal:controller.signal,cache:'no-store'});
+   if(!response.ok)throw new Error('Bybit Futures metrics HTTP '+response.status);
+   const payload=await response.json(),row=payload?.retCode===0&&Array.isArray(payload?.result?.list)?payload.result.list[0]:null;
+   if(!row)throw new Error(payload?.retMsg||'Bybit returned no Futures metrics');
+   fundingRate=num(row.fundingRate);nextFundingTime=num(row.nextFundingTime);markPrice=num(row.markPrice);indexPrice=num(row.indexPrice);openInterest=num(row.openInterest);
   }
   const valid=fundingRate!==null&&markPrice!==null&&markPrice>0&&openInterest!==null&&openInterest>=0;
   if(!valid)throw new Error('Futures metrics response failed validation.');
