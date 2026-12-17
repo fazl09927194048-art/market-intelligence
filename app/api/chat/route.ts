@@ -349,7 +349,9 @@ export async function POST(request: NextRequest) {
     });
     void persistPrediction(prediction).catch(() => undefined);
     const imageFingerprint = imageData ? createHash('sha256').update(imageData).digest('hex') : 'no-image';
-    const key = `${symbol}|${interval}|${message}|${JSON.stringify(body?.toolContext || {})}|${imageFingerprint}`.slice(0, 50000);
+    const historyFingerprint = createHash('sha256').update(JSON.stringify(history)).digest('hex');
+    // Never coalesce identical prompts across users or distinct conversation contexts.
+    const key = `${sessionUserId}|${symbol}|${interval}|${message}|${historyFingerprint}|${JSON.stringify(body?.toolContext || {})}|${imageFingerprint}`.slice(0, 50000);
     const existing = inFlight.get(key);
     if (existing) {
       const result = await existing;
