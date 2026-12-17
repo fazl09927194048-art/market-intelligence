@@ -148,9 +148,15 @@ test('PostgreSQL auth flow enforces TOTP replay, recovery rotation, single-use a
     if (!newPasswordLogin.challengeRequired) throw new Error('Expected a 2FA challenge after password change');
     const postPasswordSession = await completeTwoFactorLogin(newPasswordLogin.challengeToken, rotatedCodes[3]);
     const postPasswordCookie = sessionCookie(postPasswordSession.token, postPasswordSession.expires);
+    const pendingBeforeTokenRotation = await loginUser(registered.accountToken, 'integration-password-rotated-2026');
+    if (!pendingBeforeTokenRotation.challengeRequired) throw new Error('Expected a pending challenge before token rotation');
     const newAccountToken = await rotateUserAccountToken(userId, 'integration-password-rotated-2026');
-    assert.match(newAccountToken, /^\\d{250}$/);
+    assert.match(newAccountToken, /^\d{250}$/);
     assert.equal(await getCurrentUser(postPasswordCookie), null);
+    await assert.rejects(
+      completeTwoFactorLogin(pendingBeforeTokenRotation.challengeToken, rotatedCodes[4]),
+      /منقضی|معتبر نیست|نامعتبر/
+    );
     await assert.rejects(
       loginUser(registered.accountToken, 'integration-password-rotated-2026'),
       /نادرست/
