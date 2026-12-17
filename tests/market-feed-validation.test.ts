@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateFuturesKlineRows, validateOrderBookLevels, hasContiguousFuturesCandles } from '../lib/market-feed-validation';
+import { validateFuturesKlineRows, validateToobitKlineRows, validateOrderBookLevels, hasContiguousFuturesCandles } from '../lib/market-feed-validation';
 
 const kline = (overrides: Record<number, unknown> = {}) => {
   const row: unknown[] = [60_000, '100', '110', '95', '105', '12', 119_999, '1260', 42, '5', '525', '0'];
@@ -33,6 +33,40 @@ test('sorts candles and rejects duplicate open timestamps', () => {
   assert.deepEqual(result.candles.map(c => c.time), [60_000, 120_000]);
   assert.equal(result.rejected, 0);
   const duplicate = validateFuturesKlineRows([kline(), kline()], '1m', 130_000);
+  assert.equal(duplicate.candles.length, 1);
+  assert.equal(duplicate.rejected, 1);
+});
+
+const toobitKline = (overrides: Record<number, unknown> = {}) => {
+  const row: unknown[] = [60_000, '100', '110', '95', '105', '12', 0, '1260', 42, '5', '525'];
+  for (const [index, value] of Object.entries(overrides)) row[Number(index)] = value;
+  return row;
+};
+
+test('validates Toobit OHLC rows while ignoring its deprecated index 6 field', () => {
+  const result = validateToobitKlineRows([toobitKline()], '1m', 130_000);
+  assert.equal(result.candles.length, 1);
+  assert.equal(result.rejected, 0);
+  assert.equal(result.candles[0].quoteVolume, 1260);
+  assert.equal(result.candles[0].trades, 42);
+});
+
+test('rejects malformed, future and impossible Toobit candles', () => {
+  const result = validateToobitKlineRows([
+    toobitKline({ 1: 'NaN' }),
+    toobitKline({ 0: 200_000 }),
+    toobitKline({ 2: '90' }),
+    toobitKline({ 9: '13' }),
+    ['short'],
+  ], '1m', 130_000);
+  assert.equal(result.candles.length, 0);
+  assert.equal(result.rejected, 5);
+});
+
+test('sorts Toobit candles and rejects duplicate open timestamps', () => {
+  const result = validateToobitKlineRows([toobitKline({ 0: 120_000 }), toobitKline()], '1m', 200_000);
+  assert.deepEqual(result.candles.map(c => c.time), [60_000, 120_000]);
+  const duplicate = validateToobitKlineRows([toobitKline(), toobitKline()], '1m', 130_000);
   assert.equal(duplicate.candles.length, 1);
   assert.equal(duplicate.rejected, 1);
 });
