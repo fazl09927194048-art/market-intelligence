@@ -34,8 +34,6 @@ export default function MarketsTerminal(){
  const [bookError,setBookError]=useState('');
  const [metrics,setMetrics]=useState<FuturesMetrics|null>(null);
  const [metricsError,setMetricsError]=useState('');
- const [futuresMetrics,setFuturesMetrics]=useState<any>(null);
- const [metricsError,setMetricsError]=useState('');
 
  const loadMarkets=useCallback(async()=>{
   try{
@@ -143,7 +141,6 @@ export default function MarketsTerminal(){
    <div><small>24H LOW</small><b>{picked?.low24h?money(picked.low24h):'—'}</b><span>Exchange snapshot</span></div>
    <div><small>24H VOLUME</small><b>{picked?.volume24h?money(picked.volume24h):'—'}</b><span>Quote volume</span></div>
   </section>
-  {market==='FUTURES'?<section className={styles.futuresMetrics}><div className={styles.panelTitle}>FUTURES DERIVATIVES DATA <small>{futuresMetrics?.dataValid?'VALIDATED SNAPSHOT':'AWAITING DATA'}</small></div><div className={styles.metricGrid}><article><small>FUNDING RATE</small><b>{futuresMetrics?percent(Number(futuresMetrics.fundingRate)*100):'—'}</b><span>Per settlement period</span></article><article><small>OPEN INTEREST</small><b>{futuresMetrics?fmt(Number(futuresMetrics.openInterest)):'—'}</b><span>Contracts / base units as supplied</span></article><article><small>MARK PRICE</small><b>{futuresMetrics?money(Number(futuresMetrics.markPrice)):'—'}</b><span>Exchange mark price</span></article><article><small>INDEX PRICE</small><b>{futuresMetrics?.indexPrice?money(Number(futuresMetrics.indexPrice)):'Not supplied'}</b><span>{exchange} index feed</span></article></div>{metricsError?<div className={styles.bookEmpty}>{metricsError}</div>:null}</section>:null}
   <div className={styles.layout}>
    <section className={styles.chartPanel}>
     <div className={styles.chartHead}><div><b>{symbol.replace(/-SWAP-USDT$/,'').replace(/USDT$/,'')} / USDT</b><span>{market} · {interval} · {feed}</span></div><div className={styles.chartPrice}>{livePrice?money(livePrice):'—'} <small className={change>=0?styles.up:styles.down}>{percent(change)}</small></div></div>
@@ -184,7 +181,7 @@ export default function MarketsTerminal(){
    </div>:<div className={styles.bookEmpty}>{market==='SPOT'?'Switch to Futures to view mark price, funding and open interest.':metricsError||'Loading validated Futures metrics…'}</div>}
    {metrics?.dataValid?<div className={styles.bookFoot}>{metrics.exchange} · {metrics.symbol} · updated {new Date(metrics.fetchedAt).toLocaleTimeString()}</div>:null}
   </section>
-  <section className={styles.bottomGrid}><article><small>MARKET DATA INTEGRITY</small><b>{error?'DEGRADED / CHECK SOURCE':'VALIDATED EXCHANGE FEED'}</b><p>Only exchange-returned prices and validated OHLC rows are displayed. No synthetic prices or candles are generated.</p></article><article><small>SPOT VS FUTURES</small><b>{market==='FUTURES'?'USDⓈ-M PERPETUAL':'SPOT / CASH'}</b><p>Switching exchange and market changes the provider-specific candle endpoint; Binance uses WebSocket updates and Toobit currently uses validated REST snapshots. Trading execution is not triggered from this chart page.</p></article><article><small>DRO INTEGRATION</small><b>ANALYSIS-READY MARKET CONTEXT</b><p>This page is a market terminal. DRO signal generation and order execution remain separate safety-controlled workflows.</p></article></section>
+  <section className={styles.bottomGrid}><article><small>MARKET DATA INTEGRITY</small><b>{error?'DEGRADED / CHECK SOURCE':'VALIDATED EXCHANGE FEED'}</b><p>Only exchange-returned prices and validated OHLC rows are displayed. No synthetic prices or candles are generated.</p></article><article><small>SPOT VS FUTURES</small><b>{market==='FUTURES'?'USDⓈ-M PERPETUAL':'SPOT / CASH'}</b><p>Switching exchange and market changes the provider-specific candle endpoint; Binance and Toobit use public WebSocket candle updates with validated REST fallback. Trading execution is not triggered from this chart page.</p></article><article><small>DRO INTEGRATION</small><b>ANALYSIS-READY MARKET CONTEXT</b><p>This page is a market terminal. DRO signal generation and order execution remain separate safety-controlled workflows.</p></article></section>
   <footer>© DRO ADVANCED MARKET INTELLIGENCE · REAL-TIME DATA PROVIDED BY {exchange} PUBLIC MARKET FEEDS</footer>
  </main>
 }
