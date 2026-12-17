@@ -38,7 +38,7 @@ export async function POST(req: NextRequest) {
       );
       const findings = buildRecoveryFindings({ remotePositions, localTrades: local.rows, protection });
       for (const finding of findings) {
-        const dedupeKey = 'SMART_RECOVERY:' + finding.code + ':' + finding.symbol + ':' + finding.side;
+        const dedupeKey = 'SMART_RECOVERY:' + exchangeId + ':' + finding.code + ':' + finding.symbol + ':' + finding.side;
         await db().query(
           "INSERT INTO trade_alerts(user_id,alert_type,severity,message,dedupe_key) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,dedupe_key) DO UPDATE SET severity=EXCLUDED.severity,message=EXCLUDED.message",
           [userId, finding.code, finding.severity, finding.message, dedupeKey]
