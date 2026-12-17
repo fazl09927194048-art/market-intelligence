@@ -63,7 +63,7 @@ export default function MarketsTerminal(){
   };
   const schedule=()=>{if(dead||retry)return;setFeed('REST');retry=window.setTimeout(()=>{retry=undefined;attempt++;connect()},Math.min(15000,1000*2**attempt))};
   connect();return()=>{dead=true;if(retry)window.clearTimeout(retry);ws?.close()};
- },[market,symbol,interval]);
+ },[market,exchange,symbol,interval]);
  useEffect(()=>{if(market!=='FUTURES'||exchange!=='BINANCE'){setBook(null);setBookError(exchange==='TOOBIT'?'Toobit order-book adapter is being added; Binance depth is not reused here.':'Order book is currently available for Futures.');return}let active=true;const load=async()=>{try{const r=await fetch('/api/orderbook?symbol='+encodeURIComponent(symbol)+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,symbol]);
  const current=assets.find(x=>x.symbol===symbol) as any;
  const livePrice=ticker?.price||prices[symbol]||current?.price;
@@ -116,9 +116,9 @@ export default function MarketsTerminal(){
      {book.bids.slice(0,10).map((level,i)=><div key={`bid-${i}`} className={styles.up}><span>{fmt(level.price)}</span><span>{fmt(level.quantity)}</span><span>{money(level.value)}</span></div>)}
     </div>
     <div className={styles.bookFoot}>{exchange} USD-M Futures · {book.symbol} · refreshed every 3 seconds · {book.latencyMs} ms provider latency · {new Date(book.fetchedAt).toLocaleTimeString()}</div>
-   </> : <div className={styles.bookEmpty}>{market==='SPOT'?'Order book depth is not available for this exchange selection.':bookError||'Loading validated order book snapshot…'}</div>}
+   </> : <div className={styles.bookEmpty}>{market==='SPOT'?'Order book depth is currently shown for Futures only.':bookError||'Loading validated order book snapshot…'}</div>}
   </section>
-  <section className={styles.bottomGrid}><article><small>MARKET DATA INTEGRITY</small><b>{error?'DEGRADED / CHECK SOURCE':'VALIDATED EXCHANGE FEED'}</b><p>Only exchange-returned prices and validated OHLC rows are displayed. No synthetic prices or candles are generated.</p></article><article><small>SPOT VS FUTURES</small><b>{market==='FUTURES'?'USDⓈ-M PERPETUAL':'SPOT / CASH'}</b><p>Switching market changes the candle endpoint and WebSocket venue. Trading execution is not triggered from this chart page.</p></article><article><small>DRO INTEGRATION</small><b>ANALYSIS-READY MARKET CONTEXT</b><p>This page is a market terminal. DRO signal generation and order execution remain separate safety-controlled workflows.</p></article></section>
+  <section className={styles.bottomGrid}><article><small>MARKET DATA INTEGRITY</small><b>{error?'DEGRADED / CHECK SOURCE':'VALIDATED EXCHANGE FEED'}</b><p>Only exchange-returned prices and validated OHLC rows are displayed. No synthetic prices or candles are generated.</p></article><article><small>SPOT VS FUTURES</small><b>{market==='FUTURES'?'USDⓈ-M PERPETUAL':'SPOT / CASH'}</b><p>Switching exchange and market changes the provider-specific candle endpoint; Binance uses WebSocket updates and Toobit currently uses validated REST snapshots. Trading execution is not triggered from this chart page.</p></article><article><small>DRO INTEGRATION</small><b>ANALYSIS-READY MARKET CONTEXT</b><p>This page is a market terminal. DRO signal generation and order execution remain separate safety-controlled workflows.</p></article></section>
   <footer>© DRO ADVANCED MARKET INTELLIGENCE · REAL-TIME DATA PROVIDED BY BINANCE PUBLIC MARKET STREAMS</footer>
  </main>
 }
