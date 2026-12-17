@@ -58,10 +58,10 @@ export async function POST(req: NextRequest) {
   const expected = configuredSecret ? `Bearer ${configuredSecret}` : '';
   const isServiceCall = Boolean(configuredSecret && supplied.length === expected.length &&
     timingSafeEqual(Buffer.from(supplied), Buffer.from(expected)));
-  if (!isServiceCall && !await getSessionUserId()) {
+  const sessionUserId = isServiceCall ? null : await getSessionUserId();
+  if (!isServiceCall && !sessionUserId) {
     return NextResponse.json({ ok: false, error: 'UNAUTHORIZED' }, { status: 401 });
   }
-  const sessionUserId = isServiceCall ? null : await getSessionUserId();
   const pool = db();
   let client: any;
   try {
