@@ -75,6 +75,54 @@ export function validateFuturesKlineRows(rows: unknown, interval: string, now = 
   return { candles: unique, rejected: rejected + candles.length - unique.length };
 }
 
+export type ValidatedToobitCandle = {
+  time: number; open: number; high: number; low: number; close: number; volume: number;
+  quoteVolume?: number; trades?: number; takerBuyBaseVolume?: number; takerBuyQuoteVolume?: number;
+};
+
+/** Validates Toobit's kline schema; index 6 is deprecated, not Binance closeTime. */
+export function validateToobitKlineRows(rows: unknown, interval: string, now = Date.now()): {
+  candles: ValidatedToobitCandle[]; rejected: number;
+} {
+  if (!Array.isArray(rows) || !INTERVAL_MS[interval] || !Number.isFinite(now) || now <= 0) {
+    return { candles: [], rejected: Array.isArray(rows) ? rows.length : 0 };
+  }
+  const candles: ValidatedToobitCandle[] = [];
+  let rejected = 0;
+  for (const row of rows) {
+    if (!Array.isArray(row) || row.length < 6) { rejected++; continue; }
+    const [rawTime, rawOpen, rawHigh, rawLow, rawClose, rawVolume] = row;
+    const time = finite(rawTime), open = finite(rawOpen), high = finite(rawHigh);
+    const low = finite(rawLow), close = finite(rawClose), volume = finite(rawVolume);
+    const quoteVolume = row.length > 7 ? finite(row[7]) : null;
+    const trades = row.length > 8 ? finite(row[8]) : null;
+    const takerBuyBaseVolume = row.length > 9 ? finite(row[9]) : null;
+    const takerBuyQuoteVolume = row.length > 10 ? finite(row[10]) : null;
+    if (time === null || open === null || high === null || low === null || close === null || volume === null ||
+        (row.length > 7 && quoteVolume === null) || (row.length > 8 && trades === null) ||
+        (row.length > 9 && takerBuyBaseVolume === null) || (row.length > 10 && takerBuyQuoteVolume === null) ||
+        !Number.isSafeInteger(time) || time <= 0 || time > now + 30_000 ||
+        open <= 0 || high <= 0 || low <= 0 || close <= 0 || volume < 0 ||
+        high < Math.max(open, close, low) || low > Math.min(open, close, high) ||
+        (quoteVolume !== null && quoteVolume < 0) ||
+        (trades !== null && (!Number.isSafeInteger(trades) || trades < 0)) ||
+        (takerBuyBaseVolume !== null && (takerBuyBaseVolume < 0 || takerBuyBaseVolume > volume + Math.max(1e-10, volume * 1e-8))) ||
+        (takerBuyQuoteVolume !== null && (takerBuyQuoteVolume < 0 || (quoteVolume !== null && takerBuyQuoteVolume > quoteVolume + Math.max(1e-8, quoteVolume * 1e-8))))) {
+      rejected++; continue;
+    }
+    candles.push({
+      time, open, high, low, close, volume,
+      ...(quoteVolume === null ? {} : { quoteVolume }),
+      ...(trades === null ? {} : { trades }),
+      ...(takerBuyBaseVolume === null ? {} : { takerBuyBaseVolume }),
+      ...(takerBuyQuoteVolume === null ? {} : { takerBuyQuoteVolume }),
+    });
+  }
+  candles.sort((a,b)=>a.time-b.time);
+  const unique = candles.filter((candle,index)=>index===0||candles[index-1].time!==candle.time);
+  return { candles: unique, rejected: rejected + candles.length - unique.length };
+}
+
 /** Parses a depth snapshot without allowing NaN, zero, negative or crossed books downstream. */
 export function validateOrderBookLevels(bidsInput: unknown, asksInput: unknown): {
   bids: ValidatedBookLevel[]; asks: ValidatedBookLevel[]; valid: boolean;
