@@ -335,22 +335,37 @@ export async function findUserForVerification(identifier:string) {
 export async function changeUserPassword(userId:string,currentPassword:string,newPassword:string) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   if(typeof newPassword!=='string'||newPassword.length<10||newPassword.length>128) throw new Error('رمز جدید باید حداقل ۱۰ و حداکثر ۱۲۸ کاراکتر باشد');
-  const {rows}=await database.query('SELECT password_hash FROM users WHERE id=$1 LIMIT 1',[userId]);
-  if(!rows[0]||!(await verifyPassword(currentPassword,rows[0].password_hash))) throw new Error('رمز فعلی نادرست است');
   const hash=await hashPassword(newPassword);
-  await database.query('UPDATE users SET password_hash=$1,updated_at=NOW() WHERE id=$2',[hash,userId]);
-  await database.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+  const client=await database.connect();
+  try {
+    await client.query('BEGIN');
+    const {rows}=await client.query('SELECT password_hash FROM users WHERE id=$1 FOR UPDATE',[userId]);
+    if(!rows[0]||!(await verifyPassword(currentPassword,rows[0].password_hash))) throw new Error('رمز فعلی نادرست است');
+    await client.query('UPDATE users SET password_hash=$1,updated_at=NOW() WHERE id=$2',[hash,userId]);
+    await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+    await client.query('COMMIT');
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>undefined);
+    throw error;
+  } finally { client.release(); }
 }
 export async function rotateUserAccountToken(userId:string,password:string) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
-  const {rows}=await database.query('SELECT password_hash FROM users WHERE id=$1 LIMIT 1',[userId]);
-  if(!rows[0]||!(await verifyPassword(password,rows[0].password_hash))) throw new Error('برای تعویض توکن، رمز عبور فعلی را درست وارد کن');
   const accountToken=createAccountToken();
-  await database.query('UPDATE users SET account_token_hash=$1,account_token_hint=$2,updated_at=NOW() WHERE id=$3',[tokenHash(accountToken),accountToken.slice(-6),userId]);
-  await database.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
-  return accountToken;
+  const client=await database.connect();
+  try {
+    await client.query('BEGIN');
+    const {rows}=await client.query('SELECT password_hash FROM users WHERE id=$1 FOR UPDATE',[userId]);
+    if(!rows[0]||!(await verifyPassword(password,rows[0].password_hash))) throw new Error('برای تعویض توکن، رمز عبور فعلی را درست وارد کن');
+    await client.query('UPDATE users SET account_token_hash=$1,account_token_hint=$2,updated_at=NOW() WHERE id=$3',[tokenHash(accountToken),accountToken.slice(-6),userId]);
+    await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+    await client.query('COMMIT');
+    return accountToken;
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>undefined);
+    throw error;
+  } finally { client.release(); }
 }
-
 export async function listUserSessions(userId:string,cookieHeader:string|null) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   const currentToken=readSessionToken(cookieHeader);
