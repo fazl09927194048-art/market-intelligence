@@ -13,7 +13,7 @@ export async function POST(request: Request) {
     const body=parsed.value;
     const email = String(body.email || '');
     const password = String(body.password || '');
-    const user = await registerUser({
+    const registration = await registerUser({
       name: String(body.name || ''),
       email,
       phone: undefined,
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
       ip: request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || undefined,
       userAgent: request.headers.get('user-agent') || undefined
     });
-    const response = NextResponse.json({ ok: true, user: session.user }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
+    const response = NextResponse.json({ ok: true, user: session.user, accountToken: registration.accountToken }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
     response.headers.append('Set-Cookie', sessionCookie(session.token, session.expires));
     return response;
   } catch (e) {
