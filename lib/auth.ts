@@ -350,3 +350,33 @@ export async function rotateUserAccountToken(userId:string,password:string) {
   await database.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
   return accountToken;
 }
+
+export async function listUserSessions(userId:string,cookieHeader:string|null) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const currentToken=readSessionToken(cookieHeader);
+  const currentHash=currentToken?tokenHash(currentToken):'';
+  const {rows}=await database.query(
+    `SELECT id,created_at,last_seen_at,expires_at,ip,user_agent,(token_hash=$2) AS is_current
+     FROM auth_sessions WHERE user_id=$1 AND expires_at>NOW()
+     ORDER BY last_seen_at DESC LIMIT 50`,
+    [userId,currentHash]
+  );
+  return rows.map((row:any)=>({id:String(row.id),createdAt:new Date(row.created_at).toISOString(),lastSeenAt:new Date(row.last_seen_at).toISOString(),expiresAt:new Date(row.expires_at).toISOString(),ip:row.ip?String(row.ip):null,userAgent:row.user_agent?String(row.user_agent):null,isCurrent:Boolean(row.is_current)}));
+}
+export async function revokeUserSession(userId:string,sessionId:string,cookieHeader:string|null) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const currentToken=readSessionToken(cookieHeader);
+  const currentHash=currentToken?tokenHash(currentToken):'';
+  const result=await database.query(
+    `DELETE FROM auth_sessions WHERE id=$1 AND user_id=$2 AND token_hash<>$3 RETURNING id`,
+    [sessionId,userId,currentHash]
+  );
+  return (result.rowCount||0)>0;
+}
+export async function revokeOtherUserSessions(userId:string,cookieHeader:string|null) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const currentToken=readSessionToken(cookieHeader);
+  const currentHash=currentToken?tokenHash(currentToken):'';
+  const result=await database.query('DELETE FROM auth_sessions WHERE user_id=$1 AND token_hash<>$2',[userId,currentHash]);
+  return result.rowCount||0;
+}
