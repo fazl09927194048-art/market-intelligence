@@ -407,7 +407,7 @@ export async function isLoginTemporarilyBlocked(identifier:string,ip:string) {
   const key=loginAttemptBucket(identifier,ip);
   const {rows}=await database.query('SELECT blocked_until FROM auth_login_attempts WHERE bucket_key=$1',[key]);
   const blockedUntil=rows[0]?.blocked_until?new Date(rows[0].blocked_until):null;
-  return blockedUntil&&blockedUntil.getTime()>Date.now()?Math.max(1,Math.ceil((blockedUntil.getTime()-Date.now())/1000)):0;
+  return blockedUntil && blockedUntil.getTime()>Date.now() ? Math.max(1,Math.ceil((blockedUntil.getTime()-Date.now())/1000)) : 0;
 }
 export async function recordFailedLogin(identifier:string,ip:string) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
