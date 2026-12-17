@@ -34,15 +34,17 @@ export async function POST(req: NextRequest) {
           exchangeManager.protectionOrders(exchange.record.name, exchange.credentials, symbol)
         )),
       ]);
+      if (!Array.isArray(openOrders)) throw new Error('Open-order snapshot is malformed; recovery cannot be certified.');
       const protection = {
         complete: protectionSnapshots.every(snapshot => snapshot?.complete === true),
         orders: protectionSnapshots.flatMap(snapshot => Array.isArray(snapshot?.orders) ? snapshot.orders : []),
         blockers: protectionSnapshots.flatMap(snapshot => Array.isArray(snapshot?.blockers) ? snapshot.blockers : []),
       };
       const local = await db().query(
-        "SELECT id,symbol,side,state,filled_quantity,original_quantity,remaining_quantity,exchange_order_id FROM trades WHERE user_id=$1 AND exchange_id=$2 AND parent_trade_id IS NULL ORDER BY created_at DESC LIMIT 200",
+        "SELECT id,symbol,side,state,filled_quantity,original_quantity,remaining_quantity,exchange_order_id FROM trades WHERE user_id=$1 AND exchange_id=$2 AND parent_trade_id IS NULL ORDER BY created_at DESC LIMIT 201",
         [userId, exchangeId]
       );
+      if (local.rows.length > 200) throw new Error('Local trade snapshot exceeded the 200-record safety limit; narrow or paginate reconciliation before trusting this result.');
       const findings = buildRecoveryFindings({ remotePositions, localTrades: local.rows, protection });
       for (const finding of findings) {
         const dedupeKey = 'SMART_RECOVERY:' + exchangeId + ':' + finding.code + ':' + finding.symbol + ':' + finding.side;
