@@ -27,7 +27,7 @@ export async function POST(request:Request) {
     }
     if(action==='enable') {
       const recoveryCodes=await enableTwoFactor(user.id,String(parsed.value.code||''));
-      return NextResponse.json({ok:true,recoveryCodes,message:'احراز هویت دومرحله‌ای فعال شد. کدهای بازیابی را همین حالا ذخیره کن.'},{headers});
+      return NextResponse.json({ok:true,recoveryCodes,message:'احراز هویت دومرحله‌ای فعال شد. کدهای بازیابی را ذخیره کن؛ برای ورود دوباره باید با کد دومرحله‌ای وارد شوی.'},{headers});
     }
     if(action==='disable') {
       await disableTwoFactor(user.id,String(parsed.value.password||''),String(parsed.value.code||''));
