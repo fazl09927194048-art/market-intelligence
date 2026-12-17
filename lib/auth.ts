@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { createTotpSecret, encryptTotpSecret, decryptTotpSecret, verifyTotp, createRecoveryCodes, hashRecoveryCode } from '@/lib/totp';
+import { createTotpSecret, encryptTotpSecret, decryptTotpSecret, verifyTotp, createRecoveryCodes, hashRecoveryCode, matchTotpStep } from '@/lib/totp';
 import { createHash, createHmac, randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual } from 'crypto';
 import { promisify } from 'util';
 
@@ -68,6 +68,7 @@ async function ensureAuthSchema(database: Pool) {
     );
     CREATE INDEX IF NOT EXISTS auth_login_attempts_blocked_idx ON auth_login_attempts(blocked_until);
     ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_last_used_step BIGINT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_encrypted TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret_encrypted TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_expires_at TIMESTAMPTZ;
@@ -284,7 +285,14 @@ export async function completeTwoFactorLogin(challengeToken:string,code:string,m
     if(!row||new Date(row.expires_at).getTime()<=Date.now()||Number(row.attempts)>=5||!row.totp_enabled) throw new Error('درخواست ورود منقضی یا نامعتبر است');
     let valid=false;
     if(/^\d{6}$/.test(code)&&row.totp_secret_encrypted) {
-      valid=verifyTotp(decryptTotpSecret(row.totp_secret_encrypted),code);
+      const step=matchTotpStep(decryptTotpSecret(row.totp_secret_encrypted),code);
+      if(step!==null) {
+        const consumed=await client.query(
+          `UPDATE users SET totp_last_used_step=$1 WHERE id=$2 AND (totp_last_used_step IS NULL OR totp_last_used_step<$1)`,
+          [step,row.user_id]
+        );
+        valid=(consumed.rowCount||0)===1;
+      }
     } else {
       const digest=hashRecoveryCode(code);
       const recovery=await client.query(
@@ -337,10 +345,11 @@ export async function enableTwoFactor(userId:string,code:string) {
     const row=rows[0];
     if(!row||row.totp_enabled||!row.totp_pending_secret_encrypted||!row.totp_pending_expires_at||new Date(row.totp_pending_expires_at).getTime()<=Date.now())
       throw new Error('فرایند راه‌اندازی Authenticator منقضی شده است؛ دوباره شروع کن');
-    if(!verifyTotp(decryptTotpSecret(row.totp_pending_secret_encrypted),code)) throw new Error('کد Authenticator نادرست است');
+    const step=matchTotpStep(decryptTotpSecret(row.totp_pending_secret_encrypted),code);
+    if(step===null) throw new Error('کد Authenticator نادرست است');
     const codes=createRecoveryCodes(10);
     await client.query(
-      `UPDATE users SET totp_enabled=TRUE,totp_secret_encrypted=totp_pending_secret_encrypted,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,updated_at=NOW() WHERE id=$1`,[userId]
+      `UPDATE users SET totp_enabled=TRUE,totp_secret_encrypted=totp_pending_secret_encrypted,totp_last_used_step=$1,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,updated_at=NOW() WHERE id=$2`,[step,userId]
     );
     await client.query('DELETE FROM auth_recovery_codes WHERE user_id=$1',[userId]);
     for(const recoveryCode of codes) await client.query(
@@ -365,7 +374,7 @@ export async function disableTwoFactor(userId:string,password:string,code:string
     if(!row.totp_enabled||!row.totp_secret_encrypted||!verifyTotp(decryptTotpSecret(row.totp_secret_encrypted),code))
       throw new Error('برای غیرفعال‌سازی، کد معتبر Authenticator لازم است');
     await client.query(
-      `UPDATE users SET totp_enabled=FALSE,totp_secret_encrypted=NULL,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,updated_at=NOW() WHERE id=$1`,[userId]
+      `UPDATE users SET totp_enabled=FALSE,totp_secret_encrypted=NULL,totp_last_used_step=NULL,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,updated_at=NOW() WHERE id=$1`,[userId]
     );
     await client.query('DELETE FROM auth_recovery_codes WHERE user_id=$1',[userId]);
     await client.query('DELETE FROM auth_login_challenges WHERE user_id=$1',[userId]);
