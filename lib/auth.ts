@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { createTotpSecret, encryptTotpSecret, decryptTotpSecret, verifyTotp, createRecoveryCodes, hashRecoveryCode } from '@/lib/totp';
 import { createHash, createHmac, randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual } from 'crypto';
 import { promisify } from 'util';
 
@@ -66,6 +67,27 @@ async function ensureAuthSchema(database: Pool) {
       blocked_until TIMESTAMPTZ
     );
     CREATE INDEX IF NOT EXISTS auth_login_attempts_blocked_idx ON auth_login_attempts(blocked_until);
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_encrypted TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret_encrypted TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_expires_at TIMESTAMPTZ;
+    CREATE TABLE IF NOT EXISTS auth_recovery_codes (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL,
+      used_at TIMESTAMPTZ,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS auth_recovery_codes_user_hash_uidx ON auth_recovery_codes(user_id,code_hash);
+    CREATE TABLE IF NOT EXISTS auth_login_challenges (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      challenge_hash TEXT NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS auth_login_challenges_expiry_idx ON auth_login_challenges(expires_at);
     CREATE TABLE IF NOT EXISTS auth_verification_codes (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -205,10 +227,10 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
   if (typeof password !== 'string' || password.length < 1 || password.length > 128) throw new Error('اطلاعات ورود نادرست است');
-  const isAccountToken = /^\d{250}$/.test(identifier);
+  const isAccountToken = /^\\d{250}$/.test(identifier);
   const normalized = isAccountToken ? tokenHash(identifier) : (identifier.includes('@') ? normalizeEmail(identifier) : normalizePhone(identifier));
   const { rows } = await database.query(
-    `SELECT id,name,email,phone,account_token_hint,password_hash,email_verified,phone_verified,created_at,last_login_at
+    `SELECT id,name,email,phone,account_token_hint,password_hash,email_verified,phone_verified,created_at,last_login_at,totp_enabled
      FROM users
      WHERE (account_token_hash IS NOT NULL AND account_token_hash=$1)
         OR ($2=FALSE AND (LOWER(email)=LOWER($3) OR (phone IS NOT NULL AND phone=$3)))
@@ -216,20 +238,152 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
   );
   const row = rows[0];
   if (!row || !(await verifyPassword(password, row.password_hash))) throw new Error('اطلاعات ورود نادرست است');
+  if (row.totp_enabled) {
+    const challenge = randomBytes(32).toString('base64url');
+    await database.query(
+      `INSERT INTO auth_login_challenges(user_id,challenge_hash,expires_at) VALUES($1,$2,NOW()+INTERVAL '5 minutes')`,
+      [row.id,tokenHash(challenge)]
+    );
+    await database.query(
+      `DELETE FROM auth_login_challenges WHERE user_id=$1 AND id NOT IN
+       (SELECT id FROM auth_login_challenges WHERE user_id=$1 ORDER BY created_at DESC LIMIT 3)`,[row.id]
+    );
+    return { challengeRequired:true as const, challengeToken:challenge, expiresIn:300 };
+  }
+  return createAuthenticatedSession(database,row,meta);
+}
 
-  await database.query('UPDATE users SET last_login_at=NOW(),updated_at=NOW() WHERE id=$1', [row.id]);
-  const token = randomBytes(32).toString('base64url');
-  const expires = new Date(Date.now() + SESSION_DAYS * 86400000);
+async function createAuthenticatedSession(database:Pool,row:any,meta?:{ip?:string;userAgent?:string}) {
+  await database.query('UPDATE users SET last_login_at=NOW(),updated_at=NOW() WHERE id=$1',[row.id]);
+  const token=randomBytes(32).toString('base64url');
+  const expires=new Date(Date.now()+SESSION_DAYS*86400000);
   await database.query(
     `INSERT INTO auth_sessions(user_id,token_hash,expires_at,ip,user_agent) VALUES($1,$2,$3,$4,$5)`,
-    [row.id, tokenHash(token), expires, meta?.ip?.slice(0,128) || null, meta?.userAgent?.slice(0,512) || null]
+    [row.id,tokenHash(token),expires,meta?.ip?.slice(0,128)||null,meta?.userAgent?.slice(0,512)||null]
   );
-  // Bound the number of concurrently valid devices per account.
   await database.query(
     `DELETE FROM auth_sessions WHERE id IN (SELECT id FROM auth_sessions WHERE user_id=$1 ORDER BY last_seen_at DESC OFFSET 10)`,
     [row.id]
   );
-  return { user: await userFromRow({...row,last_login_at:new Date()}), token, expires };
+  return {user:await userFromRow({...row,last_login_at:new Date()}),token,expires,challengeRequired:false as const};
+}
+
+export async function completeTwoFactorLogin(challengeToken:string,code:string,meta?:{ip?:string;userAgent?:string}) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  if(typeof challengeToken!=='string'||challengeToken.length<32||challengeToken.length>128) throw new Error('ورود دومرحله‌ای معتبر نیست');
+  if(typeof code!=='string'||code.length>32) throw new Error('کد تأیید نامعتبر است');
+  const client=await database.connect();
+  try {
+    await client.query('BEGIN');
+    const {rows}=await client.query(
+      `SELECT c.id,c.user_id,c.expires_at,c.attempts,u.id AS uid,u.name,u.email,u.phone,u.account_token_hint,u.email_verified,u.phone_verified,u.created_at,u.password_hash,u.totp_enabled,u.totp_secret_encrypted
+       FROM auth_login_challenges c JOIN users u ON u.id=c.user_id
+       WHERE c.challenge_hash=$1 FOR UPDATE OF c`,[tokenHash(challengeToken)]
+    );
+    const row=rows[0];
+    if(!row||new Date(row.expires_at).getTime()<=Date.now()||Number(row.attempts)>=5||!row.totp_enabled) throw new Error('درخواست ورود منقضی یا نامعتبر است');
+    let valid=false;
+    if(/^\\d{6}$/.test(code)&&row.totp_secret_encrypted) {
+      valid=verifyTotp(decryptTotpSecret(row.totp_secret_encrypted),code);
+    } else {
+      const digest=hashRecoveryCode(code);
+      const recovery=await client.query(
+        `SELECT id FROM auth_recovery_codes WHERE user_id=$1 AND code_hash=$2 AND used_at IS NULL FOR UPDATE`,[row.user_id,digest]
+      );
+      if(recovery.rows[0]) {
+        await client.query('UPDATE auth_recovery_codes SET used_at=NOW() WHERE id=$1',[recovery.rows[0].id]);
+        valid=true;
+      }
+    }
+    if(!valid) {
+      await client.query('UPDATE auth_login_challenges SET attempts=attempts+1 WHERE id=$1',[row.id]);
+      await client.query('COMMIT');
+      throw new Error('کد Authenticator یا بازیابی نادرست است');
+    }
+    await client.query('DELETE FROM auth_login_challenges WHERE id=$1',[row.id]);
+    const session=await createAuthenticatedSession(client as unknown as Pool,{...row,id:row.user_id},meta);
+    await client.query('COMMIT');
+    return session;
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>undefined);
+    throw error;
+  } finally { client.release(); }
+}
+
+export async function startTwoFactorSetup(userId:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const secret=createTotpSecret();
+  const encrypted=encryptTotpSecret(secret);
+  await database.query(
+    `UPDATE users SET totp_pending_secret_encrypted=$1,totp_pending_expires_at=NOW()+INTERVAL '10 minutes' WHERE id=$2 AND totp_enabled=FALSE`,
+    [encrypted,userId]
+  );
+  const {rows}=await database.query('SELECT name FROM users WHERE id=$1',[userId]);
+  if(!rows[0]) throw new Error('حساب پیدا نشد');
+  const label=encodeURIComponent('DRO:'+String(rows[0].name));
+  const issuer=encodeURIComponent('DRO');
+  const uri='otpauth://totp/'+label+'?secret='+secret+'&issuer='+issuer+'&algorithm=SHA1&digits=6&period=30';
+  return {secret,otpauthUri:uri,expiresIn:600};
+}
+
+export async function enableTwoFactor(userId:string,code:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const client=await database.connect();
+  try {
+    await client.query('BEGIN');
+    const {rows}=await client.query(
+      `SELECT totp_pending_secret_encrypted,totp_pending_expires_at,totp_enabled FROM users WHERE id=$1 FOR UPDATE`,[userId]
+    );
+    const row=rows[0];
+    if(!row||row.totp_enabled||!row.totp_pending_secret_encrypted||!row.totp_pending_expires_at||new Date(row.totp_pending_expires_at).getTime()<=Date.now())
+      throw new Error('فرایند راه‌اندازی Authenticator منقضی شده است؛ دوباره شروع کن');
+    if(!verifyTotp(decryptTotpSecret(row.totp_pending_secret_encrypted),code)) throw new Error('کد Authenticator نادرست است');
+    const codes=createRecoveryCodes(10);
+    await client.query(
+      `UPDATE users SET totp_enabled=TRUE,totp_secret_encrypted=totp_pending_secret_encrypted,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,updated_at=NOW() WHERE id=$1`,[userId]
+    );
+    await client.query('DELETE FROM auth_recovery_codes WHERE user_id=$1',[userId]);
+    for(const recoveryCode of codes) await client.query(
+      'INSERT INTO auth_recovery_codes(user_id,code_hash) VALUES($1,$2)',[userId,hashRecoveryCode(recoveryCode)]
+    );
+    await client.query('COMMIT');
+    return codes;
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>undefined);
+    throw error;
+  } finally { client.release(); }
+}
+
+export async function disableTwoFactor(userId:string,password:string,code:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const client=await database.connect();
+  try {
+    await client.query('BEGIN');
+    const {rows}=await client.query('SELECT password_hash,totp_enabled,totp_secret_encrypted FROM users WHERE id=$1 FOR UPDATE',[userId]);
+    const row=rows[0];
+    if(!row||!(await verifyPassword(password,row.password_hash))) throw new Error('رمز عبور نادرست است');
+    if(!row.totp_enabled||!row.totp_secret_encrypted||!verifyTotp(decryptTotpSecret(row.totp_secret_encrypted),code))
+      throw new Error('برای غیرفعال‌سازی، کد معتبر Authenticator لازم است');
+    await client.query(
+      `UPDATE users SET totp_enabled=FALSE,totp_secret_encrypted=NULL,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,updated_at=NOW() WHERE id=$1`,[userId]
+    );
+    await client.query('DELETE FROM auth_recovery_codes WHERE user_id=$1',[userId]);
+    await client.query('DELETE FROM auth_login_challenges WHERE user_id=$1',[userId]);
+    await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+    await client.query('COMMIT');
+  } catch(error) {
+    await client.query('ROLLBACK').catch(()=>undefined);
+    throw error;
+  } finally { client.release(); }
+}
+
+export async function getTwoFactorStatus(userId:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const {rows}=await database.query(
+    `SELECT u.totp_enabled,(SELECT COUNT(*)::int FROM auth_recovery_codes r WHERE r.user_id=u.id AND r.used_at IS NULL) AS recovery_codes_remaining FROM users u WHERE u.id=$1`,[userId]
+  );
+  if(!rows[0]) throw new Error('حساب پیدا نشد');
+  return {enabled:Boolean(rows[0].totp_enabled),recoveryCodesRemaining:Number(rows[0].recovery_codes_remaining)};
 }
 
 export async function getCurrentUser(cookieHeader: string | null) {
