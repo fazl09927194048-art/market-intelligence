@@ -273,22 +273,26 @@ async function createAuthenticatedSession(database:Pool,row:any,meta?:{ip?:strin
   const safeIp=meta?.ip?.slice(0,128)||null;
   const safeAgent=meta?.userAgent?.slice(0,512)||null;
   // IP-only changes are not flagged: mobile networks commonly rotate addresses.
+  let isNewAgent=false;
   if(safeAgent) {
     const known=await database.query(
       'SELECT 1 FROM auth_sessions WHERE user_id=$1 AND user_agent=$2 LIMIT 1',[row.id,safeAgent]
     );
-    if(known.rowCount===0) {
-      await database.query(
-        `INSERT INTO auth_security_events(user_id,event_type,summary,ip,user_agent)
-         VALUES($1,'new_device','ورود از مرورگر یا دستگاهی که قبلاً برای این حساب ثبت نشده است',$2,$3)`,
-        [row.id,safeIp,safeAgent]
-      );
-    }
+    isNewAgent=known.rowCount===0;
   }
   await database.query(
     `INSERT INTO auth_sessions(user_id,token_hash,expires_at,ip,user_agent) VALUES($1,$2,$3,$4,$5)`,
-    [row.id,tokenHash(token),expires,meta?.ip?.slice(0,128)||null,meta?.userAgent?.slice(0,512)||null]
+    [row.id,tokenHash(token),expires,safeIp,safeAgent]
   );
+  // Record only after the session exists, so a failed session insert cannot
+  // leave a misleading "new device" security event.
+  if(isNewAgent && safeAgent) {
+    await database.query(
+      `INSERT INTO auth_security_events(user_id,event_type,summary,ip,user_agent)
+       VALUES($1,'new_device','ورود از مرورگر یا دستگاهی که قبلاً برای این حساب ثبت نشده است',$2,$3)`,
+      [row.id,safeIp,safeAgent]
+    );
+  }
   await database.query(
     `DELETE FROM auth_sessions WHERE id IN (SELECT id FROM auth_sessions WHERE user_id=$1 ORDER BY last_seen_at DESC OFFSET 10)`,
     [row.id]
@@ -655,17 +659,18 @@ export async function revokeOtherUserSessions(userId:string,cookieHeader:string|
   return result.rowCount||0;
 }
 
-function loginAttemptBuckets(identifier:string,ip:string) {
+function loginAttemptBuckets(identifier:string,ip:string|null) {
   const secret=process.env.AUTH_SECRET;
   if(!secret) throw new Error('AUTH_SECRET is not configured');
   const normalized=/^\d{250}$/.test(identifier)?tokenHash(identifier):(identifier.includes('@')?normalizeEmail(identifier):normalizePhone(identifier));
   const keyed=(scope:string,value:string)=>createHmac('sha256',secret).update('dro-login-attempt-v2\0').update(scope).update('\0').update(value).digest('hex');
-  return [
-    {key:keyed('identifier',normalized),limit:10},
-    {key:keyed('ip',ip.slice(0,128)||'unknown'),limit:30}
-  ];
+  const buckets=[{key:keyed('identifier',normalized),limit:10}];
+  // Never trust client-supplied forwarding headers unless the deployment proxy
+  // is explicitly configured to overwrite them and TRUST_PROXY_HEADERS=true.
+  if(ip) buckets.push({key:keyed('ip',ip.slice(0,128)),limit:30});
+  return buckets;
 }
-export async function isLoginTemporarilyBlocked(identifier:string,ip:string) {
+export async function isLoginTemporarilyBlocked(identifier:string,ip:string|null) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   const buckets=loginAttemptBuckets(identifier,ip);
   const {rows}=await database.query(
@@ -678,7 +683,7 @@ export async function isLoginTemporarilyBlocked(identifier:string,ip:string) {
     return until>now?Math.max(max,Math.ceil((until-now)/1000)):max;
   },0);
 }
-export async function recordFailedLogin(identifier:string,ip:string) {
+export async function recordFailedLogin(identifier:string,ip:string|null) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   await database.query("DELETE FROM auth_login_attempts WHERE window_started_at < NOW()-INTERVAL '1 day'");
   const results=[];
@@ -700,7 +705,7 @@ export async function recordFailedLogin(identifier:string,ip:string) {
   }
   return results;
 }
-export async function clearLoginFailures(identifier:string,ip:string) {
+export async function clearLoginFailures(identifier:string,ip:string|null) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   // A successful login clears only the account bucket. IP history is retained so
   // a successful attempt against one account cannot erase failures against others.
