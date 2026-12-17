@@ -44,7 +44,7 @@
         busy = true;
         state.textContent = 'در حال بررسی اتصال به DRO';
         try {
-          const response = await fetch('/api/health?reconnect=' + Date.now(), { cache: 'no-store', headers: { 'cache-control': 'no-cache' } });
+          const response = await fetch('/?dro_reconnect=' + Date.now(), { method: 'GET', cache: 'no-store', headers: { 'cache-control': 'no-cache' } });
           if (response.ok) {
             location.replace('/?reconnected=' + Date.now());
             return;
