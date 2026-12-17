@@ -1,0 +1,89 @@
+export type RecoveryFinding = {
+  code: 'EXCHANGE_POSITION_UNTRACKED' | 'LOCAL_POSITION_NOT_FOUND' | 'POSITION_UNPROTECTED' | 'PROTECTION_STATUS_UNKNOWN';
+  severity: 'CRITICAL' | 'WARNING';
+  symbol: string;
+  side: 'LONG' | 'SHORT';
+  quantity: number;
+  message: string;
+};
+
+const n = (value: unknown) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+export function normalizeRecoveryPositions(response: any) {
+  const rows = Array.isArray(response) ? response : Array.isArray(response?.positions) ? response.positions : [];
+  return rows.flatMap((row: any) => {
+    const symbol = String(row?.symbol || '').trim().toUpperCase();
+    const signed = n(row?.positionAmt ?? row?.positionAmount);
+    const explicitSide = String(row?.positionSide || '').toUpperCase();
+    const quantity = Math.abs(n(row?.quantity) || signed);
+    const side = explicitSide === 'LONG' || explicitSide === 'SHORT'
+      ? explicitSide
+      : signed > 0 ? 'LONG' : signed < 0 ? 'SHORT' : '';
+    if (!symbol || !side || quantity <= 1e-12) return [];
+    return [{ symbol, side: side as 'LONG' | 'SHORT', quantity, raw: row }];
+  });
+}
+
+export function buildRecoveryFindings(input: {
+  remotePositions: any[];
+  localTrades: any[];
+  protection: { orders?: any[]; complete?: boolean; blockers?: string[] } | null;
+}): RecoveryFinding[] {
+  const findings: RecoveryFinding[] = [];
+  const localOpen = input.localTrades.filter((trade: any) =>
+    !['CLOSED', 'REJECTED', 'CANCELED', 'CANCELLED', 'EXPIRED', 'FAILED', 'EMERGENCY_CLOSED'].includes(String(trade.state || '').toUpperCase()) &&
+    n(trade.filled_quantity ?? trade.original_quantity) > 1e-12
+  );
+  const key = (symbol: string, side: string) => symbol.toUpperCase() + ':' + side.toUpperCase();
+  const remoteKeys = new Set(input.remotePositions.map(p => key(p.symbol, p.side)));
+  const localKeys = new Set(localOpen.map(t => key(String(t.symbol), String(t.side).toUpperCase() === 'BUY' ? 'LONG' : 'SHORT')));
+
+  for (const remote of input.remotePositions) {
+    if (!localKeys.has(key(remote.symbol, remote.side))) {
+      findings.push({
+        code: 'EXCHANGE_POSITION_UNTRACKED', severity: 'CRITICAL',
+        symbol: remote.symbol, side: remote.side, quantity: remote.quantity,
+        message: 'A non-zero exchange position has no matching active DRO trade record. New entries must remain blocked until reviewed.'
+      });
+      continue;
+    }
+    if (input.protection?.complete !== true) {
+      findings.push({
+        code: 'PROTECTION_STATUS_UNKNOWN', severity: 'CRITICAL',
+        symbol: remote.symbol, side: remote.side, quantity: remote.quantity,
+        message: 'The exchange did not provide a complete, verified snapshot of native protective orders. Protection cannot be assumed.'
+      });
+      continue;
+    }
+    const protective = (input.protection.orders || []).some((order: any) => {
+      const symbolMatches = String(order?.symbol || '').toUpperCase() === remote.symbol;
+      const type = String(order?.type || order?.origType || '').toUpperCase();
+      const isProtective = order?.reduceOnly === true || order?.closePosition === true ||
+        type.includes('STOP') || type.includes('TAKE_PROFIT');
+      const orderSide = String(order?.positionSide || '').toUpperCase();
+      return symbolMatches && isProtective && (!orderSide || orderSide === 'BOTH' || orderSide === remote.side);
+    });
+    if (!protective) {
+      findings.push({
+        code: 'POSITION_UNPROTECTED', severity: 'CRITICAL',
+        symbol: remote.symbol, side: remote.side, quantity: remote.quantity,
+        message: 'No matching native protective order was found in a complete exchange snapshot. Manual review is required; DRO will not place a replacement automatically.'
+      });
+    }
+  }
+
+  for (const trade of localOpen) {
+    const side = String(trade.side || '').toUpperCase() === 'BUY' ? 'LONG' : 'SHORT';
+    if (!remoteKeys.has(key(String(trade.symbol), side))) {
+      findings.push({
+        code: 'LOCAL_POSITION_NOT_FOUND', severity: 'WARNING',
+        symbol: String(trade.symbol).toUpperCase(), side, quantity: n(trade.filled_quantity ?? trade.original_quantity),
+        message: 'A locally active trade has no matching non-zero position in the exchange snapshot. Verify fills and closure history before changing its state.'
+      });
+    }
+  }
+  return findings;
+}
