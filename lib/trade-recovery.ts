@@ -82,13 +82,12 @@ export function buildRecoveryFindings(input: {
       const stopKind = type === 'STOP' || type === 'STOP_MARKET' || type === 'STOP_LOSS' ||
         type === 'STOP_LOSS_LIMIT' || String(order?.stopOrderType || '').toUpperCase() === 'STOP_LOSS';
       const orderSide = String(order?.positionSide || '').toUpperCase();
-      const sideMatches = !orderSide || orderSide === 'BOTH' || orderSide === remote.side;
+      const sideMatches = orderSide === 'BOTH' || orderSide === remote.side;
       const orderDirection = String(order?.side || '').toUpperCase();
-      const directionMatches = !orderDirection ||
-        (remote.side === 'LONG' && orderDirection === 'SELL') ||
+      const directionMatches = (remote.side === 'LONG' && orderDirection === 'SELL') ||
         (remote.side === 'SHORT' && orderDirection === 'BUY');
       const status = String(order?.status || '').toUpperCase();
-      const active = !status || ['NEW', 'OPEN', 'WORKING', 'ACCEPTED', 'PARTIALLY_FILLED'].includes(status);
+      const active = ['NEW', 'OPEN', 'WORKING', 'ACCEPTED', 'PARTIALLY_FILLED'].includes(status);
       const reduceOnly = order?.reduceOnly === true || String(order?.reduceOnly).toLowerCase() === 'true';
       const closePosition = order?.closePosition === true || String(order?.closePosition).toLowerCase() === 'true';
       const closing = reduceOnly || closePosition;
