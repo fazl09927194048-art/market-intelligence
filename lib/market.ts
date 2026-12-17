@@ -38,8 +38,6 @@ const ASSETS: readonly Asset[] = [
   ['TON','Toncoin','the-open-network'],
 ] as const;
 
-import { getCustomMarketSymbols } from './shared-watchlist';
-
 const REQUEST_TIMEOUT_MS = 7000;
 const MAX_SNAPSHOT_AGE_MS = 120_000;
 
@@ -164,9 +162,10 @@ async function fetchProvider(name: string, fn: () => Promise<MarketSnapshot[]>, 
 }
 
 export async function getMarkets(): Promise<MarketProviderResult> {
-  const customSymbols = await getCustomMarketSymbols().catch(() => []);
-  const known = new Set(ASSETS.map(asset => asset[0]));
-  const assets: readonly Asset[] = [...ASSETS, ...customSymbols.filter(symbol => !known.has(symbol)).map(symbol => [symbol, symbol, symbol.toLowerCase()] as const)];
+  // Account-owned watchlist entries are intentionally excluded from this public
+  // aggregate snapshot. Private symbols are loaded through the authenticated
+  // watchlist endpoint and must never leak into a shared market response.
+  const assets: readonly Asset[] = ASSETS;
   const warnings: string[] = [];
   const sourceHealth: Record<string, 'healthy' | 'degraded' | 'down'> = {};
   const merged = new Map<string, MarketSnapshot>();
