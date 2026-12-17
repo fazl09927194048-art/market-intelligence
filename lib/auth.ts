@@ -53,7 +53,14 @@ async function ensureAuthSchema(database: Pool) {
       user_agent TEXT
     );
     CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);
-    CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);\n    CREATE TABLE IF NOT EXISTS auth_login_attempts (\n      bucket_key TEXT PRIMARY KEY,\n      failures INTEGER NOT NULL DEFAULT 0,\n      window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n      blocked_until TIMESTAMPTZ\n    );\n    CREATE INDEX IF NOT EXISTS auth_login_attempts_blocked_idx ON auth_login_attempts(blocked_until);
+    CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
+    CREATE TABLE IF NOT EXISTS auth_login_attempts (
+      bucket_key TEXT PRIMARY KEY,
+      failures INTEGER NOT NULL DEFAULT 0,
+      window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      blocked_until TIMESTAMPTZ
+    );
+    CREATE INDEX IF NOT EXISTS auth_login_attempts_blocked_idx ON auth_login_attempts(blocked_until);
     CREATE TABLE IF NOT EXISTS auth_verification_codes (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
