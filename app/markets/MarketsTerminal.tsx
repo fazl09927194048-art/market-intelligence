@@ -30,6 +30,8 @@ export default function MarketsTerminal(){
  const [ticker,setTicker]=useState<any>(null);
  const [book,setBook]=useState<OrderBook|null>(null);
  const [bookError,setBookError]=useState('');
+ const [futuresMetrics,setFuturesMetrics]=useState<any>(null);
+ const [metricsError,setMetricsError]=useState('');
 
  const loadMarkets=useCallback(async()=>{
   try{
@@ -104,6 +106,7 @@ export default function MarketsTerminal(){
    <div><small>24H LOW</small><b>{picked?.low24h?money(picked.low24h):'—'}</b><span>Exchange snapshot</span></div>
    <div><small>24H VOLUME</small><b>{picked?.volume24h?money(picked.volume24h):'—'}</b><span>Quote volume</span></div>
   </section>
+  {market==='FUTURES'?<section className={styles.futuresMetrics}><div className={styles.panelTitle}>FUTURES DERIVATIVES DATA <small>{futuresMetrics?.dataValid?'VALIDATED SNAPSHOT':'AWAITING DATA'}</small></div><div className={styles.metricGrid}><article><small>FUNDING RATE</small><b>{futuresMetrics?percent(Number(futuresMetrics.fundingRate)*100):'—'}</b><span>Per settlement period</span></article><article><small>OPEN INTEREST</small><b>{futuresMetrics?fmt(Number(futuresMetrics.openInterest)):'—'}</b><span>Contracts / base units as supplied</span></article><article><small>MARK PRICE</small><b>{futuresMetrics?money(Number(futuresMetrics.markPrice)):'—'}</b><span>Exchange mark price</span></article><article><small>INDEX PRICE</small><b>{futuresMetrics?.indexPrice?money(Number(futuresMetrics.indexPrice)):'Not supplied'}</b><span>{exchange} index feed</span></article></div>{metricsError?<div className={styles.bookEmpty}>{metricsError}</div>:null}</section>:null}
   <div className={styles.layout}>
    <section className={styles.chartPanel}>
     <div className={styles.chartHead}><div><b>{symbol.replace('USDT','')} / USDT</b><span>{market} · {interval} · {feed}</span></div><div className={styles.chartPrice}>{livePrice?money(livePrice):'—'} <small className={change>=0?styles.up:styles.down}>{percent(change)}</small></div></div>
