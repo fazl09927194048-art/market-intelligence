@@ -13,11 +13,10 @@
     .state{display:inline-flex;align-items:center;gap:8px;margin-top:18px;padding:5px 10px;border:1px solid #455b4b;border-radius:99px;color:#b9d8c1;font-size:12px}
     .dot{width:7px;height:7px;border-radius:50%;background:#e5b85c;box-shadow:0 0 12px #e5b85c88}
     h1{margin:14px 0 8px;font-size:clamp(25px,7vw,36px);line-height:1.35}
-    p{color:#a1afa6;margin:8px 0}
-    .hint{font-size:13px;color:#829187}
+    p{color:#a1afa6;margin:8px 0}.hint{font-size:13px;color:#829187}
     .actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:20px}
     button{padding:11px 16px;border:1px solid #477957;border-radius:10px;background:#102219;color:#a5f0b8;font-weight:800;font-size:14px}
-    #count{color:#829187;font-size:12px}
+    button:disabled{opacity:.6}#count{color:#829187;font-size:12px}
   </style>
 </head>
 <body>
@@ -26,7 +25,7 @@
     <div class="state"><span class="dot"></span><span id="state">در حال بررسی اتصال به سرور</span></div>
     <h1>ارتباط با DRO موقتاً برقرار نیست</h1>
     <p>ممکن است سرور در حال راه‌اندازی مجدد باشد یا ارتباط اینترنت برای لحظه‌ای قطع شده باشد. این صفحه به‌تنهایی به معنی آفلاین بودن گوشی نیست.</p>
-    <p class="hint">به محض در دسترس قرار گرفتن سرویس، صفحه به‌صورت خودکار دوباره بارگذاری می‌شود. اطلاعات حساب و معاملات از این صفحه نمایش داده یا ذخیره نمی‌شوند.</p>
+    <p class="hint">وضعیت سرور مستقل از سرویس قیمت و بازار بررسی می‌شود. به محض پاسخ‌گویی سرور، صفحه دوباره بارگذاری خواهد شد.</p>
     <div class="actions">
       <button type="button" id="retry">تلاش مجدد</button>
       <span id="count">تلاش مجدد خودکار تا ۸ ثانیه دیگر</span>
@@ -42,20 +41,31 @@
       const attempt = async () => {
         if (busy) return;
         busy = true;
-        state.textContent = 'در حال بررسی اتصال به DRO';
+        retry.disabled = true;
+        state.textContent = 'در حال بررسی سلامت سرور DRO';
         try {
-          const response = await fetch('/?dro_reconnect=' + Date.now(), { method: 'GET', cache: 'no-store', headers: { 'cache-control': 'no-cache' } });
+          const response = await fetch('/api/health?reconnect=' + Date.now(), {
+            method: 'GET',
+            cache: 'no-store',
+            headers: { 'cache-control': 'no-cache', 'pragma': 'no-cache' }
+          });
           if (response.ok) {
-            location.replace('/?reconnected=' + Date.now());
-            return;
+            const health = await response.json();
+            if (health && health.ok === true && health.status === 'live') {
+              state.textContent = 'سرور در دسترس است؛ در حال بازگشت';
+              location.replace('/?reconnected=' + Date.now());
+              return;
+            }
           }
-          state.textContent = 'سرور هنوز آماده نیست؛ تلاش ادامه دارد';
+          state.textContent = 'سرور هنوز پاسخ معتبر نداده؛ تلاش ادامه دارد';
         } catch {
           state.textContent = navigator.onLine ? 'سرور فعلاً پاسخ نمی‌دهد' : 'اتصال اینترنت گوشی برقرار نیست';
         } finally {
           busy = false;
+          retry.disabled = false;
         }
         remaining = 8;
+        count.textContent = 'تلاش مجدد خودکار تا ۸ ثانیه دیگر';
       };
       retry.addEventListener('click', attempt);
       window.addEventListener('online', attempt);
