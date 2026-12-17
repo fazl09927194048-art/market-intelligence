@@ -191,6 +191,49 @@ export async function registerUser(input: {name:string; email:string; phone?:str
   }
 }
 
+export async function registerUserWithSession(input: {name:string; email:string; password:string; ip?:string; userAgent?:string}) {
+  const database = db();
+  if (!database) throw new Error('Database is not configured');
+  await ensureAuthSchema(database);
+  const name = input.name.trim().replace(/\s+/g, ' ');
+  const email = normalizeEmail(input.email);
+  if (name.length < 2 || name.length > 80) throw new Error('نام باید بین ۲ تا ۸۰ کاراکتر باشد');
+  if (!validEmail(email)) throw new Error('ایمیل معتبر نیست');
+  if (typeof input.password !== 'string' || input.password.length < 8 || input.password.length > 128) {
+    throw new Error('رمز عبور باید حداقل ۸ کاراکتر باشد');
+  }
+  // Fail before creating any account if the signing secret is missing.
+  if (!process.env.AUTH_SECRET) throw new Error('AUTH_SECRET is not configured');
+  const passwordHash = await hashPassword(input.password);
+  const accountToken = newAccountToken();
+  const accountTokenDigest = accountTokenHash(accountToken);
+  const token = randomBytes(32).toString('base64url');
+  const expires = new Date(Date.now() + SESSION_DAYS * 86400000);
+  const client = await database.connect();
+  try {
+    await client.query('BEGIN');
+    const inserted = await client.query(
+      `INSERT INTO users(name,email,phone,password_hash,account_token_hash,last_login_at)
+       VALUES($1,$2,NULL,$3,$4,NOW())
+       RETURNING id,name,email,phone,email_verified,phone_verified,created_at,last_login_at`,
+      [name,email,passwordHash,accountTokenDigest]
+    );
+    await client.query(
+      `INSERT INTO auth_sessions(user_id,token_hash,expires_at,ip,user_agent)
+       VALUES($1,$2,$3,$4,$5)`,
+      [inserted.rows[0].id,tokenHash(token),expires,input.ip?.slice(0,128)||null,input.userAgent?.slice(0,512)||null]
+    );
+    await client.query('COMMIT');
+    return { user: await userFromRow(inserted.rows[0]), accountToken, token, expires };
+  } catch (error: any) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    if (error?.code === '23505') throw new Error('این ایمیل قبلاً ثبت شده است');
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function loginUser(identifier: string, password: string, meta?: {ip?:string; userAgent?:string}) {
   const database = db();
   if (!database) throw new Error('Database is not configured');
