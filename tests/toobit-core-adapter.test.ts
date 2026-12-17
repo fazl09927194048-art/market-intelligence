@@ -274,3 +274,91 @@ test('does not claim public market-data access when the ticker probe is empty', 
   assert.equal(result.ok, false);
   assert.match(result.message, /market-data probe returned no ticker/);
 });
+
+
+test('reconciles a triggered Toobit protection order through execution fill and explicit remaining position', async () => {
+  const calls: string[] = [];
+  mockFetch((url) => {
+    calls.push(url.pathname);
+    if (url.pathname === '/api/v2/futures/algo-order') return json({ code: 200, data: {
+      orderId: '9001', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+      type: 'STOP_MARKET', status: 'ORDER_FILLED', origQty: '10',
+    } });
+    if (url.pathname === '/api/v1/futures/order') return json({ code: 200, data: { executedOrderId: '9002' } });
+    if (url.pathname === '/api/v2/futures/order') return json({ code: 200, data: {
+      orderId: '9002', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+      type: 'MARKET', status: 'PARTIALLY_FILLED', origQty: '10', executedQty: '4',
+      avgPrice: '90000', contractMultiplier: '0.001',
+    } });
+    if (url.pathname === '/api/v1/futures/positions') return json({ code: 200, data: [{
+      symbol: 'BTC-SWAP-USDT', side: 'LONG', position: '6', available: '6', avgPrice: '95000',
+    }] });
+    if (url.pathname === '/api/v1/exchangeInfo') return json({ contracts: [{
+      symbol: 'BTC-SWAP-USDT', contractMultiplier: '0.001',
+    }] });
+    if (url.pathname === '/api/v2/futures/user-trades') return json({ code: 200, data: [{
+      id: '7001', orderId: '9002', qty: '4', symbol: 'BTC-SWAP-USDT',
+      price: '90000', commission: '0', commissionAsset: 'USDT', realizedPnl: '0',
+    }] });
+    throw new Error('Unexpected endpoint ' + url.pathname);
+  });
+
+  const result = await adapter.getProtectionOrderLifecycle!(credentials, 'BTCUSDT', '9001');
+  assert.equal(result.complete, true);
+  assert.equal(result.state, 'TRIGGERED_EXECUTION_RECONCILED');
+  assert.equal(result.algoOrder.status, 'ORDER_FILLED');
+  assert.equal(result.executionOrder.orderId, '9002');
+  assert.equal(result.executionOrder.executedContracts, 4);
+  assert.equal(result.positionSnapshot.contractQuantity, 6);
+  assert.equal(result.fills.rows.length, 1);
+  assert.ok(calls.includes('/api/v1/futures/order'));
+  assert.ok(calls.includes('/api/v2/futures/order'));
+});
+
+test('does not infer an execution order when a triggered Toobit algo response has zero executedOrderId', async () => {
+  const calls: string[] = [];
+  mockFetch((url) => {
+    calls.push(url.pathname);
+    if (url.pathname === '/api/v2/futures/algo-order') return json({ code: 200, data: {
+      orderId: '9101', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+      type: 'STOP_MARKET', status: 'ORDER_FILLED', origQty: '2',
+    } });
+    if (url.pathname === '/api/v1/futures/order') return json({ code: 200, data: { executedOrderId: '0' } });
+    throw new Error('Unexpected endpoint ' + url.pathname);
+  });
+
+  const result = await adapter.getProtectionOrderLifecycle!(credentials, 'BTCUSDT', '9101');
+  assert.equal(result.complete, false);
+  assert.equal(result.state, 'RECONCILIATION_REQUIRED');
+  assert.ok(result.blockers.some((item: string) => item.includes('nonzero executedOrderId')));
+  assert.equal(calls.includes('/api/v2/futures/order'), false);
+});
+
+test('does not treat a missing Toobit position row as proof of a flat position after trigger', async () => {
+  mockFetch((url) => {
+    if (url.pathname === '/api/v2/futures/algo-order') return json({ code: 200, data: {
+      orderId: '9201', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+      type: 'STOP_MARKET', status: 'ORDER_FILLED', origQty: '2',
+    } });
+    if (url.pathname === '/api/v1/futures/order') return json({ code: 200, data: { executedOrderId: '9202' } });
+    if (url.pathname === '/api/v2/futures/order') return json({ code: 200, data: {
+      orderId: '9202', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+      type: 'MARKET', status: 'FILLED', origQty: '2', executedQty: '2',
+      avgPrice: '90000', contractMultiplier: '0.001',
+    } });
+    if (url.pathname === '/api/v1/futures/positions') return json({ code: 200, data: [] });
+    if (url.pathname === '/api/v1/exchangeInfo') return json({ contracts: [{
+      symbol: 'BTC-SWAP-USDT', contractMultiplier: '0.001',
+    }] });
+    if (url.pathname === '/api/v2/futures/user-trades') return json({ code: 200, data: [{
+      id: '8001', orderId: '9202', qty: '2', symbol: 'BTC-SWAP-USDT',
+      price: '90000', commission: '0', commissionAsset: 'USDT', realizedPnl: '0',
+    }] });
+    throw new Error('Unexpected endpoint ' + url.pathname);
+  });
+
+  const result = await adapter.getProtectionOrderLifecycle!(credentials, 'BTCUSDT', '9201');
+  assert.equal(result.complete, false);
+  assert.equal(result.state, 'RECONCILIATION_REQUIRED');
+  assert.ok(result.blockers.some((item: string) => item.includes('No explicit matching Toobit position row')));
+});
