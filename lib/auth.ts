@@ -2,7 +2,12 @@ import { Pool } from 'pg';
 import { createHash, createHmac, randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual } from 'crypto';
 import { promisify } from 'util';
 
-const scrypt = promisify(scryptCb);
+const scrypt = promisify(scryptCb) as unknown as (
+  password: string,
+  salt: string,
+  keylen: number,
+  options?: { N?: number; r?: number; p?: number; maxmem?: number }
+) => Promise<Buffer>;
 const SESSION_COOKIE = 'fli_session';
 const SESSION_DAYS = 30;
 let pool: Pool | null = null;
