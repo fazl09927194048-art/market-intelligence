@@ -55,7 +55,7 @@ test('PostgreSQL auth flow enforces TOTP replay, recovery rotation, single-use a
       password: 'integration-password-2026'
     });
     userId = registered.user.id;
-    assert.match(registered.accountToken, /^\\d{250}$/);
+    assert.match(registered.accountToken, /^\d{250}$/);
 
     const setup = await startTwoFactorSetup(userId);
     assert.match(setup.otpauthUri, /^otpauth:\/\/totp\//);
