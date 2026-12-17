@@ -1,5 +1,5 @@
 export type RecoveryFinding = {
-  code: 'EXCHANGE_POSITION_UNTRACKED' | 'LOCAL_POSITION_NOT_FOUND' | 'POSITION_UNPROTECTED' | 'PROTECTION_STATUS_UNKNOWN';
+  code: 'EXCHANGE_POSITION_UNTRACKED' | 'LOCAL_POSITION_NOT_FOUND' | 'POSITION_UNPROTECTED' | 'PROTECTION_STATUS_UNKNOWN' | 'POSITION_QUANTITY_MISMATCH';
   severity: 'CRITICAL' | 'WARNING';
   symbol: string;
   side: 'LONG' | 'SHORT';
@@ -34,10 +34,14 @@ export function buildRecoveryFindings(input: {
   protection: { orders?: any[]; complete?: boolean; blockers?: string[] } | null;
 }): RecoveryFinding[] {
   const findings: RecoveryFinding[] = [];
-  const localOpen = input.localTrades.filter((trade: any) =>
-    !['CLOSED', 'REJECTED', 'CANCELED', 'CANCELLED', 'EXPIRED', 'FAILED', 'EMERGENCY_CLOSED'].includes(String(trade.state || '').toUpperCase()) &&
-    n(trade.filled_quantity ?? trade.original_quantity) > 1e-12
-  );
+  const localOpen = input.localTrades.filter((trade: any) => {
+    const state = String(trade.state || '').toUpperCase();
+    const remaining = trade.remaining_quantity == null ? null : n(trade.remaining_quantity);
+    const filled = n(trade.filled_quantity ?? trade.original_quantity);
+    const closed = n(trade.closed_quantity);
+    if (remaining !== null) return remaining > 1e-12;
+    return !['CLOSED', 'REJECTED', 'CANCELED', 'CANCELLED', 'EXPIRED', 'FAILED', 'EMERGENCY_CLOSED'].includes(state) && filled - closed > 1e-12;
+  });
   const key = (symbol: string, side: string) => symbol.toUpperCase() + ':' + side.toUpperCase();
   const remoteKeys = new Set(input.remotePositions.map(p => key(p.symbol, p.side)));
   const localKeys = new Set(localOpen.map(t => { const side = String(t.side).toUpperCase(); return key(String(t.symbol), side === 'BUY' || side === 'LONG' ? 'LONG' : 'SHORT'); }));
@@ -83,6 +87,27 @@ export function buildRecoveryFindings(input: {
         code: 'POSITION_UNPROTECTED', severity: 'CRITICAL',
         symbol: remote.symbol, side: remote.side, quantity: remote.quantity,
         message: 'No matching native stop-loss order was found in a complete exchange snapshot. Manual review is required; DRO will not place a replacement automatically.'
+      });
+    }
+  }
+
+  for (const remote of input.remotePositions) {
+    if (!localKeys.has(key(remote.symbol, remote.side))) continue;
+    const localQuantity = localOpen.reduce((sum, trade) => {
+      const rawSide = String(trade.side || '').toUpperCase();
+      const side = rawSide === 'BUY' || rawSide === 'LONG' ? 'LONG' : 'SHORT';
+      if (String(trade.symbol).toUpperCase() !== remote.symbol || side !== remote.side) return sum;
+      const remaining = trade.remaining_quantity == null
+        ? Math.max(0, n(trade.filled_quantity ?? trade.original_quantity) - n(trade.closed_quantity))
+        : n(trade.remaining_quantity);
+      return sum + remaining;
+    }, 0);
+    const tolerance = Math.max(1e-8, remote.quantity * 0.0001);
+    if (Math.abs(localQuantity - remote.quantity) > tolerance) {
+      findings.push({
+        code: 'POSITION_QUANTITY_MISMATCH', severity: 'CRITICAL',
+        symbol: remote.symbol, side: remote.side, quantity: remote.quantity,
+        message: 'Exchange position quantity differs from the sum of active DRO trade quantities. Do not resume trading until fills and partial closes are reconciled.'
       });
     }
   }
