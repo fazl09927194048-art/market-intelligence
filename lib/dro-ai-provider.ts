@@ -89,10 +89,22 @@ export async function getDroAiProviderConfig(userId: string): Promise<DroAiProvi
     const encrypted = row.encrypted_api_key ? String(row.encrypted_api_key) : '';
     // Never let per-user endpoint settings redirect a server-wide environment key.
     // Custom provider URLs are honored only when this user supplied an encrypted key.
-    if (!encrypted) return environmentConfig;
+    const storedBaseUrl = String(row.base_url || environmentConfig.baseUrl);
+    if (!encrypted) {
+      if (!environmentKey || storedBaseUrl !== environmentConfig.baseUrl) return environmentConfig;
+      return {
+        ...environmentConfig,
+        chatModel: String(row.chat_model || environmentConfig.chatModel),
+        visionModel: String(row.vision_model || environmentConfig.visionModel),
+        temperature: Number(row.temperature ?? DEFAULTS.temperature),
+        maxTokens: Number(row.max_tokens ?? DEFAULTS.maxTokens),
+        chatEnabled: Boolean(row.chat_enabled),
+        visionEnabled: Boolean(row.vision_enabled),
+      };
+    }
     return {
       apiKey: decryptSecret(encrypted),
-      baseUrl: String(row.base_url || environmentConfig.baseUrl),
+      baseUrl: storedBaseUrl,
       chatModel: String(row.chat_model || environmentConfig.chatModel),
       visionModel: String(row.vision_model || environmentConfig.visionModel),
       temperature: Number(row.temperature ?? DEFAULTS.temperature),
@@ -128,7 +140,7 @@ export async function saveDroAiProviderConfig(userId: string, input: any) {
   const current = await getDroAiProviderConfig(userId);
   const suppliedKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
   if (suppliedKey && (suppliedKey.length < 12 || suppliedKey.length > 500)) throw new Error('API key length is invalid.');
-  const apiKey = input.clearApiKey === true ? '' : suppliedKey || current.apiKey;
+  const apiKey = input.clearApiKey === true ? '' : suppliedKey || (current.source === 'user' ? current.apiKey : '');
   const baseUrl = safeBaseUrl(input.baseUrl ?? current.baseUrl);
   if (!suppliedKey && input.clearApiKey !== true && current.source === 'environment' && baseUrl !== current.baseUrl) {
     throw new Error('To use a custom provider URL, enter your own API key first. Server-wide keys cannot be redirected.');
