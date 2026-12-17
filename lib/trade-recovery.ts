@@ -90,7 +90,7 @@ export function buildRecoveryFindings(input: {
       const active = ['NEW', 'OPEN', 'WORKING', 'ACCEPTED', 'PARTIALLY_FILLED'].includes(status);
       const reduceOnly = order?.reduceOnly === true || String(order?.reduceOnly).toLowerCase() === 'true';
       const closePosition = order?.closePosition === true || String(order?.closePosition).toLowerCase() === 'true';
-      const closing = reduceOnly || closePosition;
+      const closing = reduceOnly || closePosition || (orderSide === remote.side && directionMatches);
       const qty = n(order?.baseQuantity ?? order?.quantity ?? order?.origQty);
       const coversPosition = closePosition || qty + 1e-12 >= remote.quantity;
       return symbolMatches && stopKind && sideMatches && directionMatches && active && closing && coversPosition;
