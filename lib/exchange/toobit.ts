@@ -101,7 +101,7 @@ function canonicalDecimal(value: unknown): string {
     throw new Error('Toobit quantity is missing or is not a primitive decimal; reconciliation is blocked.');
   }
   const text = String(value).trim();
-  if (!/^\\d+(?:\\.\\d+)?$/.test(text)) {
+  if (!/^\d+(?:\.\d+)?$/.test(text)) {
     throw new Error('Toobit quantity is missing or malformed; reconciliation is blocked.');
   }
   const [whole, fraction = ''] = text.split('.');
