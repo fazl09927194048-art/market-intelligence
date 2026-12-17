@@ -88,7 +88,7 @@ export default function MarketsTerminal(){
    }catch{schedule()}
   };
   connect();
-  const heartbeat=window.setInterval(()=>{if(ws?.readyState===WebSocket.OPEN)try{ws.send(JSON.stringify(exchange==='BYBIT'?{op:'ping'}:{ping:Date.now()}))}catch{}},30000);
+  const heartbeat=window.setInterval(()=>{if(ws?.readyState===WebSocket.OPEN)try{ws.send(JSON.stringify(exchange==='BYBIT'?{op:'ping'}:{ping:Date.now()}))}catch{}},20000);
   return()=>{dead=true;window.clearInterval(heartbeat);if(retry)window.clearTimeout(retry);ws?.close()};
  },[market,exchange,symbol,interval]);
  useEffect(()=>{
