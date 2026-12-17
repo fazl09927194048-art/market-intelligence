@@ -322,10 +322,11 @@ export async function startTwoFactorSetup(userId:string) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   const secret=createTotpSecret();
   const encrypted=encryptTotpSecret(secret);
-  await database.query(
-    `UPDATE users SET totp_pending_secret_encrypted=$1,totp_pending_expires_at=NOW()+INTERVAL '10 minutes' WHERE id=$2 AND totp_enabled=FALSE`,
+  const updated=await database.query(
+    `UPDATE users SET totp_pending_secret_encrypted=$1,totp_pending_expires_at=NOW()+INTERVAL '10 minutes' WHERE id=$2 AND totp_enabled=FALSE RETURNING id`,
     [encrypted,userId]
   );
+  if((updated.rowCount||0)!==1) throw new Error('حساب پیدا نشد یا احراز هویت دومرحله‌ای از قبل فعال است');
   const {rows}=await database.query('SELECT name FROM users WHERE id=$1',[userId]);
   if(!rows[0]) throw new Error('حساب پیدا نشد');
   const label=encodeURIComponent('DRO:'+String(rows[0].name));
