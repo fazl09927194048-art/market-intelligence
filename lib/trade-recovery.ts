@@ -13,7 +13,8 @@ const n = (value: unknown) => {
 };
 
 export function normalizeRecoveryPositions(response: any) {
-  const rows = Array.isArray(response) ? response : Array.isArray(response?.positions) ? response.positions : [];
+  const rows = Array.isArray(response) ? response : Array.isArray(response?.positions) ? response.positions : null;
+  if (!rows) throw new Error('Exchange position snapshot has an unknown shape; recovery cannot be marked complete.');
   return rows.flatMap((row: any) => {
     const symbol = String(row?.symbol || '').trim().toUpperCase();
     const signed = n(row?.positionAmt ?? row?.positionAmount);
@@ -76,7 +77,8 @@ export function buildRecoveryFindings(input: {
   }
 
   for (const trade of localOpen) {
-    const side = String(trade.side || '').toUpperCase() === 'BUY' ? 'LONG' : 'SHORT';
+    const rawSide = String(trade.side || '').toUpperCase();
+    const side = rawSide === 'BUY' || rawSide === 'LONG' ? 'LONG' : 'SHORT';
     if (!remoteKeys.has(key(String(trade.symbol), side))) {
       findings.push({
         code: 'LOCAL_POSITION_NOT_FOUND', severity: 'WARNING',
