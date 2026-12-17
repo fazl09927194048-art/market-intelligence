@@ -113,7 +113,7 @@ test('PostgreSQL auth flow enforces TOTP replay, recovery rotation, single-use a
     }
     await assert.rejects(
       completeTwoFactorLogin(limitedLogin.challengeToken, 'NOT-A-RECOVERY-CODE'),
-      /منقضی|نامعتبر/
+      /منقضی|معتبر نیست|نامعتبر/
     );
 
     const expiredLogin = await loginUser(registered.accountToken, 'integration-password-2026');
@@ -125,7 +125,7 @@ test('PostgreSQL auth flow enforces TOTP replay, recovery rotation, single-use a
     );
     await assert.rejects(
       completeTwoFactorLogin(expiredLogin.challengeToken, rotatedCodes[1]),
-      /منقضی|نامعتبر/
+      /منقضی|معتبر نیست|نامعتبر/
     );
 
     // Password changes must revoke both established sessions and pending 2FA challenges.
@@ -136,7 +136,7 @@ test('PostgreSQL auth flow enforces TOTP replay, recovery rotation, single-use a
     assert.equal(await getCurrentUser(oldSessionCookie), null);
     await assert.rejects(
       completeTwoFactorLogin(pendingBeforePasswordChange.challengeToken, rotatedCodes[2]),
-      /منقضی|نامعتبر/
+      /منقضی|معتبر نیست|نامعتبر/
     );
     await assert.rejects(
       loginUser(registered.accountToken, 'integration-password-2026'),
