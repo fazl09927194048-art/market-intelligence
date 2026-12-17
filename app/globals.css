@@ -45,3 +45,14 @@
 .screenPlaceholder{position:absolute;inset:0;z-index:2}
 
 .watchlistAddForm{display:flex;gap:9px;align-items:center;margin:12px 0;max-width:560px}.watchlistAddForm input{flex:1;min-width:0;background:#090d12;border:1px solid #263a2d;border-radius:9px;padding:11px 12px;color:#e8eef6;outline:none;font-size:11px}.watchlistAddForm input:focus{border-color:#5c9e70}.watchlistAddForm button{border:1px solid #31533e;border-radius:9px;background:#102018;color:#9bf0b4;padding:10px 15px;font-size:10px;font-weight:900;cursor:pointer}.watchlistAddForm button:disabled{opacity:.5;cursor:not-allowed}.customWatchlistChips{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0 14px}.customWatchlistChip{display:inline-flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid #31533e;border-radius:8px;background:#0b1710;color:#9bf0b4;font-size:9px;font-weight:900}.customWatchlistChip button{border:0;background:transparent;color:#ff8792;font-size:15px;line-height:1;cursor:pointer;padding:0 2px}.customWatchlistChip button:disabled{opacity:.45}@media(max-width:600px){.watchlistAddForm{display:grid;grid-template-columns:1fr}.watchlistAddForm button{min-height:40px}}
+
+
+/* Shared application chrome: safe-area aware and never overlays page content. */
+.globalAppBar{position:relative;z-index:30;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px 14px;width:100%;padding:12px max(16px,env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));border-top:1px solid #202a32;background:rgba(6,8,12,.96);color:#b9c0cc;font-size:12px}
+.globalAppBarBrand{font-weight:800;letter-spacing:.04em}
+.globalAppBarPrimary,.globalAppBarLink{display:inline-flex;align-items:center;justify-content:center;min-height:36px;border-radius:999px;text-decoration:none;font-weight:750}
+.globalAppBarPrimary{padding:7px 14px;background:#168447;color:#fff}
+.globalAppBarPrimary:hover{background:#1b9b53}
+.globalAppBarLink{padding:7px 10px;color:#b9c0cc}
+.globalAppBar a:focus-visible{outline:2px solid #8ff5ae;outline-offset:3px}
+@media(max-width:480px){.globalAppBar{gap:8px;padding-top:10px;font-size:11px}.globalAppBarBrand{flex-basis:100%;text-align:center}.globalAppBarPrimary,.globalAppBarLink{min-height:40px}}
