@@ -18,11 +18,15 @@ export async function GET(request: NextRequest) {
   try{
     const response=await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${limit}`,{signal:controller.signal,cache:'no-store',headers:{accept:'application/json'}});
     if(!response.ok) throw new Error(`Spot candles provider returned HTTP ${response.status}.`);
-    const rows:any=await response.json();
-    const normalized=Array.isArray(rows)?rows.map((x:any[])=>({time:Number(x[0]),open:Number(x[1]),high:Number(x[2]),low:Number(x[3]),close:Number(x[4]),volume:Number(x[5]),trades:Number(x[8]),quoteVolume:Number(x[7]),takerBuyQuoteVolume:Number(x[10])})):null;
-    const valid=normalized?.filter((c:any)=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite)&&c.time>0&&c.open>0&&c.high>=Math.max(c.open,c.close,c.low)&&c.low<=Math.min(c.open,c.close)&&c.volume>=0)||[];
-    if(!valid.length)return NextResponse.json({error:'No valid Spot candles.',dataValid:false},{status:503,headers:{'Cache-Control':'no-store'}});
-    return NextResponse.json({symbol,interval,candles:valid,source:'Binance Spot',marketType:'SPOT',fetchedAt:new Date().toISOString(),dataValid:true},{headers:{'Cache-Control':'no-store','X-Data-Quality':'valid'}});
+    const rows: unknown = await response.json();
+    const validated = validateFuturesKlineRows(rows, interval);
+    if (!validated.candles.length) return NextResponse.json(
+      { error: 'No valid Spot candles.', rejectedRows: validated.rejected, dataValid: false },
+      { status: 503, headers: { 'Cache-Control': 'no-store', 'X-Data-Quality': 'invalid' } },
+    );
+    return NextResponse.json({ symbol, interval, candles: validated.candles, rejectedRows: validated.rejected,
+      source: 'Binance Spot', marketType: 'SPOT', fetchedAt: new Date().toISOString(), dataValid: true },
+      { headers: { 'Cache-Control': 'no-store', 'X-Data-Quality': validated.rejected ? 'partial' : 'valid' } });
   }catch(error){return NextResponse.json({error:error instanceof Error?error.message:'Spot candles unavailable',dataValid:false},{status:503,headers:{'Cache-Control':'no-store'}})}
   finally{clearTimeout(timer)}
 }
