@@ -61,13 +61,13 @@ async function migrateLegacySession(databaseUserId: string, legacyCookieValue: s
       if (legacyAccount.rows[0]) {
         const currentAccount = await client.query('SELECT user_id FROM demo_accounts WHERE user_id=$1 FOR UPDATE', [databaseUserId]);
         if (currentAccount.rows[0]) {
-          await client.query(`UPDATE demo_accounts current SET
-            balance=current.balance+legacy.balance,
-            total_funded=current.total_funded+legacy.total_funded,
-            next_funding_at=LEAST(current.next_funding_at,legacy.next_funding_at),
+          await client.query(`UPDATE demo_accounts AS target SET
+            balance=target.balance+legacy.balance,
+            total_funded=target.total_funded+legacy.total_funded,
+            next_funding_at=LEAST(target.next_funding_at,legacy.next_funding_at),
             updated_at=NOW()
             FROM demo_accounts legacy
-            WHERE current.user_id=$1 AND legacy.user_id=$2`, [databaseUserId, legacyCookieValue]);
+            WHERE target.user_id=$1 AND legacy.user_id=$2`, [databaseUserId, legacyCookieValue]);
           await client.query('DELETE FROM demo_accounts WHERE user_id=$1', [legacyCookieValue]);
         } else {
           await client.query('UPDATE demo_accounts SET user_id=$1,updated_at=NOW() WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
