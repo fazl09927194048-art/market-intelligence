@@ -56,3 +56,16 @@
 .globalAppBarLink{padding:7px 10px;color:#b9c0cc}
 .globalAppBar a:focus-visible{outline:2px solid #8ff5ae;outline-offset:3px}
 @media(max-width:480px){.globalAppBar{gap:8px;padding-top:10px;font-size:11px}.globalAppBarBrand{flex-basis:100%;text-align:center}.globalAppBarPrimary,.globalAppBarLink{min-height:40px}}
+
+
+/* Shared navigation for secondary routes. */
+.siteRouteNav{position:relative;z-index:25;display:flex;align-items:center;gap:22px;max-width:1480px;margin:0 auto;padding:13px 26px;border-bottom:1px solid #1b242c;background:rgba(7,10,14,.97);color:#aab5c2}
+.siteRouteBrand{flex:0 0 auto;color:#edf3f8;text-decoration:none;font-size:12px;font-weight:900;letter-spacing:.08em}
+.siteRouteBrand span{color:#61e890}
+.siteRouteLinks{display:flex;align-items:center;gap:6px;min-width:0;flex:1;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#34443a transparent}
+.siteRouteLinks a{flex:0 0 auto;padding:8px 10px;border:1px solid transparent;border-radius:8px;color:#8794a4;text-decoration:none;font-size:11px;font-weight:700;white-space:nowrap;transition:background .16s ease,color .16s ease,border-color .16s ease}
+.siteRouteLinks a:hover{color:#eaf2ed;background:#101914}
+.siteRouteLinks a.active{color:#a9f2bd;background:#102018;border-color:#294b35}
+.siteRouteNav a:focus-visible{outline:2px solid #8ff5ae;outline-offset:3px}
+@media(max-width:760px){.siteRouteNav{display:block;padding:10px 14px}.siteRouteBrand{display:block;margin:0 0 8px}.siteRouteLinks{padding-bottom:3px;overscroll-behavior-x:contain}.siteRouteLinks a{padding:8px 9px}}
+@media(prefers-reduced-motion:reduce){.siteRouteLinks a{transition:none}}
