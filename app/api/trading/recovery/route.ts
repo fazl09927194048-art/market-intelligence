@@ -30,7 +30,7 @@ export async function POST(req: NextRequest) {
       const remotePositions = normalizeRecoveryPositions(positionResponse);
       const [openOrders, protectionSnapshots] = await Promise.all([
         exchangeManager.openOrders(exchange.record.name, exchange.credentials),
-        Promise.all([...new Set(remotePositions.map(position => position.symbol))].map(symbol =>
+        Promise.all([...new Set<string>(remotePositions.map((position: { symbol: string }) => position.symbol))].map((symbol: string) =>
           exchangeManager.protectionOrders(exchange.record.name, exchange.credentials, symbol)
         )),
       ]);
