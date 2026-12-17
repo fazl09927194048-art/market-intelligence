@@ -20,7 +20,7 @@ const links = [
 
 export default function SiteNavigation() {
   const pathname = usePathname();
-  if (pathname === '/' || pathname === '/ai' || pathname === '/dro' || pathname === '/phone-control') return null;
+  if (pathname === '/' || pathname === '/auth' || pathname === '/ai' || pathname === '/dro' || pathname === '/phone-control') return null;
 
   return (
     <nav className="siteRouteNav" aria-label="DRO main navigation">
