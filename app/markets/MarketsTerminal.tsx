@@ -11,6 +11,7 @@ const intervals=['1m','5m','15m','30m','1h','4h','1d','1w'];
 const fmt=(v:number)=>Number.isFinite(v)?new Intl.NumberFormat('en-US',{maximumFractionDigits:v>=100?2:v>=1?4:8}).format(v):'—';
 const money=(v:number)=>Number.isFinite(v)?'$'+fmt(v):'—';
 const percent=(v:number)=>Number.isFinite(v)?(v>=0?'+':'')+v.toFixed(2)+'%':'—';
+const baseAssetLabel=(value:string)=>value.replace(/-SWAP-USDT$/,'').replace(/USDT$/,'');
 
 export default function MarketsTerminal(){
  const [market,setMarket]=useState<'SPOT'|'FUTURES'>('FUTURES');
@@ -156,7 +157,7 @@ export default function MarketsTerminal(){
     <div className={styles.chartFoot}><span>OHLC · {candles.length} candles · {exchange==='TOOBIT'?'Toobit':market==='SPOT'?'Binance Spot':'Binance USD-M Futures'}</span><span>{error?'DATA DEGRADED':feed==='LIVE'?'WEBSOCKET LIVE':'REST / RECONNECTING'}</span></div>
     <div className={styles.chartTools}><b>CHART TOOLS</b><span>Crosshair-ready candles</span><span>20-period SMA</span><span>Volume histogram</span><span>Multiple timeframes</span><span>Live candle updates</span></div>
    </section>
-   <aside className={styles.orderPanel}><div className={styles.panelTitle}>MARKET WATCH <small>{filtered.length.toLocaleString()} / {assets.length.toLocaleString()} PAIRS</small></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search asset…"/><div className={styles.filters}>{(['ALL','GAINERS','LOSERS'] as const).map(x=><button key={x} onClick={()=>setSelectedTab(x)} className={selectedTab===x?styles.activeTool:''}>{x}</button>)}</div><div className={styles.assetList}>{filtered.map(a=>{const s=a.symbol;const p=prices[s]||a.price;return <button key={s} onClick={()=>setSymbol(s)} className={symbol===s?styles.selectedAsset:''}><span><b>{s.replace('USDT','')}</b><small>{a.name}</small></span><span><b>{money(p)}</b><small className={a.change24h>=0?styles.up:styles.down}>{percent(a.change24h)}</small></span></button>})}</div></aside>
+   <aside className={styles.orderPanel}><div className={styles.panelTitle}>MARKET WATCH <small>{filtered.length.toLocaleString()} / {assets.length.toLocaleString()} PAIRS</small></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search asset…"/><div className={styles.filters}>{(['ALL','GAINERS','LOSERS'] as const).map(x=><button key={x} onClick={()=>setSelectedTab(x)} className={selectedTab===x?styles.activeTool:''}>{x}</button>)}</div><div className={styles.assetList}>{filtered.map(a=>{const s=a.symbol;const p=prices[s]||a.price;return <button key={s} onClick={()=>setSymbol(s)} className={symbol===s?styles.selectedAsset:''}><span><b>{baseAssetLabel(s)}</b><small>{a.name}</small></span><span><b>{money(p)}</b><small className={a.change24h>=0?styles.up:styles.down}>{percent(a.change24h)}</small></span></button>})}</div></aside>
   </div>
   <section className={styles.orderBookPanel}>
    <div className={styles.panelTitle}>FUTURES ORDER BOOK <small>{market==='FUTURES'?(book?.dataValid?'LIVE SNAPSHOT':'AWAITING DATA'):'FUTURES ONLY'}</small></div>
