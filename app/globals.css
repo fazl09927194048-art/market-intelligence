@@ -69,3 +69,69 @@
 .siteRouteNav a:focus-visible{outline:2px solid #8ff5ae;outline-offset:3px}
 @media(max-width:760px){.siteRouteNav{display:block;padding:10px 14px}.siteRouteBrand{display:block;margin:0 0 8px}.siteRouteLinks{padding-bottom:3px;overscroll-behavior-x:contain}.siteRouteLinks a{padding:8px 9px}}
 @media(prefers-reduced-motion:reduce){.siteRouteLinks a{transition:none}}
+
+
+/* Homepage layout hardening: keep navigation and settings reachable at every width. */
+.shell{width:100%;min-width:0;max-width:1480px;margin-inline:auto;overflow-x:clip}
+.top{min-width:0;gap:12px}
+.top .brand{flex:0 0 auto}
+.top .nav{min-width:0;max-width:100%;scrollbar-width:thin;scrollbar-color:#34443a transparent}
+.top .settingsTopBtn{position:static;inset:auto;z-index:auto;display:inline-flex;flex:0 0 auto;align-items:center;justify-content:center;gap:7px;width:auto;min-height:40px;height:auto;padding:9px 12px;border:1px solid #2a4835;border-radius:10px;background:#0d1711;color:#9bf0b4;font-size:11px;box-shadow:none;white-space:nowrap}
+.top .settingsTopBtn:hover{background:#14251b;transform:none}
+.top .settingsTopBtn:focus-visible,.floatingSettingsBtn:focus-visible,.nav a:focus-visible,.card:focus-visible,.watchGrid button:focus-visible{outline:2px solid #8ff5ae;outline-offset:3px}
+.hero>div:first-child{min-width:0;flex:1}
+.status{min-width:min(250px,100%);max-width:100%}
+.ticker,.statGrid,.watchGrid,.grid,.command,.section{min-width:0}
+.ticker .card{min-width:0;overflow-wrap:anywhere}
+.statGrid article{min-width:0;overflow-wrap:anywhere}
+.statGrid strong,.statGrid span{overflow-wrap:anywhere}
+.commandTop{flex-wrap:wrap}
+.commandTop>div:first-child{min-width:0;flex:1 1 240px}
+.commandTop>.deep,.commandTop>.imageScanBtn{flex:0 1 auto;min-height:40px}
+.news>div{min-width:0}
+.news h3{overflow-wrap:anywhere}
+.floatingSettingsBtn{top:auto!important;right:auto!important;left:12px!important;bottom:calc(18px + env(safe-area-inset-bottom))!important}
+@media(max-width:850px){
+  .shell{padding:14px 16px calc(88px + env(safe-area-inset-bottom))}
+  .top{position:sticky;top:0;flex-wrap:wrap;align-items:center;padding:8px 0 10px;gap:8px;background:rgba(5,7,10,.97)}
+  .top .nav{display:flex;order:5;flex:1 1 100%;width:100%;margin:0;padding:2px 0 5px;gap:7px;overflow-x:auto;overscroll-behavior-x:contain;white-space:nowrap}
+  .top .nav a{flex:0 0 auto;padding:8px 10px;border:1px solid #1c2922;border-radius:999px;background:#0b110e;font-size:10px}
+  .top .settingsTopBtn{margin-left:auto}
+  .hero{gap:16px}
+}
+@media(max-width:620px){
+  .shell{padding:10px 12px calc(92px + env(safe-area-inset-bottom))}
+  .top{gap:7px}
+  .top .brand{font-size:18px}
+  .top .settingsTopBtn{min-height:38px;padding:8px 10px;font-size:10px}
+  .hero{padding:30px 0 20px}
+  .hero h1{font-size:clamp(36px,10vw,48px);line-height:1}
+  .hero p{font-size:12px}
+  .status{min-width:0;width:100%;padding:12px}
+  .ticker{gap:7px}
+  .card{padding:11px;border-radius:12px}
+  .price{font-size:clamp(16px,5vw,21px)}
+  .command{padding:13px;border-radius:14px}
+  .commandTop{gap:10px}
+  .commandTop>.deep,.commandTop>.imageScanBtn{flex:1 1 140px;white-space:normal;text-align:center}
+  .statGrid{gap:7px}
+  .statGrid article{padding:10px}
+  .statGrid strong{font-size:15px}
+  .sectionHead{gap:8px;padding:13px}
+  .sectionHead h2{font-size:12px}
+  .body{padding:13px}
+  .news{align-items:flex-start;padding:12px;gap:9px}
+  .news h3{font-size:12px}
+  .watchGrid{padding:10px;gap:7px}
+  .watchGrid button{min-width:0;padding:9px}
+  .floatingSettingsBtn{width:46px;height:46px;bottom:calc(14px + env(safe-area-inset-bottom))!important;left:10px!important}
+}
+@media(max-width:390px){
+  .shell{padding-inline:9px}
+  .top .settingsTopBtn{padding:7px 8px}
+  .ticker,.statGrid,.watchGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .hero h1{font-size:36px}
+  .big{gap:8px;flex-wrap:wrap}
+  .big strong{font-size:24px}
+  .sectionHead small{max-width:42%;text-align:end;overflow-wrap:anywhere}
+}
