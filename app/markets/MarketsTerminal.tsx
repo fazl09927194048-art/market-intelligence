@@ -15,7 +15,7 @@ const baseAssetLabel=(value:string)=>value.replace(/-SWAP-USDT$/,'').replace(/US
 
 export default function MarketsTerminal(){
  const [market,setMarket]=useState<'SPOT'|'FUTURES'>('FUTURES');
- const [exchange,setExchange]=useState<'BINANCE'|'TOOBIT'>('BINANCE');
+ const [exchange,setExchange]=useState<'BINANCE'|'TOOBIT'|'BYBIT'>('BINANCE');
  const [symbol,setSymbol]=useState('BTCUSDT');
  const [interval,setInterval]=useState('15m');
  const [assets,setAssets]=useState<Asset[]>([]);
@@ -46,8 +46,8 @@ export default function MarketsTerminal(){
  },[market,exchange]);
  const loadCandles=useCallback(async()=>{
   setLoading(true);setError('');setCandles([]);
-  try{const endpoint=exchange==='TOOBIT'?'/api/toobit-klines':market==='SPOT'?'/api/spot-klines':'/api/klines';
-   const r=await fetch(endpoint+'?symbol='+encodeURIComponent(symbol)+'&interval='+encodeURIComponent(interval)+'&limit=180',{cache:'no-store'});
+  try{const endpoint=exchange==='BYBIT'?'/api/bybit-klines':exchange==='TOOBIT'?'/api/toobit-klines':market==='SPOT'?'/api/spot-klines':'/api/klines';
+   const r=await fetch(endpoint+'?symbol='+encodeURIComponent(symbol)+'&interval='+encodeURIComponent(interval)+'&market='+market+'&limit=180',{cache:'no-store'});
    const d=await r.json();if(!r.ok||!Array.isArray(d.candles))throw new Error(d.error||'Candle feed unavailable');
    const rows=d.candles.map((c:any)=>({time:Number(c.time),open:Number(c.open),high:Number(c.high),low:Number(c.low),close:Number(c.close),volume:Number(c.volume),trades:Number(c.trades)})).filter((c:Candle)=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite));
    if(!rows.length)throw new Error('No valid candles');setCandles(rows);setLastUpdate(Date.now());
@@ -62,7 +62,12 @@ export default function MarketsTerminal(){
   const connect=()=>{
    if(dead)return;setFeed('CONNECTING');
    try{
-    if(exchange==='TOOBIT'){
+    if(exchange==='BYBIT'){
+     const bybitInterval:Record<string,string>={'1m':'1','5m':'5','15m':'15','30m':'30','1h':'60','4h':'240','1d':'D','1w':'W'};
+     ws=new WebSocket(market==='SPOT'?'wss://stream.bybit.com/v5/public/spot':'wss://stream.bybit.com/v5/public/linear');
+     ws.onopen=()=>{attempt=0;if(!dead){ws?.send(JSON.stringify({op:'subscribe',args:['kline.'+(bybitInterval[interval]||'15')+'.'+symbol]}));setFeed('LIVE')}};
+     ws.onmessage=e=>{try{const p=JSON.parse(e.data);if(!Array.isArray(p.data))return;const rows=p.data.map((r:any)=>({time:Number(r.start),open:Number(r.open),high:Number(r.high),low:Number(r.low),close:Number(r.close),volume:Number(r.volume)})).filter((r:Candle)=>[r.time,r.open,r.high,r.low,r.close,r.volume].every(Number.isFinite)&&Number.isSafeInteger(r.time)&&r.time>0&&r.open>0&&r.high>=Math.max(r.open,r.close,r.low)&&r.low<=Math.min(r.open,r.close)&&r.volume>=0);if(!rows.length)return;setCandles(prev=>{const next=prev.slice();for(const candle of rows){const i=next.findIndex(x=>x.time===candle.time);if(i>=0)next[i]=candle;else next.push(candle)}return next.sort((a,b)=>a.time-b.time).slice(-180)});const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now())}catch{}};
+    }else if(exchange==='TOOBIT'){
      ws=new WebSocket('wss://stream.toobit.com/quote/ws/v1');
      ws.onopen=()=>{attempt=0;if(!dead){ws?.send(JSON.stringify({symbol,topic:'kline_'+interval,event:'sub',params:{binary:false}}));setFeed('LIVE')}};
      ws.onmessage=e=>{try{
@@ -83,25 +88,26 @@ export default function MarketsTerminal(){
    }catch{schedule()}
   };
   connect();
-  const heartbeat=window.setInterval(()=>{if(exchange==='TOOBIT'&&ws?.readyState===WebSocket.OPEN)try{ws.send(JSON.stringify({ping:Date.now()}))}catch{}},30000);
+  const heartbeat=window.setInterval(()=>{if(ws?.readyState===WebSocket.OPEN)try{ws.send(JSON.stringify(exchange==='BYBIT'?{op:'ping'}:{ping:Date.now()}))}catch{}},30000);
   return()=>{dead=true;window.clearInterval(heartbeat);if(retry)window.clearTimeout(retry);ws?.close()};
  },[market,exchange,symbol,interval]);
  useEffect(()=>{
-  if(exchange!=='TOOBIT'||feed==='LIVE')return;
+  if(exchange==='BINANCE'||feed==='LIVE')return;
   let active=true;
   const refresh=async()=>{
    try{
-    const response=await fetch('/api/toobit-klines?symbol='+encodeURIComponent(symbol)+'&interval='+encodeURIComponent(interval)+'&limit=180',{cache:'no-store'});
+    const endpoint=exchange==='BYBIT'?'/api/bybit-klines':'/api/toobit-klines';
+    const response=await fetch(endpoint+'?symbol='+encodeURIComponent(symbol)+'&interval='+encodeURIComponent(interval)+'&market='+market+'&limit=180',{cache:'no-store'});
     const data=await response.json();
-    if(!response.ok||data.dataValid!==true||!Array.isArray(data.candles))throw new Error(data.error||'Toobit REST feed unavailable');
+    if(!response.ok||data.dataValid!==true||!Array.isArray(data.candles))throw new Error(data.error||exchange+' REST feed unavailable');
     const rows=data.candles.map((row:any)=>({time:Number(row.time),open:Number(row.open),high:Number(row.high),low:Number(row.low),close:Number(row.close),volume:Number(row.volume),trades:Number(row.trades)})).filter((row:Candle)=>[row.time,row.open,row.high,row.low,row.close,row.volume].every(Number.isFinite));
     if(active&&rows.length){setCandles(rows.slice(-180));const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());setError('');}
-   }catch(e){if(active)setError(e instanceof Error?e.message:'Toobit market data unavailable');}
+   }catch(e){if(active)setError(e instanceof Error?e.message:exchange+' market data unavailable');}
   };
   refresh();const timer=window.setInterval(refresh,10000);
   return()=>{active=false;window.clearInterval(timer)};
- },[exchange,symbol,interval,feed]);
- useEffect(()=>{let active=true;setBook(null);setBookError('');const load=async()=>{try{const r=await fetch((exchange==='TOOBIT'?'/api/toobit-orderbook':market==='SPOT'?'/api/spot-orderbook':'/api/orderbook')+'?symbol='+encodeURIComponent(symbol)+'&market='+market+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,exchange,symbol]);
+ },[exchange,market,symbol,interval,feed]);
+ useEffect(()=>{let active=true;setBook(null);setBookError('');const load=async()=>{try{const r=await fetch((exchange==='BYBIT'?'/api/bybit-orderbook':exchange==='TOOBIT'?'/api/toobit-orderbook':market==='SPOT'?'/api/spot-orderbook':'/api/orderbook')+'?symbol='+encodeURIComponent(symbol)+'&market='+market+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,exchange,symbol]);
  useEffect(()=>{
   if(market!=='FUTURES'){setMetrics(null);setMetricsError('Derivatives metrics are available for Futures only.');return}
   let active=true;
@@ -133,7 +139,7 @@ export default function MarketsTerminal(){
  return <main className={styles.page}>
   <header className={styles.top}><a className={styles.brand} href="/">DRO<span>/</span>MARKETS</a><nav><a href="/">Overview</a><a href="/dro">DRO Intelligence</a><a href="/demo-trading">Demo Trading</a><a href="/wallet">Wallet</a></nav><div className={styles.liveBadge}><i/> {feed==='LIVE'?'LIVE MARKET':'MARKET FEED'}</div></header>
   <section className={styles.heading}><div><div className={styles.eyebrow}>DRO ADVANCED MARKET TERMINAL</div><h1>Crypto <em>Markets</em></h1><p>Full validated USDT-quoted Spot and perpetual Futures catalogues from the selected exchange.</p></div><div className={styles.source}>DATA SOURCE <b>{exchange} {market==='SPOT'?'SPOT':exchange==='BINANCE'?'USD-M FUTURES':'USDT-M PERPETUAL'}</b><small>{assets.length.toLocaleString()} validated USDT markets</small><small>{feed} · {lastUpdate?new Date(lastUpdate).toLocaleTimeString():'Waiting for tick'}</small></div></section>
-  <section className={styles.marketSwitch}><button className={market==='SPOT'?styles.active:''} onClick={()=>setMarket('SPOT')}>SPOT <small>Cash market</small></button><button className={market==='FUTURES'?styles.active:''} onClick={()=>setMarket('FUTURES')}>FUTURES <small>Perpetual contracts</small></button><select aria-label="Exchange" value={exchange} onChange={e=>{setExchange(e.target.value as 'BINANCE'|'TOOBIT');setBook(null);setTicker(null)}} style={{background:'#101a28',color:'#e6edf7',border:'1px solid #2b3b50',borderRadius:8,padding:'9px 12px',fontWeight:700}}><option value="BINANCE">BINANCE</option><option value="TOOBIT">TOOBIT</option></select><span>Futures is the primary market · Spot is complementary</span></section>
+  <section className={styles.marketSwitch}><button className={market==='SPOT'?styles.active:''} onClick={()=>setMarket('SPOT')}>SPOT <small>Cash market</small></button><button className={market==='FUTURES'?styles.active:''} onClick={()=>setMarket('FUTURES')}>FUTURES <small>Perpetual contracts</small></button><select aria-label="Exchange" value={exchange} onChange={e=>{setExchange(e.target.value as 'BINANCE'|'TOOBIT');setBook(null);setTicker(null)}} style={{background:'#101a28',color:'#e6edf7',border:'1px solid #2b3b50',borderRadius:8,padding:'9px 12px',fontWeight:700}}><option value="BINANCE">BINANCE</option><option value="TOOBIT">TOOBIT</option><option value="BYBIT">BYBIT</option></select><span>Futures is the primary market · Spot is complementary</span></section>
   <section className={styles.stats}>
    <div><small>SELECTED ASSET</small><b>{symbol.replace(/-SWAP-USDT$/,'').replace(/USDT$/,'')} / USDT</b><span>{market} MARKET</span></div>
    <div><small>LAST PRICE</small><b>{livePrice?money(livePrice):'—'}</b><span className={change>=0?styles.up:styles.down}>{percent(change)} 24H</span></div>
@@ -181,7 +187,7 @@ export default function MarketsTerminal(){
    </div>:<div className={styles.bookEmpty}>{market==='SPOT'?'Switch to Futures to view mark price, funding and open interest.':metricsError||'Loading validated Futures metrics…'}</div>}
    {metrics?.dataValid?<div className={styles.bookFoot}>{metrics.exchange} · {metrics.symbol} · updated {new Date(metrics.fetchedAt).toLocaleTimeString()}</div>:null}
   </section>
-  <section className={styles.bottomGrid}><article><small>MARKET DATA INTEGRITY</small><b>{error?'DEGRADED / CHECK SOURCE':'VALIDATED EXCHANGE FEED'}</b><p>Only exchange-returned prices and validated OHLC rows are displayed. No synthetic prices or candles are generated.</p></article><article><small>SPOT VS FUTURES</small><b>{market==='FUTURES'?'USDⓈ-M PERPETUAL':'SPOT / CASH'}</b><p>Switching exchange and market changes the provider-specific candle endpoint; Binance and Toobit use public WebSocket candle updates with validated REST fallback. Trading execution is not triggered from this chart page.</p></article><article><small>DRO INTEGRATION</small><b>ANALYSIS-READY MARKET CONTEXT</b><p>This page is a market terminal. DRO signal generation and order execution remain separate safety-controlled workflows.</p></article></section>
+  <section className={styles.bottomGrid}><article><small>MARKET DATA INTEGRITY</small><b>{error?'DEGRADED / CHECK SOURCE':'VALIDATED EXCHANGE FEED'}</b><p>Only exchange-returned prices and validated OHLC rows are displayed. No synthetic prices or candles are generated.</p></article><article><small>SPOT VS FUTURES</small><b>{market==='FUTURES'?'USDⓈ-M PERPETUAL':'SPOT / CASH'}</b><p>Switching exchange and market changes the provider-specific candle endpoint; Binance, Toobit and Bybit use public WebSocket candle updates with validated REST fallback. Trading execution is not triggered from this chart page.</p></article><article><small>DRO INTEGRATION</small><b>ANALYSIS-READY MARKET CONTEXT</b><p>This page is a market terminal. DRO signal generation and order execution remain separate safety-controlled workflows.</p></article></section>
   <footer>© DRO ADVANCED MARKET INTELLIGENCE · REAL-TIME DATA PROVIDED BY {exchange} PUBLIC MARKET FEEDS</footer>
  </main>
 }
