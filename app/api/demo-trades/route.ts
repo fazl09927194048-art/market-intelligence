@@ -143,6 +143,9 @@ export async function POST(req: NextRequest) {
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))', [userId, 'dro-demo-wallet']);
     await client.query(`INSERT INTO demo_accounts(user_id,balance,total_funded,next_funding_at)
       VALUES($1,1000,1000,NOW()+INTERVAL '7 days') ON CONFLICT(user_id) DO NOTHING`, [userId]);
+    await client.query(`INSERT INTO demo_ledger(user_id,entry_type,amount,balance_after,reference,description)
+      VALUES($1,'WEEKLY_FUNDING',1000,1000,$2,'Initial demo account funding')
+      ON CONFLICT(reference) DO NOTHING`, [userId, `initial:${userId}`]);
     const accountResult = await client.query('SELECT balance FROM demo_accounts WHERE user_id=$1 FOR UPDATE', [userId]);
     const balance = Number(accountResult.rows[0]?.balance || 0);
     if (balance < margin + entryFee) {
