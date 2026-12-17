@@ -53,7 +53,7 @@ async function ensureAuthSchema(database: Pool) {
       user_agent TEXT
     );
     CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);
-    CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);\n    CREATE TABLE IF NOT EXISTS auth_login_attempts (\n      bucket_key TEXT PRIMARY KEY,\n      failures INTEGER NOT NULL DEFAULT 0,\n      window_started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),\n      blocked_until TIMESTAMPTZ\n    );\n    CREATE INDEX IF NOT EXISTS auth_login_attempts_blocked_idx ON auth_login_attempts(blocked_until);
     CREATE TABLE IF NOT EXISTS auth_verification_codes (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -394,4 +394,39 @@ export async function revokeOtherUserSessions(userId:string,cookieHeader:string|
   const currentHash=currentToken?tokenHash(currentToken):'';
   const result=await database.query('DELETE FROM auth_sessions WHERE user_id=$1 AND token_hash<>$2',[userId,currentHash]);
   return result.rowCount||0;
+}
+
+function loginAttemptBucket(identifier:string,ip:string) {
+  const secret=process.env.AUTH_SECRET;
+  if(!secret) throw new Error('AUTH_SECRET is not configured');
+  const normalized=/^\\d{250}$/.test(identifier)?tokenHash(identifier):(identifier.includes('@')?normalizeEmail(identifier):normalizePhone(identifier));
+  return createHmac('sha256',secret).update('dro-login-attempt-v1\\0').update(ip.slice(0,128)).update('\\0').update(normalized).digest('hex');
+}
+export async function isLoginTemporarilyBlocked(identifier:string,ip:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const key=loginAttemptBucket(identifier,ip);
+  const {rows}=await database.query('SELECT blocked_until FROM auth_login_attempts WHERE bucket_key=$1',[key]);
+  const blockedUntil=rows[0]?.blocked_until?new Date(rows[0].blocked_until):null;
+  return blockedUntil&&blockedUntil.getTime()>Date.now()?Math.max(1,Math.ceil((blockedUntil.getTime()-Date.now())/1000)):0;
+}
+export async function recordFailedLogin(identifier:string,ip:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const key=loginAttemptBucket(identifier,ip);
+  const {rows}=await database.query(
+    `INSERT INTO auth_login_attempts(bucket_key,failures,window_started_at,blocked_until)
+     VALUES($1,1,NOW(),NULL)
+     ON CONFLICT(bucket_key) DO UPDATE SET
+       failures=CASE WHEN auth_login_attempts.window_started_at < NOW()-INTERVAL '15 minutes' THEN 1 ELSE auth_login_attempts.failures+1 END,
+       window_started_at=CASE WHEN auth_login_attempts.window_started_at < NOW()-INTERVAL '15 minutes' THEN NOW() ELSE auth_login_attempts.window_started_at END,
+       blocked_until=CASE
+         WHEN (CASE WHEN auth_login_attempts.window_started_at < NOW()-INTERVAL '15 minutes' THEN 1 ELSE auth_login_attempts.failures+1 END)>=10
+         THEN NOW()+INTERVAL '15 minutes'
+         ELSE auth_login_attempts.blocked_until END
+     RETURNING failures,blocked_until`,[key]
+  );
+  return {failures:Number(rows[0].failures),blockedUntil:rows[0].blocked_until?new Date(rows[0].blocked_until):null};
+}
+export async function clearLoginFailures(identifier:string,ip:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  await database.query('DELETE FROM auth_login_attempts WHERE bucket_key=$1',[loginAttemptBucket(identifier,ip)]);
 }
