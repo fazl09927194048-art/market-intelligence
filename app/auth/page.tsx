@@ -53,7 +53,7 @@ export default function AuthPage(){
           {mode==='register'?<input required minLength={2} maxLength={80} autoComplete="name" placeholder="نام نمایشی" value={name} onChange={e=>setName(e.target.value)} style={field}/>:<input required inputMode="numeric" autoComplete="username" maxLength={250} minLength={250} placeholder="توکن اختصاصی ۲۵۰ رقمی" value={accountToken} onChange={e=>setAccountToken(e.target.value.replace(/\D/g,'').slice(0,250))} style={{...field,direction:'ltr',textAlign:'left',fontFamily:'monospace',letterSpacing:1}}/>}
           <input required minLength={10} maxLength={128} type="password" autoComplete={mode==='register'?'new-password':'current-password'} placeholder="رمز عبور — حداقل ۱۰ کاراکتر" value={password} onChange={e=>setPassword(e.target.value)} style={field}/>
           {mode==='register'&&<div style={{color:'#8d9ba9',fontSize:12,lineHeight:1.8}}>پس از ساخت، یک توکن ۲۵۰ رقمی تصادفی صادر می‌شود. آن را آفلاین و امن نگه دار؛ بدون آن امکان ورود عادی وجود ندارد.</div>}
-          <button disabled={busy||(mode==='login'&&accountToken.length!==250)||password.length<10} style={{...action,opacity:busy?.65:1}}>{busy?'در حال پردازش…':mode==='register'?'ایجاد هویت DRO':'ورود امن به DRO'}</button>
+          <button disabled={busy||(mode==='login'&&accountToken.length!==250)||password.length<10} style={{...action,opacity:busy ? 0.65 : 1}}>{busy?'در حال پردازش…':mode==='register'?'ایجاد هویت DRO':'ورود امن به DRO'}</button>
         </form>
         {issuedToken&&<div style={{marginTop:18,padding:16,border:'1px solid #8a7136',borderRadius:14,background:'#211b0d'}}>
           <b style={{color:'#f4d58c'}}>توکن حساب — فقط همین یک‌بار</b>
