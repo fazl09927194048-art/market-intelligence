@@ -197,7 +197,7 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
   await ensureAuthSchema(database);
   if (typeof password !== 'string' || password.length < 1 || password.length > 128) throw new Error('اطلاعات ورود نادرست است');
   const trimmedIdentifier = identifier.trim();
-  const isAccountToken = /^\\d{250}$/.test(trimmedIdentifier);
+  const isAccountToken = /^\d{250}$/.test(trimmedIdentifier);
   const normalized = trimmedIdentifier.includes('@') ? normalizeEmail(trimmedIdentifier) : normalizePhone(trimmedIdentifier);
   const { rows } = isAccountToken
     ? await database.query(
