@@ -538,7 +538,7 @@ const adapter: ExchangeAdapter = {
         !Number.isFinite(Number(positionSnapshot.contractQuantity))) {
       return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
         executionOrder, positionSnapshot: positionSnapshot ?? null, fills,
-        blockers: ['Toobit did not return an explicit matching position row with a valid numeric quantity; absence or malformed quantity is not proof of a flat position.'] };
+        blockers: ['No explicit matching Toobit position row with a valid numeric quantity was returned; absence or malformed quantity is not proof of a flat position.'] };
     }
     const fillBlockers = Number(executionOrder.executedContracts) > 0
       ? [...(fills?.blockers || []), ...(!fills?.complete ? ['Toobit execution fill history is incomplete.'] : []),
