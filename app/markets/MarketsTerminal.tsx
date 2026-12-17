@@ -101,7 +101,7 @@ export default function MarketsTerminal(){
   refresh();const timer=window.setInterval(refresh,10000);
   return()=>{active=false;window.clearInterval(timer)};
  },[exchange,symbol,interval,feed]);
- useEffect(()=>{let active=true;setBook(null);setBookError('');const load=async()=>{try{const r=await fetch((exchange==='TOOBIT'?'/api/toobit-orderbook':'/api/orderbook')+'?symbol='+encodeURIComponent(symbol)+'&market='+market+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,exchange,symbol]);
+ useEffect(()=>{let active=true;setBook(null);setBookError('');const load=async()=>{try{const r=await fetch((exchange==='TOOBIT'?'/api/toobit-orderbook':market==='SPOT'?'/api/spot-orderbook':'/api/orderbook')+'?symbol='+encodeURIComponent(symbol)+'&market='+market+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,exchange,symbol]);
  useEffect(()=>{
   if(market!=='FUTURES'){setMetrics(null);setMetricsError('Derivatives metrics are available for Futures only.');return}
   let active=true;
