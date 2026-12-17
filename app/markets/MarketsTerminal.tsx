@@ -57,7 +57,7 @@ export default function MarketsTerminal(){
  useEffect(()=>{loadCandles()},[loadCandles]);
  useEffect(()=>{
   let dead=false,ws:WebSocket|null=null,retry:number|undefined,attempt=0;
-  setTicker(null);setFeed('CONNECTING');
+  setTicker(null);setFeed('CONNECTING');setCandles([]);
   const schedule=()=>{if(dead||retry)return;setFeed('REST');retry=window.setTimeout(()=>{retry=undefined;attempt++;connect()},Math.min(15000,1000*2**attempt))};
   const connect=()=>{
    if(dead)return;setFeed('CONNECTING');
@@ -157,7 +157,7 @@ export default function MarketsTerminal(){
       {showSma?<polyline points={chart.sma.map((v,i)=>v===null?'':(chart.left+i*chart.step+chart.step/2)+','+chart.y(v)).filter(Boolean).join(' ')} className={styles.sma}/>:null}
       {showVolume?candles.map((c,i)=>{const x=chart.left+i*chart.step+chart.step/2,h=c.volume/chart.maxVol*52;return <rect key={'v'+c.time} x={x-chart.step*.3} y={chart.height-64-h} width={Math.max(1,chart.step*.6)} height={h} className={c.close>=c.open?styles.volGreen:styles.volRed}/>}):null}
      </svg>:<div className={styles.chartMessage}>{loading?'Loading validated OHLC candles…':error||'Chart data unavailable'}</div>}</div>
-    <div className={styles.chartFoot}><span>OHLC · {candles.length} candles · {exchange==='TOOBIT'?'Toobit':market==='SPOT'?'Binance Spot':'Binance USD-M Futures'}</span><span>{error?'DATA DEGRADED':feed==='LIVE'?'WEBSOCKET LIVE':'REST / RECONNECTING'}</span></div>
+    <div className={styles.chartFoot}><span>OHLC · {candles.length} candles · {exchange==='TOOBIT'?'Toobit':exchange==='BYBIT'?'Bybit V5':market==='SPOT'?'Binance Spot':'Binance USD-M Futures'}</span><span>{error?'DATA DEGRADED':feed==='LIVE'?'WEBSOCKET LIVE':'REST / RECONNECTING'}</span></div>
     <div className={styles.chartTools}><b>CHART TOOLS</b><span>Crosshair-ready candles</span><span>20-period SMA</span><span>Volume histogram</span><span>Multiple timeframes</span><span>Live candle updates</span></div>
    </section>
    <aside className={styles.orderPanel}><div className={styles.panelTitle}>MARKET WATCH <small>{filtered.length.toLocaleString()} / {assets.length.toLocaleString()} PAIRS</small></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search asset…"/><div className={styles.filters}>{(['ALL','GAINERS','LOSERS'] as const).map(x=><button key={x} onClick={()=>setSelectedTab(x)} className={selectedTab===x?styles.activeTool:''}>{x}</button>)}</div><div className={styles.assetList}>{filtered.map(a=>{const s=a.symbol;const p=prices[s]||a.price;return <button key={s} onClick={()=>setSymbol(s)} className={symbol===s?styles.selectedAsset:''}><span><b>{baseAssetLabel(s)}</b><small>{a.name}</small></span><span><b>{money(p)}</b><small className={a.change24h>=0?styles.up:styles.down}>{percent(a.change24h)}</small></span></button>})}</div></aside>
