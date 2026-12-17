@@ -72,6 +72,7 @@ async function ensureAuthSchema(database: Pool) {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret_encrypted TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_secret_encrypted TEXT;
     ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_expires_at TIMESTAMPTZ;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_pending_attempts INTEGER NOT NULL DEFAULT 0;
     CREATE TABLE IF NOT EXISTS auth_recovery_codes (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -323,7 +324,7 @@ export async function startTwoFactorSetup(userId:string) {
   const secret=createTotpSecret();
   const encrypted=encryptTotpSecret(secret);
   const updated=await database.query(
-    `UPDATE users SET totp_pending_secret_encrypted=$1,totp_pending_expires_at=NOW()+INTERVAL '10 minutes' WHERE id=$2 AND totp_enabled=FALSE RETURNING id`,
+    `UPDATE users SET totp_pending_secret_encrypted=$1,totp_pending_expires_at=NOW()+INTERVAL '10 minutes',totp_pending_attempts=0 WHERE id=$2 AND totp_enabled=FALSE RETURNING id`,
     [encrypted,userId]
   );
   if((updated.rowCount||0)!==1) throw new Error('حساب پیدا نشد یا احراز هویت دومرحله‌ای از قبل فعال است');
@@ -341,16 +342,20 @@ export async function enableTwoFactor(userId:string,code:string) {
   try {
     await client.query('BEGIN');
     const {rows}=await client.query(
-      `SELECT totp_pending_secret_encrypted,totp_pending_expires_at,totp_enabled FROM users WHERE id=$1 FOR UPDATE`,[userId]
+      `SELECT totp_pending_secret_encrypted,totp_pending_expires_at,totp_enabled,totp_pending_attempts FROM users WHERE id=$1 FOR UPDATE`,[userId]
     );
     const row=rows[0];
-    if(!row||row.totp_enabled||!row.totp_pending_secret_encrypted||!row.totp_pending_expires_at||new Date(row.totp_pending_expires_at).getTime()<=Date.now())
+    if(!row||row.totp_enabled||!row.totp_pending_secret_encrypted||!row.totp_pending_expires_at||new Date(row.totp_pending_expires_at).getTime()<=Date.now()||Number(row.totp_pending_attempts)>=5)
       throw new Error('فرایند راه‌اندازی Authenticator منقضی شده است؛ دوباره شروع کن');
     const step=matchTotpStep(decryptTotpSecret(row.totp_pending_secret_encrypted),code);
-    if(step===null) throw new Error('کد Authenticator نادرست است');
+    if(step===null) {
+      await client.query('UPDATE users SET totp_pending_attempts=totp_pending_attempts+1 WHERE id=$1',[userId]);
+      await client.query('COMMIT');
+      throw new Error('کد Authenticator نادرست است؛ پس از ۵ تلاش ناموفق باید راه‌اندازی را از نو شروع کنی');
+    }
     const codes=createRecoveryCodes(10);
     await client.query(
-      `UPDATE users SET totp_enabled=TRUE,totp_secret_encrypted=totp_pending_secret_encrypted,totp_last_used_step=$1,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,updated_at=NOW() WHERE id=$2`,[step,userId]
+      `UPDATE users SET totp_enabled=TRUE,totp_secret_encrypted=totp_pending_secret_encrypted,totp_last_used_step=$1,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,totp_pending_attempts=0,updated_at=NOW() WHERE id=$2`,[step,userId]
     );
     await client.query('DELETE FROM auth_recovery_codes WHERE user_id=$1',[userId]);
     for(const recoveryCode of codes) await client.query(
@@ -379,7 +384,7 @@ export async function disableTwoFactor(userId:string,password:string,code:string
     if(!row?.totp_enabled||disableStep===null||(row.totp_last_used_step!==null&&row.totp_last_used_step!==undefined&&disableStep<=Number(row.totp_last_used_step)))
       throw new Error('برای غیرفعال‌سازی، یک کد جدید و معتبر Authenticator لازم است');
     await client.query(
-      `UPDATE users SET totp_enabled=FALSE,totp_secret_encrypted=NULL,totp_last_used_step=NULL,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,updated_at=NOW() WHERE id=$1`,[userId]
+      `UPDATE users SET totp_enabled=FALSE,totp_secret_encrypted=NULL,totp_last_used_step=NULL,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,totp_pending_attempts=0,updated_at=NOW() WHERE id=$1`,[userId]
     );
     await client.query('DELETE FROM auth_recovery_codes WHERE user_id=$1',[userId]);
     await client.query('DELETE FROM auth_login_challenges WHERE user_id=$1',[userId]);
