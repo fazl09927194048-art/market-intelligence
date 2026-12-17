@@ -55,19 +55,37 @@ export default function MarketsTerminal(){
  useEffect(()=>{loadCandles()},[loadCandles]);
  useEffect(()=>{
   let dead=false,ws:WebSocket|null=null,retry:number|undefined,attempt=0;
-  setTicker(null);if(exchange==='TOOBIT'){setFeed('REST');return()=>{dead=true}}setFeed('CONNECTING');
-  const connect=()=>{if(dead)return;setFeed('CONNECTING');const stream=symbol.toLowerCase();
-   const base=market==='SPOT'?'wss://stream.binance.com:9443/ws/':'wss://fstream.binance.com/ws/';
-   try{ws=new WebSocket(base+stream+'@kline_'+interval)}catch{schedule();return}
-   ws.onopen=()=>{attempt=0;if(!dead)setFeed('LIVE')};
-   ws.onmessage=e=>{try{const p=JSON.parse(e.data),k=p.k;if(!k)return;const c:Candle={time:Number(k.t),open:Number(k.o),high:Number(k.h),low:Number(k.l),close:Number(k.c),volume:Number(k.v),trades:Number(k.n)};if(![c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite))return;setCandles(prev=>{const next=prev.slice(),i=next.findIndex(x=>x.time===c.time);if(i>=0)next[i]=c;else next.push(c);return next.slice(-180)});setTicker({price:c.close,high:c.high,low:c.low,volume:c.volume});setLastUpdate(Date.now())}catch{}};
-   ws.onerror=()=>{if(!dead)setFeed('REST')};ws.onclose=()=>schedule();
-  };
+  setTicker(null);setFeed('CONNECTING');
   const schedule=()=>{if(dead||retry)return;setFeed('REST');retry=window.setTimeout(()=>{retry=undefined;attempt++;connect()},Math.min(15000,1000*2**attempt))};
-  connect();return()=>{dead=true;if(retry)window.clearTimeout(retry);ws?.close()};
+  const connect=()=>{
+   if(dead)return;setFeed('CONNECTING');
+   try{
+    if(exchange==='TOOBIT'){
+     ws=new WebSocket('wss://stream.toobit.com/quote/ws/v1');
+     ws.onopen=()=>{attempt=0;if(!dead){ws?.send(JSON.stringify({symbol,topic:'kline_'+interval,event:'sub',params:{binary:false}}));setFeed('LIVE')}};
+     ws.onmessage=e=>{try{
+      const payload=JSON.parse(e.data);if(!Array.isArray(payload.data))return;
+      const rows=payload.data.map((row:any)=>({time:Number(row.t),open:Number(row.o),high:Number(row.h),low:Number(row.l),close:Number(row.c),volume:Number(row.v)}))
+       .filter((row:Candle)=>[row.time,row.open,row.high,row.low,row.close,row.volume].every(Number.isFinite)&&Number.isSafeInteger(row.time)&&row.time>0&&row.open>0&&row.high>=Math.max(row.open,row.close,row.low)&&row.low<=Math.min(row.open,row.close)&&row.volume>=0);
+      if(!rows.length)return;
+      setCandles(prev=>{const next=prev.slice();for(const candle of rows){const i=next.findIndex(x=>x.time===candle.time);if(i>=0)next[i]=candle;else next.push(candle)}return next.sort((a,b)=>a.time-b.time).slice(-180)});
+      const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());
+     }catch{}};
+    }else{
+     const stream=symbol.toLowerCase(),base=market==='SPOT'?'wss://stream.binance.com:9443/ws/':'wss://fstream.binance.com/ws/';
+     ws=new WebSocket(base+stream+'@kline_'+interval);
+     ws.onopen=()=>{attempt=0;if(!dead)setFeed('LIVE')};
+     ws.onmessage=e=>{try{const p=JSON.parse(e.data),k=p.k;if(!k)return;const candle:Candle={time:Number(k.t),open:Number(k.o),high:Number(k.h),low:Number(k.l),close:Number(k.c),volume:Number(k.v),trades:Number(k.n)};if(![candle.time,candle.open,candle.high,candle.low,candle.close,candle.volume].every(Number.isFinite))return;setCandles(prev=>{const next=prev.slice(),i=next.findIndex(x=>x.time===candle.time);if(i>=0)next[i]=candle;else next.push(candle);return next.slice(-180)});setTicker({price:candle.close,high:candle.high,low:candle.low,volume:candle.volume});setLastUpdate(Date.now())}catch{}};
+    }
+    ws.onerror=()=>{if(!dead)setFeed('REST')};ws.onclose=()=>schedule();
+   }catch{schedule()}
+  };
+  connect();
+  const heartbeat=window.setInterval(()=>{if(exchange==='TOOBIT'&&ws?.readyState===WebSocket.OPEN)try{ws.send(JSON.stringify({ping:Date.now()}))}catch{}},30000);
+  return()=>{dead=true;window.clearInterval(heartbeat);if(retry)window.clearTimeout(retry);ws?.close()};
  },[market,exchange,symbol,interval]);
  useEffect(()=>{
-  if(exchange!=='TOOBIT')return;
+  if(exchange!=='TOOBIT'||feed==='LIVE')return;
   let active=true;
   const refresh=async()=>{
    try{
@@ -80,7 +98,7 @@ export default function MarketsTerminal(){
   };
   refresh();const timer=window.setInterval(refresh,10000);
   return()=>{active=false;window.clearInterval(timer)};
- },[exchange,symbol,interval]);
+ },[exchange,symbol,interval,feed]);
  useEffect(()=>{if(market!=='FUTURES'){setBook(null);setBookError('Order book is currently available for Futures.');return}let active=true;const load=async()=>{try{const r=await fetch((exchange==='TOOBIT'?'/api/toobit-orderbook':'/api/orderbook')+'?symbol='+encodeURIComponent(symbol)+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,exchange,symbol]);
  const current=assets.find(x=>x.symbol===symbol) as any;
  const livePrice=ticker?.price||prices[symbol]||current?.price;
