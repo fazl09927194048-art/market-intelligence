@@ -88,22 +88,31 @@ export async function PATCH(req: NextRequest, context: Context) {
       return NextResponse.json({ ok: false, error: 'معامله باز دمو پیدا نشد یا قبلاً بسته شده است.' }, { status: 404 });
     }
     const remaining = Number(trade.remaining_quantity);
-    const closeQuantity = closeQuantityInput ?? remaining;
-    if (closeQuantity > remaining + Math.max(1e-10, remaining * 1e-9)) {
+    const requestedCloseQuantity = closeQuantityInput ?? remaining;
+    if (requestedCloseQuantity > remaining) {
       await client.query('ROLLBACK');
       return NextResponse.json({ ok: false, error: 'حجم بستن بیشتر از حجم باز معامله است.', remainingQuantity: remaining }, { status: 400 });
     }
-    const ratio = Math.min(1, closeQuantity / remaining);
-    const releasedMargin = Number(trade.remaining_margin) * ratio;
     const direction = trade.side === 'LONG' ? 1 : -1;
-    const pnl = (exitPrice - Number(trade.entry_price)) * closeQuantity * direction;
-    const exitFee = exitPrice * closeQuantity * EXIT_FEE_RATE;
+    const pnl = (exitPrice - Number(trade.entry_price)) * requestedCloseQuantity * direction;
+    const exitFee = exitPrice * requestedCloseQuantity * EXIT_FEE_RATE;
+    const nextRemaining = Math.max(0, remaining - requestedCloseQuantity);
+    const dustThreshold = Math.max(1e-10, Number(trade.quantity) * 1e-9);
+    const isClosed = nextRemaining <= dustThreshold;
+    // If the remainder is below the close threshold, release all reserved margin;
+    // otherwise a tiny residual would remain locked on a CLOSED trade.
+    const currentMargin = Number(trade.remaining_margin);
+    const releasedMargin = isClosed
+      ? currentMargin
+      : currentMargin * (requestedCloseQuantity / remaining);
     const walletCredit = releasedMargin + pnl - exitFee;
-    const nextRemaining = Math.max(0, remaining - closeQuantity);
-    const nextMargin = Math.max(0, Number(trade.remaining_margin) - releasedMargin);
+    const nextMargin = isClosed ? 0 : Math.max(0, currentMargin - releasedMargin);
     const nextRealized = Number(trade.realized_pnl) + pnl;
     const nextExitFees = Number(trade.exit_fees) + exitFee;
-    const isClosed = nextRemaining <= Math.max(1e-10, Number(trade.quantity) * 1e-9);
+    if (![pnl, exitFee, releasedMargin, walletCredit, nextRealized, nextExitFees].every(Number.isFinite)) {
+      await client.query('ROLLBACK');
+      return NextResponse.json({ ok: false, error: 'مقادیر تسویه از محدوده عددی معتبر خارج شده‌اند.' }, { status: 400 });
+    }
 
     const account = await client.query('SELECT balance FROM demo_accounts WHERE user_id=$1 FOR UPDATE', [userId]);
     if (!account.rows[0]) {
@@ -128,7 +137,7 @@ export async function PATCH(req: NextRequest, context: Context) {
     await client.query('COMMIT');
     return NextResponse.json({
       ok: true, duplicate: false,
-      settlement: { closedQuantity: closeQuantity, releasedMargin, realizedPnl: pnl, exitFee, walletCredit },
+      settlement: { closedQuantity: requestedCloseQuantity, releasedMargin, realizedPnl: pnl, exitFee, walletCredit },
       trade: { id: updatedTrade.rows[0].id, symbol: updatedTrade.rows[0].symbol, side: updatedTrade.rows[0].side,
         state: updatedTrade.rows[0].state, remainingQuantity: Number(updatedTrade.rows[0].remaining_quantity),
         cumulativeRealizedPnl: Number(updatedTrade.rows[0].realized_pnl), cumulativeExitFees: Number(updatedTrade.rows[0].exit_fees),
