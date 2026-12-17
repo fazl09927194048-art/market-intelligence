@@ -26,7 +26,7 @@ async function ensureAuthSchema(database: Pool) {
     CREATE TABLE IF NOT EXISTS users (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       name TEXT NOT NULL,
-      email TEXT NOT NULL,
+      email TEXT,
       phone TEXT,
       password_hash TEXT NOT NULL,
       email_verified BOOLEAN NOT NULL DEFAULT FALSE,
@@ -35,7 +35,11 @@ async function ensureAuthSchema(database: Pool) {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       last_login_at TIMESTAMPTZ
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx ON users (LOWER(email));
+    ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS account_token_hash TEXT;
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS account_token_hint TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx ON users (LOWER(email)) WHERE email IS NOT NULL;
+    CREATE UNIQUE INDEX IF NOT EXISTS users_account_token_hash_uidx ON users (account_token_hash) WHERE account_token_hash IS NOT NULL;
     ALTER TABLE users ALTER COLUMN phone DROP NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS users_phone_uidx ON users (phone);
     CREATE TABLE IF NOT EXISTS auth_sessions (
@@ -74,6 +78,7 @@ export type AuthUser = {
   id: string;
   name: string;
   email: string;
+  accountTokenHint?: string | null;
   phone: string | null;
   emailVerified: boolean;
   phoneVerified: boolean;
@@ -143,7 +148,8 @@ async function userFromRow(row: any): Promise<AuthUser> {
   return {
     id: String(row.id),
     name: String(row.name),
-    email: String(row.email),
+    email: row.email ? String(row.email) : '',
+    accountTokenHint: row.account_token_hint ? String(row.account_token_hint) : null,
     phone: row.phone ? String(row.phone) : null,
     emailVerified: Boolean(row.email_verified),
     phoneVerified: Boolean(row.phone_verified),
@@ -152,31 +158,31 @@ async function userFromRow(row: any): Promise<AuthUser> {
   };
 }
 
-export async function registerUser(input: {name:string; email:string; phone?:string; password:string}) {
+function createAccountToken() {
+  // 250 decimal digits = ~830 bits of entropy. Each digit comes from the
+  // operating system CSPRNG; no Math.random or predictable identifiers.
+  return Array.from({ length: 250 }, () => String(randomInt(0, 10))).join('');
+}
+
+export async function registerUser(input: {name:string; password:string}) {
   const database = db();
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
-  const name = input.name.trim().replace(/\s+/g, ' ');
-  const email = normalizeEmail(input.email);
-  const phone = normalizePhone(input.phone || '');
+  const name = input.name.trim().replace(/\\s+/g, ' ');
   if (name.length < 2 || name.length > 80) throw new Error('نام باید بین ۲ تا ۸۰ کاراکتر باشد');
-  if (!validEmail(email)) throw new Error('ایمیل معتبر نیست');
-  const normalizedPhone = phone || null;
-  if (input.password.length < 8 || input.password.length > 128) throw new Error('رمز عبور باید حداقل ۸ کاراکتر باشد');
-
-  const passwordHash = await hashPassword(input.password);
-  try {
-    const { rows } = await database.query(
-      `INSERT INTO users(name,email,phone,password_hash)
-       VALUES($1,$2,$3,$4)
-       RETURNING id,name,email,phone,email_verified,phone_verified,created_at,last_login_at`,
-      [name,email,normalizedPhone,passwordHash]
-    );
-    return userFromRow(rows[0]);
-  } catch (e: any) {
-    if (e?.code === '23505') throw new Error('این ایمیل یا شماره تلفن قبلاً ثبت شده است');
-    throw e;
+  if (typeof input.password !== 'string' || input.password.length < 10 || input.password.length > 128) {
+    throw new Error('رمز عبور باید حداقل ۱۰ و حداکثر ۱۲۸ کاراکتر باشد');
   }
+  const accountToken = createAccountToken();
+  const accountTokenHash = tokenHash(accountToken);
+  const passwordHash = await hashPassword(input.password);
+  const { rows } = await database.query(
+    `INSERT INTO users(name,email,phone,password_hash,account_token_hash,account_token_hint)
+     VALUES($1,NULL,NULL,$2,$3,$4)
+     RETURNING id,name,email,phone,account_token_hint,email_verified,phone_verified,created_at,last_login_at`,
+    [name,passwordHash,accountTokenHash,accountToken.slice(-6)]
+  );
+  return { user: await userFromRow(rows[0]), accountToken };
 }
 
 export async function loginUser(identifier: string, password: string, meta?: {ip?:string; userAgent?:string}) {
@@ -184,10 +190,14 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
   if (typeof password !== 'string' || password.length < 1 || password.length > 128) throw new Error('اطلاعات ورود نادرست است');
-  const normalized = identifier.includes('@') ? normalizeEmail(identifier) : normalizePhone(identifier);
+  const isAccountToken = /^\\d{250}$/.test(identifier);
+  const normalized = isAccountToken ? tokenHash(identifier) : (identifier.includes('@') ? normalizeEmail(identifier) : normalizePhone(identifier));
   const { rows } = await database.query(
-    `SELECT id,name,email,phone,password_hash,email_verified,phone_verified,created_at,last_login_at
-     FROM users WHERE LOWER(email)=LOWER($1) OR (phone IS NOT NULL AND phone=$1) LIMIT 1`, [normalized]
+    `SELECT id,name,email,phone,account_token_hint,password_hash,email_verified,phone_verified,created_at,last_login_at
+     FROM users
+     WHERE (account_token_hash IS NOT NULL AND account_token_hash=$1)
+        OR ($2=FALSE AND (LOWER(email)=LOWER($3) OR (phone IS NOT NULL AND phone=$3)))
+     LIMIT 1`, [normalized,isAccountToken,normalized]
   );
   const row = rows[0];
   if (!row || !(await verifyPassword(password, row.password_hash))) throw new Error('اطلاعات ورود نادرست است');
