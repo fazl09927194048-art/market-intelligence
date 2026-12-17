@@ -45,7 +45,7 @@ test('PostgreSQL auth flow enforces TOTP replay, recovery rotation, single-use a
   process.env.AUTH_SECRET = 'integration-test-secret-do-not-use-in-production';
   process.env.AUTH_ENCRYPTION_KEY = Buffer.alloc(32, 19).toString('base64');
 
-  const [{ registerUser, startTwoFactorSetup, enableTwoFactor, loginUser, completeTwoFactorLogin, regenerateRecoveryCodes, getTwoFactorStatus, listUserSecurityEvents }, admin] =
+  const [{ registerUser, startTwoFactorSetup, enableTwoFactor, loginUser, completeTwoFactorLogin, regenerateRecoveryCodes, getTwoFactorStatus, listUserSecurityEvents, getCurrentUser, changeUserPassword, rotateUserAccountToken, sessionCookie }, admin] =
     await Promise.all([import('../lib/auth'), import('pg').then(module => new module.Pool({ connectionString: databaseUrl }))]);
 
   let userId: string | undefined;
@@ -127,6 +127,36 @@ test('PostgreSQL auth flow enforces TOTP replay, recovery rotation, single-use a
       completeTwoFactorLogin(expiredLogin.challengeToken, rotatedCodes[1]),
       /منقضی|نامعتبر/
     );
+
+    // Password changes must revoke both established sessions and pending 2FA challenges.
+    const pendingBeforePasswordChange = await loginUser(registered.accountToken, 'integration-password-2026');
+    if (!pendingBeforePasswordChange.challengeRequired) throw new Error('Expected a pending challenge before password change');
+    await changeUserPassword(userId, 'integration-password-2026', 'integration-password-rotated-2026');
+    const oldSessionCookie = sessionCookie(authenticated.token, authenticated.expires);
+    assert.equal(await getCurrentUser(oldSessionCookie), null);
+    await assert.rejects(
+      completeTwoFactorLogin(pendingBeforePasswordChange.challengeToken, rotatedCodes[2]),
+      /منقضی|نامعتبر/
+    );
+    await assert.rejects(
+      loginUser(registered.accountToken, 'integration-password-2026'),
+      /نادرست/
+    );
+
+    // Rotating the 250-digit account token revokes sessions and outstanding challenges too.
+    const newPasswordLogin = await loginUser(registered.accountToken, 'integration-password-rotated-2026');
+    if (!newPasswordLogin.challengeRequired) throw new Error('Expected a 2FA challenge after password change');
+    const postPasswordSession = await completeTwoFactorLogin(newPasswordLogin.challengeToken, rotatedCodes[3]);
+    const postPasswordCookie = sessionCookie(postPasswordSession.token, postPasswordSession.expires);
+    const newAccountToken = await rotateUserAccountToken(userId, 'integration-password-rotated-2026');
+    assert.match(newAccountToken, /^\\d{250}$/);
+    assert.equal(await getCurrentUser(postPasswordCookie), null);
+    await assert.rejects(
+      loginUser(registered.accountToken, 'integration-password-rotated-2026'),
+      /نادرست/
+    );
+    const rotatedTokenLogin = await loginUser(newAccountToken, 'integration-password-rotated-2026');
+    assert.equal(rotatedTokenLogin.challengeRequired, true);
   } finally {
     if (userId) await admin.query('DELETE FROM users WHERE id=$1', [userId]);
     await admin.end();
