@@ -21,6 +21,7 @@ function db() {
     max: 5,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 5000,
+    allowExitOnIdle: true,
     ssl: process.env.DATABASE_SSL === 'false' ? false : { rejectUnauthorized: false }
   });
   return pool;
