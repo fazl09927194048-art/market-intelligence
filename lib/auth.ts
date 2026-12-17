@@ -399,7 +399,7 @@ export async function disableTwoFactor(userId:string,password:string,code:string
 export async function regenerateRecoveryCodes(userId:string,password:string,code:string) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   if(typeof password!=='string'||password.length<1||password.length>128) throw new Error('رمز عبور نادرست است');
-  if(typeof code!=='string'||!/^\\d{6}$/.test(code)) throw new Error('کد Authenticator باید ۶ رقمی باشد');
+  if(typeof code!=='string'||!/^\d{6}$/.test(code)) throw new Error('کد Authenticator باید ۶ رقمی باشد');
   const client=await database.connect();
   try {
     await client.query('BEGIN');
