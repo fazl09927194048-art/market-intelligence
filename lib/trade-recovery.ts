@@ -59,14 +59,25 @@ export function buildRecoveryFindings(input: {
       });
       continue;
     }
-    const protective = (input.protection.orders || []).some((order: any) => {
+    const matchingStops = (input.protection.orders || []).filter((order: any) => {
       const symbolMatches = String(order?.symbol || '').toUpperCase() === remote.symbol;
       const type = String(order?.type || order?.origType || '').toUpperCase();
-      const stopKind = type.includes('STOP') || String(order?.stopOrderType || '').toUpperCase() === 'STOP_LOSS';
-      const isProtective = stopKind && (order?.reduceOnly === true || order?.closePosition === true || stopKind);
+      const stopKind = type === 'STOP' || type === 'STOP_MARKET' || type === 'STOP_LOSS' ||
+        type === 'STOP_LOSS_LIMIT' || String(order?.stopOrderType || '').toUpperCase() === 'STOP_LOSS';
       const orderSide = String(order?.positionSide || '').toUpperCase();
-      return symbolMatches && isProtective && (!orderSide || orderSide === 'BOTH' || orderSide === remote.side);
+      const sideMatches = !orderSide || orderSide === 'BOTH' || orderSide === remote.side;
+      const orderDirection = String(order?.side || '').toUpperCase();
+      const directionMatches = !orderDirection ||
+        (remote.side === 'LONG' && orderDirection === 'SELL') ||
+        (remote.side === 'SHORT' && orderDirection === 'BUY');
+      const status = String(order?.status || '').toUpperCase();
+      const active = !status || ['NEW', 'OPEN', 'WORKING', 'ACCEPTED', 'PARTIALLY_FILLED'].includes(status);
+      const closing = order?.reduceOnly === true || order?.closePosition === true;
+      const qty = n(order?.baseQuantity ?? order?.quantity ?? order?.origQty);
+      const coversPosition = order?.closePosition === true || qty + 1e-12 >= remote.quantity;
+      return symbolMatches && stopKind && sideMatches && directionMatches && active && closing && coversPosition;
     });
+    const protective = matchingStops.length > 0;
     if (!protective) {
       findings.push({
         code: 'POSITION_UNPROTECTED', severity: 'CRITICAL',
