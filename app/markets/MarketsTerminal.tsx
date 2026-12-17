@@ -6,6 +6,7 @@ type Candle={time:number;open:number;high:number;low:number;close:number;volume:
 type Asset={symbol:string;name:string;price:number;change24h:number;volume24h?:number;high24h?:number;low24h?:number;source?:string;quality?:string};
 type BookLevel={price:number;quantity:number;value:number};
 type OrderBook={symbol:string;bids:BookLevel[];asks:BookLevel[];buyValue:number;sellValue:number;buyPct:number;sellPct:number;imbalance:number;latencyMs:number;fetchedAt:string;dataValid:boolean};
+type FuturesMetrics={exchange:string;symbol:string;fundingRate:number;nextFundingTime:number|null;markPrice:number;indexPrice:number|null;openInterest:number;dataValid:boolean;fetchedAt:string};
 const intervals=['1m','5m','15m','30m','1h','4h','1d','1w'];
 const fmt=(v:number)=>Number.isFinite(v)?new Intl.NumberFormat('en-US',{maximumFractionDigits:v>=100?2:v>=1?4:8}).format(v):'—';
 const money=(v:number)=>Number.isFinite(v)?'$'+fmt(v):'—';
@@ -30,6 +31,8 @@ export default function MarketsTerminal(){
  const [ticker,setTicker]=useState<any>(null);
  const [book,setBook]=useState<OrderBook|null>(null);
  const [bookError,setBookError]=useState('');
+ const [metrics,setMetrics]=useState<FuturesMetrics|null>(null);
+ const [metricsError,setMetricsError]=useState('');
  const [futuresMetrics,setFuturesMetrics]=useState<any>(null);
  const [metricsError,setMetricsError]=useState('');
 
@@ -100,6 +103,21 @@ export default function MarketsTerminal(){
   return()=>{active=false;window.clearInterval(timer)};
  },[exchange,symbol,interval,feed]);
  useEffect(()=>{if(market!=='FUTURES'){setBook(null);setBookError('Order book is currently available for Futures.');return}let active=true;const load=async()=>{try{const r=await fetch((exchange==='TOOBIT'?'/api/toobit-orderbook':'/api/orderbook')+'?symbol='+encodeURIComponent(symbol)+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,exchange,symbol]);
+ useEffect(()=>{
+  if(market!=='FUTURES'){setMetrics(null);setMetricsError('Derivatives metrics are available for Futures only.');return}
+  let active=true;
+  const load=async()=>{
+   try{
+    const query=new URLSearchParams({exchange,symbol});
+    const response=await fetch('/api/futures-metrics?'+query.toString(),{cache:'no-store'});
+    const data=await response.json();
+    if(!response.ok||data.dataValid!==true)throw new Error(data.error||'Futures metrics unavailable');
+    if(active){setMetrics(data as FuturesMetrics);setMetricsError('')}
+   }catch(error){if(active)setMetricsError(error instanceof Error?error.message:'Futures metrics unavailable')}
+  };
+  setMetrics(null);load();const timer=window.setInterval(load,30000);
+  return()=>{active=false;window.clearInterval(timer)}
+ },[market,exchange,symbol]);
  const current=assets.find(x=>x.symbol===symbol) as any;
  const livePrice=ticker?.price||prices[symbol]||current?.price;
  const change=Number(current?.change24h||0);
@@ -153,6 +171,17 @@ export default function MarketsTerminal(){
     </div>
     <div className={styles.bookFoot}>{exchange} {exchange==='BINANCE'?'USD-M':'USDT-M'} Futures · {book.symbol} · refreshed every 3 seconds · {book.latencyMs} ms provider latency · {new Date(book.fetchedAt).toLocaleTimeString()}</div>
    </> : <div className={styles.bookEmpty}>{market==='SPOT'?'Order book depth is currently shown for Futures only.':bookError||'Loading validated order book snapshot…'}</div>}
+  </section>
+  <section className={styles.orderBookPanel}>
+   <div className={styles.panelTitle}>FUTURES DERIVATIVES METRICS <small>{market==='FUTURES'?(metrics?.dataValid?'VALIDATED SNAPSHOT':'UPDATING'):'FUTURES ONLY'}</small></div>
+   {market==='FUTURES'&&metrics?.dataValid? <div className={styles.stats}>
+    <div><small>MARK PRICE</small><b>{money(metrics.markPrice)}</b><span>{metrics.exchange} mark</span></div>
+    <div><small>INDEX PRICE</small><b>{metrics.indexPrice===null?'—':money(metrics.indexPrice)}</b><span>Index reference</span></div>
+    <div><small>FUNDING RATE</small><b className={metrics.fundingRate>=0?styles.up:styles.down}>{(metrics.fundingRate*100).toFixed(4)}%</b><span>Current funding</span></div>
+    <div><small>NEXT FUNDING</small><b>{metrics.nextFundingTime?new Date(metrics.nextFundingTime).toLocaleTimeString():'—'}</b><span>{metrics.nextFundingTime?new Date(metrics.nextFundingTime).toLocaleDateString():'Not supplied'}</span></div>
+    <div><small>OPEN INTEREST</small><b>{fmt(metrics.openInterest)}</b><span>Base / contract units</span></div>
+   </div>:<div className={styles.bookEmpty}>{market==='SPOT'?'Switch to Futures to view mark price, funding and open interest.':metricsError||'Loading validated Futures metrics…'}</div>}
+   {metrics?.dataValid?<div className={styles.bookFoot}>{metrics.exchange} · {metrics.symbol} · updated {new Date(metrics.fetchedAt).toLocaleTimeString()}</div>:null}
   </section>
   <section className={styles.bottomGrid}><article><small>MARKET DATA INTEGRITY</small><b>{error?'DEGRADED / CHECK SOURCE':'VALIDATED EXCHANGE FEED'}</b><p>Only exchange-returned prices and validated OHLC rows are displayed. No synthetic prices or candles are generated.</p></article><article><small>SPOT VS FUTURES</small><b>{market==='FUTURES'?'USDⓈ-M PERPETUAL':'SPOT / CASH'}</b><p>Switching exchange and market changes the provider-specific candle endpoint; Binance uses WebSocket updates and Toobit currently uses validated REST snapshots. Trading execution is not triggered from this chart page.</p></article><article><small>DRO INTEGRATION</small><b>ANALYSIS-READY MARKET CONTEXT</b><p>This page is a market terminal. DRO signal generation and order execution remain separate safety-controlled workflows.</p></article></section>
   <footer>© DRO ADVANCED MARKET INTELLIGENCE · REAL-TIME DATA PROVIDED BY {exchange} PUBLIC MARKET FEEDS</footer>
