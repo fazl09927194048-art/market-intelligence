@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateFuturesKlineRows, validateToobitKlineRows, validateOrderBookLevels, hasContiguousFuturesCandles } from '../lib/market-feed-validation';
+import { validateFuturesKlineRows, validateToobitKlineRows, validateBybitKlineRows, validateOrderBookLevels, hasContiguousFuturesCandles } from '../lib/market-feed-validation';
 
 const kline = (overrides: Record<number, unknown> = {}) => {
   const row: unknown[] = [60_000, '100', '110', '95', '105', '12', 119_999, '1260', 42, '5', '525', '0'];
@@ -99,3 +99,7 @@ test('requires a contiguous Futures candle sequence and handles calendar months'
   assert.equal(hasContiguousFuturesCandles([{ time: Date.UTC(2026, 0, 1) }, { time: Date.UTC(2026, 1, 1) }], '1M'), true);
   assert.equal(hasContiguousFuturesCandles([{ time: Date.UTC(2026, 0, 1) }, { time: Date.UTC(2026, 1, 2) }], '1M'), false);
 });
+
+const bybitKline=(time=60_000,overrides:Record<number,unknown>={})=>{const row:unknown[]=[time,'100','110','95','105','12','1260'];for(const [i,v] of Object.entries(overrides))row[Number(i)]=v;return row};
+test('validates Bybit V5 candles and sorts reverse-chronological exchange rows',()=>{const result=validateBybitKlineRows([bybitKline(120_000),bybitKline()], '1m',200_000);assert.deepEqual(result.candles.map(x=>x.time),[60_000,120_000]);assert.equal(result.rejected,0)});
+test('rejects invalid Bybit OHLC, future timestamps and duplicate candle times',()=>{const result=validateBybitKlineRows([bybitKline(60_000,{2:'90'}),bybitKline(250_000),bybitKline(),bybitKline()], '1m',200_000);assert.equal(result.candles.length,1);assert.equal(result.rejected,3)});
