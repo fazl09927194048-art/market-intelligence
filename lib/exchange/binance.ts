@@ -71,6 +71,31 @@ const adapter: ExchangeAdapter = {
     if (c.accountType === 'FUTURES') return { accountType: c.accountType, positions: await request(c, '/fapi/v2/positionRisk', 'GET', {}, true) };
     return { accountType: c.accountType, positions: [], note: 'Spot positions are represented by asset balances.' };
   },
+  async getProtectionOrders(c, symbol) {
+    if (c.accountType !== 'FUTURES') {
+      return { orders: [], complete: true, blockers: [], source: 'BINANCE_SPOT_NO_MARGIN_POSITIONS' };
+    }
+    const rows = await request(c, '/fapi/v1/openOrders', 'GET', { symbol: symbol?.toUpperCase() }, true);
+    if (!Array.isArray(rows)) throw new Error('BINANCE_PROTECTION_INVALID_RESPONSE: Open orders response is not an array.');
+    const complete = rows.length < 1000;
+    return {
+      orders: rows.map((row: any) => ({
+        ...row,
+        symbol: String(row?.symbol || '').toUpperCase(),
+        type: String(row?.type || row?.origType || '').toUpperCase(),
+        status: String(row?.status || '').toUpperCase(),
+        side: String(row?.side || '').toUpperCase(),
+        positionSide: String(row?.positionSide || 'BOTH').toUpperCase(),
+        reduceOnly: row?.reduceOnly === true || String(row?.reduceOnly).toLowerCase() === 'true',
+        closePosition: row?.closePosition === true || String(row?.closePosition).toLowerCase() === 'true',
+        quantity: row?.origQty ?? row?.quantity,
+        baseQuantity: row?.origQty ?? row?.quantity,
+      })),
+      complete,
+      blockers: complete ? [] : ['Binance returned 1,000 or more open orders; the unpaginated snapshot may be truncated. Protection completeness cannot be verified.'],
+      source: 'BINANCE_FUTURES_OPEN_ORDERS',
+    };
+  },
   async createOrder(c, p) {
     // Verify live exchange filters before submitting; never silently round the user's requested size.
     const raw = p as Record<string, unknown>;
