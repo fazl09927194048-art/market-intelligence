@@ -25,7 +25,7 @@ export default function MarketsTerminal(){
  const [showSma,setShowSma]=useState(false);
  const [selectedTab,setSelectedTab]=useState<'ALL'|'GAINERS'|'LOSERS'>('ALL');
  const [lastUpdate,setLastUpdate]=useState<number|null>(null);
- const [ticker,setTicker]=useState<any>(null);
+ const [ticker,setTicker]=useState<any>(null);\n const [book,setBook]=useState<any>(null);\n const [bookError,setBookError]=useState('');
 
  const loadMarkets=useCallback(async()=>{
   try{
@@ -57,6 +57,7 @@ export default function MarketsTerminal(){
   const schedule=()=>{if(dead||retry)return;setFeed('REST');retry=window.setTimeout(()=>{retry=undefined;attempt++;connect()},Math.min(15000,1000*2**attempt))};
   connect();return()=>{dead=true;if(retry)window.clearTimeout(retry);ws?.close()};
  },[market,symbol,interval]);
+ useEffect(()=>{if(market!=='FUTURES'){setBook(null);setBookError('Order book is currently available for Futures.');return}let active=true;const load=async()=>{try{const r=await fetch('/api/orderbook?symbol='+encodeURIComponent(symbol)+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,symbol]);
  const current=assets.find(x=>x.symbol===symbol)||assets.find(x=>x.symbol===symbol.replace('USDT','')) as any;
  const livePrice=prices[symbol]||ticker?.price||current?.price;
  const change=Number(current?.change24h||0);
