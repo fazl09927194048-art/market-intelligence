@@ -26,10 +26,14 @@ export default function AuthPage(){
       setVerifyChannel('email');
       setVerifyTarget(email.trim());
       setPassword('');
-      setMode('login');
-      setNotice('حساب ساخته شد؛ در حال ارسال کد تأیید ایمیل…');
+      setUser(j.user);
+      setNotice('حساب ساخته شد و نشست امن فعال شد؛ در حال ارسال کد تأیید ایمیل…');
       try { await sendCode('email',email.trim()); } catch { /* error is shown by sendCode */ }
-    } else setUser(j.user);
+    } else {
+      const next = new URLSearchParams(window.location.search).get('next');
+      const destination = next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+      window.location.replace(destination);
+    }
   }catch(e){setError(e instanceof Error?e.message:'خطا')}finally{setBusy(false)}};
   const logout=async()=>{setBusy(true);setError('');setNotice('');try{const r=await fetch('/api/auth/logout',{method:'POST'});const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||'خروج از حساب انجام نشد');setUser(null);setVerifyTarget('');setVerifyCode('');setNotice('با موفقیت از حساب خارج شدی.')}catch(e){setError(e instanceof Error?e.message:'خروج از حساب ناموفق بود')}finally{setBusy(false)}};
   return <main style={{minHeight:'100vh',display:'grid',placeItems:'center',padding:24,background:'#07090d',color:'#f4f7fb',fontFamily:'system-ui'}}>
@@ -37,7 +41,7 @@ export default function AuthPage(){
       <Link href="/" style={{color:'#9aa6b2',textDecoration:'none'}}>← FLI / DRO</Link>
       <h1 style={{fontSize:32,margin:'22px 0 8px'}}>حساب FLI</h1>
       {sessionLoading?<p role="status" style={{color:'#9aa6b2'}}>در حال بررسی نشست حساب…</p>:user?<><p style={{color:'#9aa6b2'}}>حساب شما فعال است.</p>{(notice||error)&&<p role={error?'alert':'status'} style={{marginTop:14,color:error?'#ff8d8d':'#7ee2a8'}}>{error||notice}</p>}<div style={{display:'grid',gap:10,marginTop:22}}>{[['نام',user.name],['ایمیل',user.email],['تأیید ایمیل',user.emailVerified?'تأیید شده ✓':'تأیید نشده']].map(([k,v])=><div key={k} style={{padding:14,border:'1px solid #242b36',borderRadius:14}}><small style={{color:'#7f8a98'}}>{k}</small><div>{v}</div></div>)}</div>
-        {!user.emailVerified&&<button disabled={busy} onClick={()=>sendCode('email',user.email)} style={{marginTop:14,width:'100%',padding:13,borderRadius:12,border:'1px solid #303846',background:'#141a23',color:'#fff',cursor:'pointer'}}>ارسال کد تأیید ایمیل</button>}
+        <a href="/" style={{display:'block',marginTop:16,padding:13,borderRadius:12,background:'#18372a',color:'#baf2ce',textAlign:'center',textDecoration:'none',fontWeight:700}}>ورود به محیط DRO ←</a>\n        {!user.emailVerified&&<button disabled={busy} onClick={()=>sendCode('email',user.email)} style={{marginTop:14,width:'100%',padding:13,borderRadius:12,border:'1px solid #303846',background:'#141a23',color:'#fff',cursor:'pointer'}}>ارسال کد تأیید ایمیل</button>}
         {verifyTarget&&<div style={{marginTop:16,display:'grid',gap:10}}><input inputMode="numeric" maxLength={6} placeholder="کد ۶ رقمی" value={verifyCode} onChange={e=>setVerifyCode(e.target.value.replace(/\D/g,''))}/><button disabled={busy||verifyCode.length!==6} onClick={checkCode} style={{padding:13,border:0,borderRadius:12,cursor:'pointer'}}>تأیید کد</button></div>}
         <button disabled={busy} onClick={logout} style={{marginTop:18,width:'100%',padding:13,borderRadius:12,border:0,cursor:'pointer'}}>{busy?'در حال خروج…':'خروج'}</button></>
       :<><div style={{display:'flex',gap:8,margin:'20px 0'}}><button onClick={()=>{setMode('register');setError('');setNotice('')}} style={{flex:1,padding:12,borderRadius:12,border:'1px solid #303846',background:mode==='register'?'#1a2230':'transparent',color:'#fff'}}>ثبت‌نام</button><button onClick={()=>{setMode('login');setError('');setNotice('')}} style={{flex:1,padding:12,borderRadius:12,border:'1px solid #303846',background:mode==='login'?'#1a2230':'transparent',color:'#fff'}}>ورود</button></div>
