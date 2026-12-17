@@ -5,7 +5,7 @@ import styles from './markets.module.css';
 type Candle={time:number;open:number;high:number;low:number;close:number;volume:number;trades?:number};
 type Asset={symbol:string;name:string;price:number;change24h:number;volume24h?:number;high24h?:number;low24h?:number;source?:string;quality?:string};
 type BookLevel={price:number;quantity:number;value:number};
-type OrderBook={symbol:string;bids:BookLevel[];asks:BookLevel[];buyValue:number;sellValue:number;buyPct:number;sellPct:number;imbalance:number;latencyMs:number;fetchedAt:string;dataValid:boolean};
+type OrderBook={marketType?:'SPOT'|'FUTURES';symbol:string;bids:BookLevel[];asks:BookLevel[];buyValue:number;sellValue:number;buyPct:number;sellPct:number;imbalance:number;latencyMs:number;fetchedAt:string;dataValid:boolean};
 type FuturesMetrics={exchange:string;symbol:string;fundingRate:number;nextFundingTime:number|null;markPrice:number;indexPrice:number|null;openInterest:number;dataValid:boolean;fetchedAt:string};
 const intervals=['1m','5m','15m','30m','1h','4h','1d','1w'];
 const fmt=(v:number)=>Number.isFinite(v)?new Intl.NumberFormat('en-US',{maximumFractionDigits:v>=100?2:v>=1?4:8}).format(v):'—';
@@ -101,7 +101,7 @@ export default function MarketsTerminal(){
   refresh();const timer=window.setInterval(refresh,10000);
   return()=>{active=false;window.clearInterval(timer)};
  },[exchange,symbol,interval,feed]);
- useEffect(()=>{if(market!=='FUTURES'){setBook(null);setBookError('Order book is currently available for Futures.');return}let active=true;const load=async()=>{try{const r=await fetch((exchange==='TOOBIT'?'/api/toobit-orderbook':'/api/orderbook')+'?symbol='+encodeURIComponent(symbol)+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,exchange,symbol]);
+ useEffect(()=>{let active=true;const load=async()=>{try{const r=await fetch((exchange==='TOOBIT'?'/api/toobit-orderbook':'/api/orderbook')+'?symbol='+encodeURIComponent(symbol)+'&market='+market+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,exchange,symbol]);
  useEffect(()=>{
   if(market!=='FUTURES'){setMetrics(null);setMetricsError('Derivatives metrics are available for Futures only.');return}
   let active=true;
@@ -157,8 +157,8 @@ export default function MarketsTerminal(){
    <aside className={styles.orderPanel}><div className={styles.panelTitle}>MARKET WATCH <small>{filtered.length.toLocaleString()} / {assets.length.toLocaleString()} PAIRS</small></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search asset…"/><div className={styles.filters}>{(['ALL','GAINERS','LOSERS'] as const).map(x=><button key={x} onClick={()=>setSelectedTab(x)} className={selectedTab===x?styles.activeTool:''}>{x}</button>)}</div><div className={styles.assetList}>{filtered.map(a=>{const s=a.symbol;const p=prices[s]||a.price;return <button key={s} onClick={()=>setSymbol(s)} className={symbol===s?styles.selectedAsset:''}><span><b>{baseAssetLabel(s)}</b><small>{a.name}</small></span><span><b>{money(p)}</b><small className={a.change24h>=0?styles.up:styles.down}>{percent(a.change24h)}</small></span></button>})}</div></aside>
   </div>
   <section className={styles.orderBookPanel}>
-   <div className={styles.panelTitle}>FUTURES ORDER BOOK <small>{market==='FUTURES'?(book?.dataValid?'LIVE SNAPSHOT':'AWAITING DATA'):'FUTURES ONLY'}</small></div>
-   {market==='FUTURES'&&book?.dataValid? <>
+   <div className={styles.panelTitle}>{market} ORDER BOOK <small>{book?.dataValid?'VALIDATED SNAPSHOT':'AWAITING DATA'}</small></div>
+   {book?.dataValid? <>
     <div className={styles.depthSummary}><span>BUY DEPTH <b className={styles.up}>{money(book.buyValue)}</b></span><span>SELL DEPTH <b className={styles.down}>{money(book.sellValue)}</b></span><span>IMBALANCE <b className={book.imbalance>=0?styles.up:styles.down}>{percent(book.imbalance)}</b></span></div>
     <div className={styles.depthBar}><i style={{width:`${Math.max(0,Math.min(100,book.buyPct))}%`}}/></div>
     <div className={styles.depthRows}>
@@ -167,8 +167,8 @@ export default function MarketsTerminal(){
      <div className={styles.depthMid}><span>{fmt((book.asks[0]?.price+book.bids[0]?.price)/2)}</span><small>MID PRICE · SPREAD {fmt(book.asks[0]?.price-book.bids[0]?.price)}</small></div>
      {book.bids.slice(0,10).map((level,i)=><div key={`bid-${i}`} className={styles.up}><span>{fmt(level.price)}</span><span>{fmt(level.quantity)}</span><span>{money(level.value)}</span></div>)}
     </div>
-    <div className={styles.bookFoot}>{exchange} {exchange==='BINANCE'?'USD-M':'USDT-M'} Futures · {book.symbol} · refreshed every 3 seconds · {book.latencyMs} ms provider latency · {new Date(book.fetchedAt).toLocaleTimeString()}</div>
-   </> : <div className={styles.bookEmpty}>{market==='SPOT'?'Order book depth is currently shown for Futures only.':bookError||'Loading validated order book snapshot…'}</div>}
+    <div className={styles.bookFoot}>{exchange} {market==='SPOT'?'Spot':'Perpetual Futures'} · {book.symbol} · refreshed every 3 seconds · {book.latencyMs} ms provider latency · {new Date(book.fetchedAt).toLocaleTimeString()}</div>
+   </> : <div className={styles.bookEmpty}>{bookError||'Loading validated order book snapshot…'}</div>}
   </section>
   <section className={styles.orderBookPanel}>
    <div className={styles.panelTitle}>FUTURES DERIVATIVES METRICS <small>{market==='FUTURES'?(metrics?.dataValid?'VALIDATED SNAPSHOT':'UPDATING'):'FUTURES ONLY'}</small></div>
