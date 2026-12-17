@@ -76,6 +76,20 @@ export function validateFuturesKlineRows(rows: unknown, interval: string, now = 
 }
 
 
+/** Calculates an accurate history window for Bybit, including calendar-based monthly candles. */
+export function marketKlineWindowStart(interval: string, limit: number, endTime: number): number | null {
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000 || !Number.isFinite(endTime) || endTime <= 0) return null;
+  if (interval === '1M') {
+    const end = new Date(endTime);
+    if (!Number.isFinite(end.getTime())) return null;
+    const start = new Date(Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), 1));
+    start.setUTCMonth(start.getUTCMonth() - limit);
+    return start.getTime();
+  }
+  const duration = INTERVAL_MS[interval];
+  return duration ? endTime - duration * limit : null;
+}
+
 export type ValidatedBybitCandle = { time:number; open:number; high:number; low:number; close:number; volume:number };
 
 /** Validates Bybit V5 kline arrays (reverse chronological at source) and returns sorted unique candles. */
