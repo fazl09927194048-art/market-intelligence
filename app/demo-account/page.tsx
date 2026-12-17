@@ -76,7 +76,7 @@ export default function DemoAccountPage() {
           <div>
             <div style={{ color: '#a8c8b7', fontSize: 13, marginBottom: 10 }}>موجودی فعلی حساب</div>
             <div style={{ fontSize: 'clamp(38px,7vw,62px)', fontWeight: 800, letterSpacing: '-2px', direction: 'ltr', textAlign: 'right' }}>{loading && !account ? '—' : money(account?.balance || 0)}</div>
-            <div style={{ ...styles.muted, marginTop: 10 }}>موجودی شامل شارژهای هفتگی و نتیجه معاملات آزمایشی ثبت‌شده است.</div>
+            <div style={{ ...styles.muted, marginTop: 10 }}>موجودی فعلاً شارژهای هفتگی را نشان می‌دهد؛ اتصال سود و زیان معاملات Paper در مرحله بعد انجام می‌شود.</div>
           </div>
           <div style={{ textAlign: 'left', minWidth: 170 }}>
             <div style={styles.muted}>شارژ دوره‌ای</div>
@@ -89,6 +89,24 @@ export default function DemoAccountPage() {
           <div><div style={styles.muted}>کل سرمایه شارژشده</div><b style={{ display: 'block', fontSize: 20, marginTop: 6, direction: 'ltr', textAlign: 'right' }}>{money(account?.totalFunded || 0)}</b></div>
           <div><div style={styles.muted}>شارژ بعدی در</div><b style={{ display: 'block', fontSize: 18, marginTop: 6, direction: 'ltr', textAlign: 'right' }}>{remaining}</b></div>
           <div><div style={styles.muted}>زمان شارژ بعدی</div><b style={{ display: 'block', fontSize: 14, marginTop: 8 }}>{account ? dateTime(account.nextFundingAt) : '—'}</b></div>
+        </div>
+      </section>
+
+      <section style={{ ...styles.card, marginBottom: 18 }}>
+        <div style={{ marginBottom: 12 }}><h2 style={{ fontSize: 18, margin: 0 }}>نمودار رشد موجودی</h2><div style={{ ...styles.muted, marginTop: 5 }}>بر پایه رویدادهای ثبت‌شده در دفتر کل؛ هنوز شامل PnL معاملات نیست.</div></div>
+        <div style={{ height: 190, display: 'flex', alignItems: 'end', gap: 8, overflowX: 'auto', padding: '12px 4px 4px' }}>
+          {[...ledger].reverse().filter(row => row.type === 'WEEKLY_FUNDING').map((row, index, rows) => {
+            const values = rows.map(item => item.balanceAfter);
+            const min = Math.min(0, ...values);
+            const max = Math.max(1000, ...values);
+            const height = Math.max(8, ((row.balanceAfter - min) / Math.max(1, max - min)) * 150);
+            return <div key={row.id} title={money(row.balanceAfter)} style={{ minWidth: 42, flex: 1, height: 176, display: 'flex', flexDirection: 'column', justifyContent: 'end', alignItems: 'center', gap: 7 }}>
+              <span style={{ color: '#b8e9ca', fontSize: 10, direction: 'ltr' }}>{money(row.balanceAfter)}</span>
+              <div style={{ width: 'min(100%,42px)', height, minHeight: 8, borderRadius: '7px 7px 2px 2px', background: 'linear-gradient(180deg,#65d99b,#1d7550)' }}/>
+              <span style={{ color: '#81918b', fontSize: 10 }}>#{index + 1}</span>
+            </div>;
+          })}
+          {ledger.filter(row => row.type === 'WEEKLY_FUNDING').length === 0 && <span style={styles.muted}>پس از ثبت اولین شارژ، نمودار نمایش داده می‌شود.</span>}
         </div>
       </section>
 
