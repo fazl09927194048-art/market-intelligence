@@ -37,7 +37,7 @@ jobs:
       - run: npm install
       - name: Enforce dependency security audit
         run: npm audit --audit-level=high
-      - name: Test reconciliation lock safety
+      - name: Run full automated test suite (unit and PostgreSQL integration)
         run: npm test
       - run: npm run typecheck
       - run: npm run build
