@@ -39,7 +39,7 @@ export async function GET(request:NextRequest){
     (async()=>{
      const all:any[]=[];let cursor='';
      for(let page=0;page<20;page++){
-      const params=new URLSearchParams({category,limit:'1000',status:'Trading'});if(cursor)params.set('cursor',cursor);
+      const params=new URLSearchParams({category,status:'Trading'});if(marketType==='FUTURES')params.set('limit','1000');if(cursor)params.set('cursor',cursor);
       const response=await fetch(base+'/instruments-info?'+params.toString(),{signal:controller.signal,cache:'no-store'});
       if(!response.ok)throw new Error('Bybit instrument catalogue HTTP '+response.status);
       const payload=await response.json();if(payload?.retCode!==0||!Array.isArray(payload?.result?.list))throw new Error(payload?.retMsg||'Malformed Bybit instruments response');
