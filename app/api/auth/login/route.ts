@@ -18,6 +18,9 @@ export async function POST(request: Request) {
     if(blockedSeconds>0)return NextResponse.json({ok:false,error:'به‌دلیل تلاش‌های ناموفق، ورود موقتاً مسدود شده است.'},{status:429,headers:{'Retry-After':String(blockedSeconds),'Cache-Control':'no-store'}});
     const result=await loginUser(identifier,password,{ip,userAgent:request.headers.get('user-agent')||undefined});
     await clearLoginFailures(identifier,ip);
+    if ('challengeRequired' in result && result.challengeRequired) {
+      return NextResponse.json({ok:true,challengeRequired:true,challengeToken:result.challengeToken,expiresIn:result.expiresIn},{headers:{'Cache-Control':'no-store'}});
+    }
     const response=NextResponse.json({ok:true,user:result.user},{headers:{'Cache-Control':'no-store'}});
     response.headers.append('Set-Cookie',sessionCookie(result.token,result.expires));
     return response;
