@@ -25,15 +25,19 @@ export default function MarketsTerminal(){
  const [showSma,setShowSma]=useState(false);
  const [selectedTab,setSelectedTab]=useState<'ALL'|'GAINERS'|'LOSERS'>('ALL');
  const [lastUpdate,setLastUpdate]=useState<number|null>(null);
- const [ticker,setTicker]=useState<any>(null);\n const [book,setBook]=useState<any>(null);\n const [bookError,setBookError]=useState('');
+ const [ticker,setTicker]=useState<any>(null);
+ const [book,setBook]=useState<any>(null);
+ const [bookError,setBookError]=useState('');
 
  const loadMarkets=useCallback(async()=>{
   try{
-   const [m,p]=await Promise.all([fetch('/api/market',{cache:'no-store'}),fetch('/api/price?symbols='+symbols.join(','),{cache:'no-store'})]);
-   if(m.ok){const d=await m.json();setAssets((d.markets||[]).map((x:any)=>({...x,symbol:x.symbol+'USDT'})));}
-   if(p.ok){const d=await p.json();const next:Record<string,number>={};for(const [k,v] of Object.entries(d)){if(k.endsWith('USDT')&&v&&typeof v==='object'&&'price'in(v as any))next[k]=Number((v as any).price)}setPrices(next)}
-  }catch{}
- },[]);
+   const r=await fetch('/api/exchange-markets?type='+market,{cache:'no-store'});const d=await r.json();
+   if(!r.ok||d.dataValid!==true||!Array.isArray(d.markets))throw new Error(d.error||'Exchange market catalogue unavailable');
+   const rows:Asset[]=d.markets.map((x:any)=>({symbol:String(x.symbol),name:String(x.name||x.baseAsset),price:Number(x.price),change24h:Number(x.change24h),volume24h:Number(x.volume24h),high24h:Number(x.high24h),low24h:Number(x.low24h),source:x.source,quality:x.quality}));
+   setAssets(rows);const next:Record<string,number>={};for(const row of rows)if(Number.isFinite(row.price)&&row.price>0)next[row.symbol]=row.price;setPrices(next);
+   if(rows.length&&!rows.some(x=>x.symbol===symbol))setSymbol(rows[0].symbol);
+  }catch(e){setError(e instanceof Error?e.message:'Exchange markets unavailable');}
+ },[market,symbol]);
  const loadCandles=useCallback(async()=>{
   setLoading(true);setError('');
   try{const endpoint=market==='SPOT'?'/api/spot-klines':'/api/klines';
@@ -43,7 +47,7 @@ export default function MarketsTerminal(){
    if(!rows.length)throw new Error('No valid candles');setCandles(rows);setLastUpdate(Date.now());
   }catch(e){setError(e instanceof Error?e.message:'Market data unavailable')}finally{setLoading(false)}
  },[market,symbol,interval]);
- useEffect(()=>{loadMarkets();const id=window.setInterval(loadMarkets,5000);return()=>window.clearInterval(id)},[loadMarkets]);
+ useEffect(()=>{loadMarkets();const id=window.setInterval(loadMarkets,15000);return()=>window.clearInterval(id)},[loadMarkets]);
  useEffect(()=>{loadCandles()},[loadCandles]);
  useEffect(()=>{
   let dead=false,ws:WebSocket|null=null,retry:number|undefined,attempt=0;
@@ -58,8 +62,8 @@ export default function MarketsTerminal(){
   connect();return()=>{dead=true;if(retry)window.clearTimeout(retry);ws?.close()};
  },[market,symbol,interval]);
  useEffect(()=>{if(market!=='FUTURES'){setBook(null);setBookError('Order book is currently available for Futures.');return}let active=true;const load=async()=>{try{const r=await fetch('/api/orderbook?symbol='+encodeURIComponent(symbol)+'&limit=20',{cache:'no-store'});const d=await r.json();if(!r.ok||d.dataValid!==true)throw new Error(d.error||'Order book unavailable');if(active){setBook(d);setBookError('')}}catch(e){if(active)setBookError(e instanceof Error?e.message:'Order book unavailable')}};load();const id=window.setInterval(load,3000);return()=>{active=false;window.clearInterval(id)}},[market,symbol]);
- const current=assets.find(x=>x.symbol===symbol)||assets.find(x=>x.symbol===symbol.replace('USDT','')) as any;
- const livePrice=prices[symbol]||ticker?.price||current?.price;
+ const current=assets.find(x=>x.symbol===symbol) as any;
+ const livePrice=ticker?.price||prices[symbol]||current?.price;
  const change=Number(current?.change24h||0);
  const chart=useMemo(()=>{
   if(!candles.length)return null;const width=1100,height=430,left=18,right=82,top=18,bottom=showVolume?92:28;
@@ -73,7 +77,7 @@ export default function MarketsTerminal(){
  const picked=assets.find(a=>a.symbol===symbol)||assets[0];
  return <main className={styles.page}>
   <header className={styles.top}><a className={styles.brand} href="/">DRO<span>/</span>MARKETS</a><nav><a href="/">Overview</a><a href="/dro">DRO Intelligence</a><a href="/demo-trading">Demo Trading</a><a href="/wallet">Wallet</a></nav><div className={styles.liveBadge}><i/> {feed==='LIVE'?'LIVE MARKET':'MARKET FEED'}</div></header>
-  <section className={styles.heading}><div><div className={styles.eyebrow}>DRO ADVANCED MARKET TERMINAL</div><h1>Crypto <em>Markets</em></h1><p>Live prices, exchange-grade candlesticks, Spot and USDⓈ-M Futures in one terminal.</p></div><div className={styles.source}>DATA SOURCE <b>BINANCE {market==='SPOT'?'SPOT':'USD-M FUTURES'}</b><small>{feed} · {lastUpdate?new Date(lastUpdate).toLocaleTimeString():'Waiting for tick'}</small></div></section>
+  <section className={styles.heading}><div><div className={styles.eyebrow}>DRO ADVANCED MARKET TERMINAL</div><h1>Crypto <em>Markets</em></h1><p>All available Binance USDT-quoted Spot pairs and USDⓈ-M perpetual contracts, ranked by 24h quote volume.</p></div><div className={styles.source}>DATA SOURCE <b>BINANCE {market==='SPOT'?'SPOT':'USD-M FUTURES'}</b><small>{assets.length.toLocaleString()} validated USDT markets</small><small>{feed} · {lastUpdate?new Date(lastUpdate).toLocaleTimeString():'Waiting for tick'}</small></div></section>
   <section className={styles.marketSwitch}><button className={market==='SPOT'?styles.active:''} onClick={()=>setMarket('SPOT')}>SPOT <small>Cash market</small></button><button className={market==='FUTURES'?styles.active:''} onClick={()=>setMarket('FUTURES')}>FUTURES <small>Perpetual contracts</small></button><span>Futures is the primary market · Spot is complementary</span></section>
   <section className={styles.stats}>
    <div><small>SELECTED ASSET</small><b>{symbol.replace('USDT','')} / USDT</b><span>{market} MARKET</span></div>
@@ -95,7 +99,7 @@ export default function MarketsTerminal(){
     <div className={styles.chartFoot}><span>OHLC · {candles.length} candles · {market==='SPOT'?'Binance Spot':'Binance USD-M Futures'}</span><span>{error?'DATA DEGRADED':feed==='LIVE'?'WEBSOCKET LIVE':'REST / RECONNECTING'}</span></div>
     <div className={styles.chartTools}><b>CHART TOOLS</b><span>Crosshair-ready candles</span><span>20-period SMA</span><span>Volume histogram</span><span>Multiple timeframes</span><span>Live candle updates</span></div>
    </section>
-   <aside className={styles.orderPanel}><div className={styles.panelTitle}>MARKET WATCH <small>{filtered.length} ASSETS</small></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search asset…"/><div className={styles.filters}>{(['ALL','GAINERS','LOSERS'] as const).map(x=><button key={x} onClick={()=>setSelectedTab(x)} className={selectedTab===x?styles.activeTool:''}>{x}</button>)}</div><div className={styles.assetList}>{filtered.map(a=>{const s=a.symbol;const p=prices[s]||a.price;return <button key={s} onClick={()=>setSymbol(s)} className={symbol===s?styles.selectedAsset:''}><span><b>{s.replace('USDT','')}</b><small>{a.name}</small></span><span><b>{money(p)}</b><small className={a.change24h>=0?styles.up:styles.down}>{percent(a.change24h)}</small></span></button>})}</div></aside>
+   <aside className={styles.orderPanel}><div className={styles.panelTitle}>MARKET WATCH <small>{filtered.length.toLocaleString()} / {assets.length.toLocaleString()} PAIRS</small></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search asset…"/><div className={styles.filters}>{(['ALL','GAINERS','LOSERS'] as const).map(x=><button key={x} onClick={()=>setSelectedTab(x)} className={selectedTab===x?styles.activeTool:''}>{x}</button>)}</div><div className={styles.assetList}>{filtered.map(a=>{const s=a.symbol;const p=prices[s]||a.price;return <button key={s} onClick={()=>setSymbol(s)} className={symbol===s?styles.selectedAsset:''}><span><b>{s.replace('USDT','')}</b><small>{a.name}</small></span><span><b>{money(p)}</b><small className={a.change24h>=0?styles.up:styles.down}>{percent(a.change24h)}</small></span></button>})}</div></aside>
   </div>
   <section className={styles.bottomGrid}><article><small>MARKET DATA INTEGRITY</small><b>{error?'DEGRADED / CHECK SOURCE':'VALIDATED EXCHANGE FEED'}</b><p>Only exchange-returned prices and validated OHLC rows are displayed. No synthetic prices or candles are generated.</p></article><article><small>SPOT VS FUTURES</small><b>{market==='FUTURES'?'USDⓈ-M PERPETUAL':'SPOT / CASH'}</b><p>Switching market changes the candle endpoint and WebSocket venue. Trading execution is not triggered from this chart page.</p></article><article><small>DRO INTEGRATION</small><b>ANALYSIS-READY MARKET CONTEXT</b><p>This page is a market terminal. DRO signal generation and order execution remain separate safety-controlled workflows.</p></article></section>
   <footer>© DRO ADVANCED MARKET INTELLIGENCE · REAL-TIME DATA PROVIDED BY BINANCE PUBLIC MARKET STREAMS</footer>
