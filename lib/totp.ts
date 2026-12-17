@@ -94,15 +94,7 @@ export function matchTotpStep(secret: string, code: string, now = Date.now()): n
   const currentStep = Math.floor(now / 1000 / STEP_SECONDS);
   for (let offset = -WINDOW; offset <= WINDOW; offset += 1) {
     const step = currentStep + offset;
-    const message = Buffer.alloc(8);
-    message.writeBigUInt64BE(BigInt(step));
-    const digest = createHmac('sha1', base32Decode(secret)).update(message).digest();
-    const dynamicOffset = digest[digest.length - 1] & 15;
-    const binary = ((digest[dynamicOffset] & 127) << 24) |
-      ((digest[dynamicOffset + 1] & 255) << 16) |
-      ((digest[dynamicOffset + 2] & 255) << 8) |
-      (digest[dynamicOffset + 3] & 255);
-    const expected = Buffer.from(String(binary % (10 ** DIGITS)).padStart(DIGITS, '0'));
+    const expected = Buffer.from(totpAt(secret, step * STEP_SECONDS * 1000));
     if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) return step;
   }
   return null;
