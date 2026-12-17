@@ -178,15 +178,15 @@ test('discovers Toobit native plan and fixed TP/SL orders separately without tre
     if (url.pathname === '/api/v1/exchangeInfo') return json({ contracts: [{ symbol: 'BTC-SWAP-USDT', contractMultiplier: '0.001' }] });
     const category = url.searchParams.get('stopCategory');
     if (category === 'STOP') return json({ code: 200, data: [{
-      orderId: 'plan-1', clientOrderId: 'dro-plan-1', symbol: 'BTC-SWAP-USDT',
+      orderId: '910001', clientOrderId: 'dro-plan-1', symbol: 'BTC-SWAP-USDT',
       side: 'SELL', positionSide: 'LONG', type: 'STOP_MARKET', stopPrice: '90000',
       origQty: '3', status: 'ORDER_NEW',
     }] });
     if (category === 'STOP_PROFIT_LOSS') return json({ code: 200, data: [
-      { orderId: 'sl-1', clientOrderId: 'dro-sl-1', symbol: 'BTC-SWAP-USDT', side: 'SELL',
+      { orderId: '910002', clientOrderId: 'dro-sl-1', symbol: 'BTC-SWAP-USDT', side: 'SELL',
         positionSide: 'LONG', type: 'STOP_PROFIT_LOSS_MARKET', stopOrderType: 'STOP_LOSS',
         stopType: 'FIXED_STOP', stopPrice: '91000', origQty: '0', status: 'ORDER_NEW' },
-      { orderId: 'tp-1', clientOrderId: 'dro-tp-1', symbol: 'BTC-SWAP-USDT', side: 'SELL',
+      { orderId: '910003', clientOrderId: 'dro-tp-1', symbol: 'BTC-SWAP-USDT', side: 'SELL',
         positionSide: 'LONG', type: 'STOP_PROFIT_LOSS_MARKET', stopOrderType: 'TAKE_PROFIT',
         stopType: 'FIXED_STOP', stopPrice: '110000', origQty: '3', status: 'ORDER_NEW' },
     ] });
@@ -196,8 +196,8 @@ test('discovers Toobit native plan and fixed TP/SL orders separately without tre
   assert.equal(result.complete, true);
   assert.deepEqual(result.blockers, []);
   assert.equal(result.orders.length, 3);
-  const fullPositionStop = result.orders.find((row: any) => row.orderId === 'sl-1');
-  const sizedTakeProfit = result.orders.find((row: any) => row.orderId === 'tp-1');
+  const fullPositionStop = result.orders.find((row: any) => row.orderId === '910002');
+  const sizedTakeProfit = result.orders.find((row: any) => row.orderId === '910003');
   assert.equal(fullPositionStop.baseQuantity, null);
   assert.equal(fullPositionStop.type, 'STOP_MARKET');
   assert.equal(fullPositionStop.status, 'NEW');
@@ -208,7 +208,7 @@ test('discovers Toobit native plan and fixed TP/SL orders separately without tre
   assert.equal(sizedTakeProfit.status, 'NEW');
   assert.equal(sizedTakeProfit.reduceOnly, true);
   assert.equal(sizedTakeProfit.closePosition, false);
-  assert.equal(result.orders.find((row: any) => row.orderId === 'plan-1').protectionFamily, 'STOP');
+  assert.equal(result.orders.find((row: any) => row.orderId === '910001').protectionFamily, 'STOP');
   assert.equal(calls.filter(url => url.pathname === '/api/v2/futures/open-algo-orders').length, 2);
   assert.deepEqual(calls.filter(url => url.pathname === '/api/v2/futures/open-algo-orders').map(url => url.searchParams.get('stopCategory')).sort(), ['STOP', 'STOP_PROFIT_LOSS']);
 });
@@ -220,23 +220,23 @@ test('preserves Toobit fixed TP/SL limit versus market execution semantics', asy
     const category = url.searchParams.get('stopCategory');
     if (category === 'STOP') return json({ code: 200, data: [] });
     if (category === 'STOP_PROFIT_LOSS') return json({ code: 200, data: [
-      { orderId: 'sl-limit', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+      { orderId: '920001', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
         type: 'STOP_PROFIT_LOSS', stopOrderType: 'STOP_LOSS', origQty: '3', status: 'ORDER_NEW' },
-      { orderId: 'tp-limit', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+      { orderId: '920002', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
         type: 'STOP_PROFIT_LOSS', stopOrderType: 'TAKE_PROFIT', origQty: '3', status: 'ORDER_NEW' },
-      { orderId: 'sl-market', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+      { orderId: '920003', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
         type: 'STOP_PROFIT_LOSS_MARKET', stopOrderType: 'STOP_LOSS', origQty: '3', status: 'ORDER_NEW' },
-      { orderId: 'tp-market', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
+      { orderId: '920004', symbol: 'BTC-SWAP-USDT', side: 'SELL', positionSide: 'LONG',
         type: 'STOP_PROFIT_LOSS_MARKET', stopOrderType: 'TAKE_PROFIT', origQty: '3', status: 'ORDER_NEW' },
     ] });
     throw new Error('Unexpected endpoint ' + url.pathname);
   });
   const result = await adapter.getProtectionOrders!(credentials, 'BTCUSDT');
   const byId = new Map(result.orders.map((row: any) => [row.orderId, row.type]));
-  assert.equal(byId.get('sl-limit'), 'STOP_LOSS_LIMIT');
-  assert.equal(byId.get('tp-limit'), 'TAKE_PROFIT_LIMIT');
-  assert.equal(byId.get('sl-market'), 'STOP_MARKET');
-  assert.equal(byId.get('tp-market'), 'TAKE_PROFIT_MARKET');
+  assert.equal(byId.get('920001'), 'STOP_LOSS_LIMIT');
+  assert.equal(byId.get('920002'), 'TAKE_PROFIT_LIMIT');
+  assert.equal(byId.get('920003'), 'STOP_MARKET');
+  assert.equal(byId.get('920004'), 'TAKE_PROFIT_MARKET');
   assert.equal(result.complete, true);
 });
 

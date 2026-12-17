@@ -178,8 +178,12 @@ async function fetchOpenAlgoOrders(c: ExchangeCredentials, symbol: string | unde
     const batch = toobitArrayData(response);
     if (batch.length > limit) { blockers.push('Toobit returned more open algo rows than requested.'); break; }
     for (const row of batch) {
-      const id = String(row?.orderId ?? '');
-      if (!id || seen.has(id)) { blockers.push('Toobit open algo pagination contains a missing or duplicate order ID.'); continue; }
+      const id = String(row?.orderId ?? '').trim();
+      if (!/^\d+$/.test(id) || BigInt(id) <= 0n || BigInt(id) > 9223372036854775807n) {
+        blockers.push('Toobit open algo pagination contains a missing or invalid signed 64-bit order ID.');
+        continue;
+      }
+      if (seen.has(id)) { blockers.push('Toobit open algo pagination contains a duplicate order ID; completeness is unverified.'); continue; }
       seen.add(id);
       rows.push({ ...row, symbol: normalizeToobitSymbol(row.symbol), orderId: id,
         contractQuantity: Number(row.origQty ?? 0), quantityUnit: 'CONTRACTS',
@@ -187,9 +191,15 @@ async function fetchOpenAlgoOrders(c: ExchangeCredentials, symbol: string | unde
     }
     if (blockers.length) break;
     if (batch.length < limit) { complete = true; break; }
-    const lastId = String(batch[batch.length - 1]?.orderId ?? '');
-    if (!lastId || lastId === cursor) { blockers.push('Toobit open algo cursor did not advance.'); break; }
-    cursor = lastId;
+    // Toobit documents orderId as a cursor but does not specify response sort
+    // order. Use the final row's ID as the next cursor without assuming ascending
+    // or descending order; duplicate detection and bounded pages fail closed.
+    const nextCursor = String(batch[batch.length - 1]?.orderId ?? '').trim();
+    if (!/^\d+$/.test(nextCursor) || nextCursor === cursor) {
+      blockers.push('Toobit open algo cursor is missing or did not advance.');
+      break;
+    }
+    cursor = nextCursor;
   }
   if (!complete && blockers.length === 0) blockers.push('Toobit open algo pagination reached the 10-page safety cap.');
   return { rows, complete, blockers, pagesScanned, source: 'TOOBIT_V2_OPEN_ALGO_ORDERS', stopCategory };
