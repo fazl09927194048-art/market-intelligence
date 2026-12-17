@@ -34,7 +34,7 @@ export default function WalletPage(){
   if(Array.isArray(value))return value.slice(0,8).map((x:any)=>typeof x==='object'?Object.entries(x).map(([k,v])=>k+': '+String(v)).join(' · '):String(x)).join('\n');
   return Object.entries(value).slice(0,12).map(([k,v])=>k+': '+(typeof v==='object'?JSON.stringify(v):String(v))).join('\n');
  };
- return <main dir="rtl" style={{minHeight:'100vh',background:'radial-gradient(ellipse at 80% 0%,#18372b 0,#0a1214 42%,#080d10 100%)',color:'#eaf3ef',fontFamily:'Tahoma,Arial,sans-serif',padding:'24px clamp(14px,4vw,48px) 60px'}}>
+ return <main className="droWalletPage" dir="rtl" style={{minHeight:'100vh',background:'radial-gradient(ellipse at 80% 0%,#18372b 0,#0a1214 42%,#080d10 100%)',color:'#eaf3ef',fontFamily:'Tahoma,Arial,sans-serif',padding:'24px clamp(14px,4vw,48px) 60px'}}>
  <style jsx global>{'body{margin:0;background:#080d10}*{box-sizing:border-box}a{color:inherit}'}</style>
  <div style={{maxWidth:1120,margin:'0 auto'}}>
   <header style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:14,flexWrap:'wrap',marginBottom:24}}>
