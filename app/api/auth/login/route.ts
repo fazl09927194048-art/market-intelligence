@@ -8,7 +8,7 @@ export async function POST(request: Request) {
   const rate=consumeRateLimit(request,'auth-login',10);
   if(!rate.allowed)return NextResponse.json({ok:false,error:'تعداد درخواست‌ها بیش از حد مجاز است. کمی بعد دوباره تلاش کن.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
   let identifier='';
-  const ip=process.env.TRUST_PROXY_HEADERS==='true' ? (request.headers.get('x-real-ip')||request.headers.get('x-forwarded-for')||'').split(',')[0].trim().slice(0,128)||null : null;
+  const ip=process.env.TRUST_PROXY_HEADERS==='true' ? ((request.headers.get('x-real-ip')||request.headers.get('x-forwarded-for')||'').split(',')[0].trim().slice(0,128)||undefined) : undefined;
   try{
     const parsed=await readBoundedJsonBody<Record<string,unknown>>(request,16_384);
     if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status,headers:{'Cache-Control':'no-store'}});
