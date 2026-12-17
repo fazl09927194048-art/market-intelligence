@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { timingSafeEqual } from 'node:crypto';
 import { consumeRateLimit } from '@/lib/request-guard';
 import { getSessionUserId } from '@/lib/exchange/session';
 import { db, ensureExchangeSchema } from '@/lib/exchange/db';
@@ -52,18 +53,28 @@ async function ensureSchema() {
 export async function POST(req: NextRequest) {
   const rate = consumeRateLimit(req, 'dro-demo-auto-protection', 30);
   if (!rate.allowed) return NextResponse.json({ ok: false, error: 'RATE_LIMITED' }, { status: 429 });
-  const userId = await getSessionUserId();
+  const configuredSecret = process.env.DRO_DEMO_MONITOR_SECRET || '';
+  const supplied = req.headers.get('authorization') || '';
+  const expected = configuredSecret ? `Bearer ${configuredSecret}` : '';
+  const isServiceCall = Boolean(configuredSecret && supplied.length === expected.length &&
+    timingSafeEqual(Buffer.from(supplied), Buffer.from(expected)));
+  if (!isServiceCall && !await getSessionUserId()) {
+    return NextResponse.json({ ok: false, error: 'UNAUTHORIZED' }, { status: 401 });
+  }
+  const sessionUserId = isServiceCall ? null : await getSessionUserId();
   const pool = db();
   let client: any;
   try {
     await ensureSchema();
     const open = await pool.query(
-      `SELECT id,symbol,side,entry_price,remaining_quantity,remaining_margin,stop_loss,take_profit
-       FROM demo_trades WHERE user_id=$1 AND state='OPEN'
-       AND (stop_loss IS NOT NULL OR take_profit IS NOT NULL)`,
-      [userId]
+      `SELECT id,user_id,symbol,side,entry_price,remaining_quantity,remaining_margin,stop_loss,take_profit
+       FROM demo_trades WHERE state='OPEN'
+       AND (stop_loss IS NOT NULL OR take_profit IS NOT NULL)
+       AND ($1::text IS NULL OR user_id=$1)
+       ORDER BY opened_at ASC LIMIT 500`,
+      [sessionUserId]
     );
-    if (!open.rows.length) return NextResponse.json({ ok: true, checked: 0, triggered: [] });
+    if (!open.rows.length) return NextResponse.json({ ok: true, checked: 0, triggered: [], serviceMode: isServiceCall });
     const symbols = [...new Set(open.rows.map((r: any) => String(r.symbol)))];
     const quotes = new Map<string, number>();
     await Promise.all(symbols.map(async symbol => {
@@ -90,6 +101,7 @@ export async function POST(req: NextRequest) {
         : (stop !== null && price >= stop ? 'STOP_LOSS' : target !== null && price <= target ? 'TAKE_PROFIT' : null);
       if (!reason) continue;
 
+      const userId = String(candidate.user_id);
       client = await pool.connect();
       try {
         await client.query('BEGIN');
@@ -137,6 +149,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true, checked: open.rows.length, quoteCount: quotes.size, triggered,
       source: 'BINANCE_USDT_PERPETUAL_PUBLIC_TICKER',
+      serviceMode: isServiceCall,
       notice: 'حدضرر و حدسود با قیمت آخرین معامله عمومی پایش می‌شوند؛ این شبیه‌سازی، تضمین قیمت اجرای سفارش نیست.'
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
