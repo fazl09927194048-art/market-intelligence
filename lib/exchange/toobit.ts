@@ -400,6 +400,118 @@ const adapter: ExchangeAdapter = {
       blockers: [...plan.blockers, ...tpSl.blockers], pagesScanned: plan.pagesScanned + tpSl.pagesScanned,
       source: 'TOOBIT_V2_OPEN_ALGO_ORDERS' };
   },
+  async getProtectionOrderLifecycle(c, symbol, algoOrderId) {
+    assertFutures(c);
+    const requestedId = String(algoOrderId || '').trim();
+    if (!/^\d+$/.test(requestedId) || BigInt(requestedId) <= 0n || BigInt(requestedId) > 9223372036854775807n) {
+      throw new Error('Toobit protection lifecycle requires a positive signed 64-bit algo order ID.');
+    }
+    const algo = dataOf(await request(c, '/api/v2/futures/algo-order', 'GET', {
+      orderId: requestedId, category: 'USDT',
+    }, true));
+    if (!algo || String(algo.orderId ?? '') !== requestedId) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', blockers: ['Toobit did not return the exact requested algo order snapshot.'], algoOrder: algo ?? null };
+    }
+    const expectedSymbol = normalizeToobitSymbol(symbol);
+    if (normalizeToobitSymbol(algo.symbol) !== expectedSymbol) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', blockers: ['Toobit algo order symbol does not match the requested symbol.'], algoOrder: algo };
+    }
+    const algoStatus = String(algo.status || '').toUpperCase();
+    if (algoStatus !== 'ORDER_FILLED') {
+      const knownNonTriggered = ['ORDER_NEW', 'ORDER_CANCELED', 'ORDER_REJECTED', 'ORDER_FAILED'];
+      if (!knownNonTriggered.includes(algoStatus)) {
+        return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: false, algoOrder: algo,
+          executionOrder: null, positionSnapshot: null, fills: null,
+          blockers: ['Toobit returned an unrecognized or non-effective algo status; protection state is not certified.'] };
+      }
+      return { complete: true, state: algoStatus, triggered: false, algoOrder: algo,
+        executionOrder: null, positionSnapshot: null, fills: null, blockers: [] };
+    }
+
+    // ORDER_FILLED means the conditional order triggered; it does not mean its
+    // resulting regular order filled. Resolve the separate execution order ID.
+    const triggerSnapshot = dataOf(await request(c, '/api/v1/futures/order', 'GET', {
+      type: 'STOP', orderId: requestedId, category: 'USDT',
+    }, true));
+    const executionId = String(triggerSnapshot?.executedOrderId ?? '').trim();
+    if (!/^\d+$/.test(executionId) || BigInt(executionId) <= 0n || BigInt(executionId) > 9223372036854775807n) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder: null, positionSnapshot: null, fills: null,
+        blockers: ['Triggered Toobit algo order has no valid nonzero executedOrderId; execution cannot be inferred.'] };
+    }
+
+    const executionRaw = dataOf(await request(c, '/api/v2/futures/order', 'GET', {
+      orderId: executionId, category: 'USDT',
+    }, true));
+    if (!executionRaw || String(executionRaw.orderId ?? '') !== executionId) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder: executionRaw ?? null, positionSnapshot: null, fills: null,
+        blockers: ['Toobit did not return the exact regular execution-order snapshot.'] };
+    }
+    const exchangeInfo = dataOf(await request(c, '/api/v1/exchangeInfo', 'GET'));
+    const contract = Array.isArray(exchangeInfo?.contracts)
+      ? exchangeInfo.contracts.find((row: any) => String(row?.symbol || '').toUpperCase() === toobitContractSymbol(symbol))
+      : undefined;
+    const multiplierText = String(contract?.contractMultiplier ?? '').trim();
+    const multiplier = Number(multiplierText);
+    if (!/^\d+(?:\\.\d+)?$/.test(multiplierText) || !Number.isFinite(multiplier) || multiplier <= 0) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder: executionRaw, positionSnapshot: null, fills: null,
+        blockers: ['Toobit contract multiplier is unavailable for the triggered execution order.'] };
+    }
+    if (executionRaw.contractMultiplier !== undefined &&
+        Number(executionRaw.contractMultiplier) !== multiplier) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder: executionRaw, positionSnapshot: null, fills: null,
+        blockers: ['Execution-order contract multiplier conflicts with current exchange contract metadata.'] };
+    }
+    const executionOrder = normalizeOrder({ ...executionRaw, contractMultiplier: multiplierText });
+    if (normalizeToobitSymbol(executionOrder.symbol) !== expectedSymbol ||
+        String(executionOrder.side || '').toUpperCase() !== String(algo.side || '').toUpperCase() ||
+        String(executionOrder.positionSide || '').toUpperCase() !== String(algo.positionSide || '').toUpperCase()) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder, positionSnapshot: null, fills: null,
+        blockers: ['Triggered execution order symbol, side, or positionSide does not match its algo order.'] };
+    }
+
+    const [positionsResult, fills] = await Promise.all([
+      this.getPositions(c),
+      Number(executionOrder.executedContracts) > 0
+        ? this.getOrderTrades(c, symbol, executionId)
+        : Promise.resolve({ rows: [], complete: true, blockers: [] }),
+    ]);
+    const positions = Array.isArray(positionsResult?.positions) ? positionsResult.positions : null;
+    if (!positions) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder, positionSnapshot: null, fills,
+        blockers: ['Toobit positions response is not a verified array.'] };
+    }
+    const positionSnapshot = positions.find((row: any) =>
+      normalizeToobitSymbol(row?.symbol) === expectedSymbol &&
+      String(row?.positionSide || '').toUpperCase() === String(algo.positionSide || '').toUpperCase());
+    if (!positionSnapshot || !Number.isFinite(Number(positionSnapshot.contractQuantity))) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder, positionSnapshot: null, fills,
+        blockers: ['No explicit matching Toobit position row was returned; absence is not proof of a flat position.'] };
+    }
+    const fillBlockers = Number(executionOrder.executedContracts) > 0
+      ? [...(fills?.blockers || []), ...(!fills?.complete ? ['Toobit execution fill history is incomplete.'] : []),
+        ...((fills?.rows || []).length === 0 ? ['Execution reports a positive filled quantity but no matching trade fills were found.'] : [])]
+      : [];
+    if (Number(executionOrder.executedContracts) > 0 && fillBlockers.length === 0) {
+      try {
+        const filledContracts = sumDecimalStrings((fills?.rows || []).map((row: any) => row.contractQty));
+        if (filledContracts !== canonicalDecimal(executionRaw.executedQty)) {
+          fillBlockers.push('Summed Toobit trade fills do not equal the regular execution order executedQty.');
+        }
+      } catch (error) {
+        fillBlockers.push(error instanceof Error ? error.message : 'Toobit fill totals could not be verified.');
+      }
+    }
+    const blockers = [...fillBlockers];
+    return { complete: blockers.length === 0, state: blockers.length ? 'RECONCILIATION_REQUIRED' : 'TRIGGERED_EXECUTION_RECONCILED',
+      triggered: true, algoOrder: algo, triggerSnapshot, executionOrder, positionSnapshot, fills, blockers };
+  },
   async getPositionMode(_c) {
     // The shared interface models Binance's dualSidePosition flag. Toobit exposes
     // different position semantics; never misreport those as Binance one-way mode.
