@@ -88,14 +88,28 @@ function totpAt(secret: string, timestampMs: number): string {
   return String(binary % (10 ** DIGITS)).padStart(DIGITS, '0');
 }
 
-export function verifyTotp(secret: string, code: string, now = Date.now()): boolean {
-  if (!/^\d{6}$/.test(code)) return false;
+export function matchTotpStep(secret: string, code: string, now = Date.now()): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
   const candidate = Buffer.from(code);
+  const currentStep = Math.floor(now / 1000 / STEP_SECONDS);
   for (let offset = -WINDOW; offset <= WINDOW; offset += 1) {
-    const expected = Buffer.from(totpAt(secret, now + offset * STEP_SECONDS * 1000));
-    if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) return true;
+    const step = currentStep + offset;
+    const message = Buffer.alloc(8);
+    message.writeBigUInt64BE(BigInt(step));
+    const digest = createHmac('sha1', base32Decode(secret)).update(message).digest();
+    const dynamicOffset = digest[digest.length - 1] & 15;
+    const binary = ((digest[dynamicOffset] & 127) << 24) |
+      ((digest[dynamicOffset + 1] & 255) << 16) |
+      ((digest[dynamicOffset + 2] & 255) << 8) |
+      (digest[dynamicOffset + 3] & 255);
+    const expected = Buffer.from(String(binary % (10 ** DIGITS)).padStart(DIGITS, '0'));
+    if (candidate.length === expected.length && timingSafeEqual(candidate, expected)) return step;
   }
-  return false;
+  return null;
+}
+
+export function verifyTotp(secret: string, code: string, now = Date.now()): boolean {
+  return matchTotpStep(secret, code, now) !== null;
 }
 
 function recoveryPepper(): string {
