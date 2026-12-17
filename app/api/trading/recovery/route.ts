@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
       await ensureExchangeSchema();
       const exchange = await getExchange(userId, exchangeId);
       const positionResponse = await exchangeManager.positions(exchange.record.name, exchange.credentials);
-      const remotePositions = normalizeRecoveryPositions(positionResponse);
+      const remotePositions: Array<{ symbol: string; side: 'LONG' | 'SHORT'; quantity: number; raw: any }> = normalizeRecoveryPositions(positionResponse);
       const [openOrders, protectionSnapshots] = await Promise.all([
         exchangeManager.openOrders(exchange.record.name, exchange.credentials),
         Promise.all([...new Set<string>(remotePositions.map((position: { symbol: string }) => position.symbol))].map((symbol: string) =>
