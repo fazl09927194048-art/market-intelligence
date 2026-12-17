@@ -10,7 +10,7 @@ export async function GET(request:NextRequest){
  if(symbol.includes('-')&&exchange!=='TOOBIT'||!symbol.includes('-')&&exchange==='TOOBIT')return NextResponse.json({error:'Symbol format does not match the selected exchange.'},{status:400});
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4500);
  try{
-  let fundingRate:number|null=null,nextFundingTime:number|null=null,markPrice:number|null=null,indexPrice:number|null=null,openInterest:number|null=null;
+  let fundingRate:number|null=null,nextFundingTime:number|null=null,markPrice:number|null=null,indexPrice:number|null=null,openInterest:number|null=null,longAccountRatio:number|null=null,shortAccountRatio:number|null=null,longShortRatio:number|null=null,longShortUpdatedAt:number|null=null;
   if(exchange==='BINANCE'){
    const [pr,oi]=await Promise.all([fetch('https://fapi.binance.com/fapi/v1/premiumIndex?symbol='+encodeURIComponent(symbol),{signal:controller.signal,cache:'no-store'}),fetch('https://fapi.binance.com/fapi/v1/openInterest?symbol='+encodeURIComponent(symbol),{signal:controller.signal,cache:'no-store'})]);
    if(!pr.ok||!oi.ok)throw new Error('Binance Futures metrics unavailable.');
@@ -28,15 +28,19 @@ export async function GET(request:NextRequest){
    const interest=Array.isArray(o?.openInterestList)?o.openInterestList.find((x:any)=>x?.symbol===symbol):null;
    fundingRate=num(funding?.rate);nextFundingTime=num(funding?.nextFundingTime);markPrice=num(m?.price);openInterest=num(interest?.size);
   }else{
-   const response=await fetch('https://api.bybit.com/v5/market/tickers?category=linear&symbol='+encodeURIComponent(symbol),{signal:controller.signal,cache:'no-store'});
+   const [response,ratioResponse]=await Promise.all([
+    fetch('https://api.bybit.com/v5/market/tickers?category=linear&symbol='+encodeURIComponent(symbol),{signal:controller.signal,cache:'no-store'}),
+    fetch('https://api.bybit.com/v5/market/account-ratio?category=linear&symbol='+encodeURIComponent(symbol)+'&period=5min&limit=1',{signal:controller.signal,cache:'no-store'}).catch(()=>null)
+   ]);
    if(!response.ok)throw new Error('Bybit Futures metrics HTTP '+response.status);
    const payload=await response.json(),row=payload?.retCode===0&&Array.isArray(payload?.result?.list)?payload.result.list[0]:null;
    if(!row)throw new Error(payload?.retMsg||'Bybit returned no Futures metrics');
    fundingRate=num(row.fundingRate);nextFundingTime=num(row.nextFundingTime);markPrice=num(row.markPrice);indexPrice=num(row.indexPrice);openInterest=num(row.openInterest);
+   if(ratioResponse?.ok){try{const ratioPayload=await ratioResponse.json(),ratioRow=ratioPayload?.retCode===0&&Array.isArray(ratioPayload?.result?.list)?ratioPayload.result.list[0]:null;const buy=num(ratioRow?.buyRatio),sell=num(ratioRow?.sellRatio),stamp=num(ratioRow?.timestamp);if(buy!==null&&sell!==null&&buy>0&&sell>0&&buy<=1&&sell<=1&&Math.abs(buy+sell-1)<=0.02&&stamp!==null&&Number.isSafeInteger(stamp)&&stamp>0&&stamp<=Date.now()+30000&&Date.now()-stamp<=15*60*1000){longAccountRatio=buy;shortAccountRatio=sell;longShortRatio=buy/sell;longShortUpdatedAt=stamp;}}catch{}}
   }
   const valid=fundingRate!==null&&markPrice!==null&&markPrice>0&&openInterest!==null&&openInterest>=0;
   if(!valid)throw new Error('Futures metrics response failed validation.');
-  return NextResponse.json({exchange,symbol,fundingRate,nextFundingTime,markPrice,indexPrice,openInterest,source:exchange,dataValid:true,fetchedAt:new Date().toISOString()},{headers:{'Cache-Control':'no-store','X-Data-Quality':'validated'}});
+  return NextResponse.json({exchange,symbol,fundingRate,nextFundingTime,markPrice,indexPrice,openInterest,longAccountRatio,shortAccountRatio,longShortRatio,longShortUpdatedAt,source:exchange,dataValid:true,fetchedAt:new Date().toISOString()},{headers:{'Cache-Control':'no-store','X-Data-Quality':'validated'}});
  }catch(error){return NextResponse.json({error:error instanceof Error?error.message:'Futures metrics unavailable.',exchange,symbol,dataValid:false},{status:503,headers:{'Cache-Control':'no-store'}});}
  finally{clearTimeout(timer);}
 }
