@@ -45,7 +45,7 @@ test('PostgreSQL auth flow enforces TOTP replay, recovery rotation, single-use a
   process.env.AUTH_SECRET = 'integration-test-secret-do-not-use-in-production';
   process.env.AUTH_ENCRYPTION_KEY = Buffer.alloc(32, 19).toString('base64');
 
-  const [{ registerUser, startTwoFactorSetup, enableTwoFactor, loginUser, completeTwoFactorLogin, regenerateRecoveryCodes, getTwoFactorStatus }, admin] =
+  const [{ registerUser, startTwoFactorSetup, enableTwoFactor, loginUser, completeTwoFactorLogin, regenerateRecoveryCodes, getTwoFactorStatus, listUserSecurityEvents }, admin] =
     await Promise.all([import('../lib/auth'), import('pg').then(module => new module.Pool({ connectionString: databaseUrl }))]);
 
   let userId: string | undefined;
@@ -73,6 +73,7 @@ test('PostgreSQL auth flow enforces TOTP replay, recovery rotation, single-use a
     const authenticated = await completeTwoFactorLogin(firstLogin.challengeToken, firstCode, { userAgent: 'DRO integration test' });
     assert.ok(authenticated.token);
     assert.equal((await getTwoFactorStatus(userId)).enabled, true);
+    assert.equal((await listUserSecurityEvents(userId)).length, 1);
 
     const replayLogin = await loginUser(registered.accountToken, 'integration-password-2026');
     if (!replayLogin.challengeRequired) throw new Error('Expected a second 2FA challenge');
@@ -93,8 +94,9 @@ test('PostgreSQL auth flow enforces TOTP replay, recovery rotation, single-use a
 
     const recoveryLogin = await loginUser(registered.accountToken, 'integration-password-2026');
     if (!recoveryLogin.challengeRequired) throw new Error('Expected a fresh recovery challenge');
-    const recovered = await completeTwoFactorLogin(recoveryLogin.challengeToken, rotatedCodes[0]);
+    const recovered = await completeTwoFactorLogin(recoveryLogin.challengeToken, rotatedCodes[0], { userAgent: 'DRO integration test' });
     assert.ok(recovered.token);
+    assert.equal((await listUserSecurityEvents(userId)).length, 1);
     assert.equal((await getTwoFactorStatus(userId)).recoveryCodesRemaining, 9);
 
     const reusedRecoveryLogin = await loginUser(registered.accountToken, 'integration-password-2026');
