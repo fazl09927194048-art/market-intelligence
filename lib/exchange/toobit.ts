@@ -454,7 +454,7 @@ const adapter: ExchangeAdapter = {
       : undefined;
     const multiplierText = String(contract?.contractMultiplier ?? '').trim();
     const multiplier = Number(multiplierText);
-    if (!/^\d+(?:\\.\d+)?$/.test(multiplierText) || !Number.isFinite(multiplier) || multiplier <= 0) {
+    if (!/^\d+(?:\.\d+)?$/.test(multiplierText) || !Number.isFinite(multiplier) || multiplier <= 0) {
       return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
         executionOrder: executionRaw, positionSnapshot: null, fills: null,
         blockers: ['Toobit contract multiplier is unavailable for the triggered execution order.'] };
