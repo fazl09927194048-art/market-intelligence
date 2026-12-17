@@ -1,5 +1,5 @@
 import { db } from '@/lib/exchange/db';
-import { isIP } from 'node:net';
+import { validateProviderBaseUrl, validateProviderModel, validateProviderLimits } from '@/lib/dro-ai-validation';
 import { encryptSecret, decryptSecret } from '@/lib/exchange/crypto';
 
 export type DroAiProviderConfig = {
@@ -44,25 +44,6 @@ async function ensureSchema() {
   schemaReady = true;
 }
 
-function safeBaseUrl(value: unknown) {
-  const raw = String(value || DEFAULTS.baseUrl).trim().replace(/\/+$/, '');
-  let url: URL;
-  try { url = new URL(raw); } catch { throw new Error('Provider Base URL is invalid.'); }
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-    throw new Error('Provider Base URL must be a clean HTTPS URL.');
-  }
-  if (isIP(host) || (url.port && url.port !== '443') || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home.arpa') || host === 'metadata.google.internal') {
-    throw new Error('Private, local, IP-literal, and non-standard-port provider URLs are not allowed.');
-  }
-  return raw;
-}
-
-function safeModel(value: unknown, fallback: string) {
-  const model = String(value || fallback).trim();
-  if (!model || model.length > 120 || !/^[a-zA-Z0-9._:/-]+$/.test(model)) throw new Error('Model name is invalid.');
-  return model;
-}
 
 export async function getDroAiProviderConfig(userId: string): Promise<DroAiProviderConfig> {
   const environmentKey = process.env.DRO_CHAT_API_KEY || process.env.OPENAI_API_KEY || '';
@@ -143,16 +124,13 @@ export async function saveDroAiProviderConfig(userId: string, input: any) {
   const suppliedKey = typeof input.apiKey === 'string' ? input.apiKey.trim() : '';
   if (suppliedKey && (suppliedKey.length < 12 || suppliedKey.length > 500)) throw new Error('API key length is invalid.');
   const apiKey = input.clearApiKey === true ? '' : suppliedKey || (current.source === 'user' ? current.apiKey : '');
-  const baseUrl = safeBaseUrl(input.baseUrl ?? current.baseUrl);
+  const baseUrl = validateProviderBaseUrl(input.baseUrl ?? current.baseUrl);
   if (!suppliedKey && input.clearApiKey !== true && current.source === 'environment' && baseUrl !== current.baseUrl) {
     throw new Error('To use a custom provider URL, enter your own API key first. Server-wide keys cannot be redirected.');
   }
-  const chatModel = safeModel(input.chatModel ?? current.chatModel, DEFAULTS.chatModel);
-  const visionModel = safeModel(input.visionModel ?? current.visionModel, chatModel);
-  const temperature = Number(input.temperature ?? current.temperature);
-  const maxTokens = Math.trunc(Number(input.maxTokens ?? current.maxTokens));
-  if (!Number.isFinite(temperature) || temperature < 0 || temperature > 1.5) throw new Error('Temperature must be between 0 and 1.5.');
-  if (!Number.isFinite(maxTokens) || maxTokens < 128 || maxTokens > 8192) throw new Error('Max response tokens must be between 128 and 8192.');
+  const chatModel = validateProviderModel(input.chatModel ?? current.chatModel, DEFAULTS.chatModel);
+  const visionModel = validateProviderModel(input.visionModel ?? current.visionModel, chatModel);
+  const { temperature, maxTokens } = validateProviderLimits(input.temperature ?? current.temperature, input.maxTokens ?? current.maxTokens);
   const chatEnabled = input.chatEnabled === undefined ? current.chatEnabled : input.chatEnabled === true;
   const visionEnabled = input.visionEnabled === undefined ? current.visionEnabled : input.visionEnabled === true;
   const encrypted = apiKey ? encryptSecret(apiKey) : null;
