@@ -45,3 +45,66 @@
 .screenPlaceholder{position:absolute;inset:0;z-index:2}
 
 .watchlistAddForm{display:flex;gap:9px;align-items:center;margin:12px 0;max-width:560px}.watchlistAddForm input{flex:1;min-width:0;background:#090d12;border:1px solid #263a2d;border-radius:9px;padding:11px 12px;color:#e8eef6;outline:none;font-size:11px}.watchlistAddForm input:focus{border-color:#5c9e70}.watchlistAddForm button{border:1px solid #31533e;border-radius:9px;background:#102018;color:#9bf0b4;padding:10px 15px;font-size:10px;font-weight:900;cursor:pointer}.watchlistAddForm button:disabled{opacity:.5;cursor:not-allowed}.customWatchlistChips{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0 14px}.customWatchlistChip{display:inline-flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid #31533e;border-radius:8px;background:#0b1710;color:#9bf0b4;font-size:9px;font-weight:900}.customWatchlistChip button{border:0;background:transparent;color:#ff8792;font-size:15px;line-height:1;cursor:pointer;padding:0 2px}.customWatchlistChip button:disabled{opacity:.45}@media(max-width:600px){.watchlistAddForm{display:grid;grid-template-columns:1fr}.watchlistAddForm button{min-height:40px}}
+
+
+/* DRO responsive layout hardening — appended overrides */
+html,body{max-width:100%;overflow-x:clip}
+button,a,input,select,textarea{touch-action:manipulation}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #65df91;outline-offset:3px}
+.shell{width:100%;min-width:0}
+.top{min-width:0;flex-wrap:wrap}
+.nav{min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;white-space:nowrap}
+.nav a{flex:0 0 auto}
+.hero>*{min-width:0}
+.ticker>*{min-width:0}
+.grid>*{min-width:0}
+.watchGrid>*{min-width:0}
+@media(max-width:1100px){
+ .shell{padding:16px 18px}
+ .top{gap:12px}
+ .nav{order:3;width:100%;margin:0;gap:16px;padding:8px 0 2px}
+ .hero{align-items:stretch}
+ .status{min-width:210px}
+ .ticker{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .grid{grid-template-columns:1fr}
+}
+@media(max-width:760px){
+ .shell{padding:12px 12px 82px}
+ .top{position:relative;gap:10px;padding-bottom:10px}
+ .brand{font-size:18px}
+ .top>.settingsTopBtn{font-size:10px}
+ .nav{order:5;gap:14px;font-size:11px}
+ .hero{display:grid;grid-template-columns:1fr;gap:16px;padding:30px 0 20px}
+ .hero h1{font-size:clamp(34px,10vw,52px);line-height:1}
+ .hero p{font-size:12px}
+ .status{min-width:0;width:100%}
+ .ticker{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ .card{padding:11px}
+ .price{font-size:clamp(17px,5vw,22px)}
+ .command{padding:13px;margin:10px 0 14px}
+ .commandTop{align-items:stretch;flex-wrap:wrap}
+ .commandTop>div:first-child{width:100%}
+ .big strong{font-size:28px}
+ .meter{width:100%}
+ .statGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+ .statGrid article{padding:10px;min-width:0}
+ .statGrid strong{font-size:15px;overflow-wrap:anywhere}
+ .levels{gap:6px}
+ .levels span{font-size:9px}
+ .watchGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .news{padding:12px}
+ .news h3{font-size:12px}
+ .settingsOverlay{padding:0!important;align-items:stretch!important}
+ .settingsModal{width:100%!important;max-width:none!important;max-height:100dvh!important;border-radius:0!important;overflow:auto!important}
+ .floatingSettingsBtn{right:12px!important;bottom:14px!important}
+ .aiChat{right:8px;left:8px;width:auto;bottom:82px;height:min(70dvh,620px)}
+}
+@media(max-width:390px){
+ .ticker{grid-template-columns:1fr 1fr}
+ .statGrid{grid-template-columns:1fr 1fr}
+ .top>.settingsTopBtn span:not(.settingsIcon){display:none}
+ .commandTop .deep,.commandTop .imageScanBtn{flex:1;text-align:center}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
