@@ -227,7 +227,7 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
   if (typeof password !== 'string' || password.length < 1 || password.length > 128) throw new Error('اطلاعات ورود نادرست است');
-  const isAccountToken = /^\\d{250}$/.test(identifier);
+  const isAccountToken = /^\d{250}$/.test(identifier);
   const normalized = isAccountToken ? tokenHash(identifier) : (identifier.includes('@') ? normalizeEmail(identifier) : normalizePhone(identifier));
   const { rows } = await database.query(
     `SELECT id,name,email,phone,account_token_hint,password_hash,email_verified,phone_verified,created_at,last_login_at,totp_enabled
@@ -283,7 +283,7 @@ export async function completeTwoFactorLogin(challengeToken:string,code:string,m
     const row=rows[0];
     if(!row||new Date(row.expires_at).getTime()<=Date.now()||Number(row.attempts)>=5||!row.totp_enabled) throw new Error('درخواست ورود منقضی یا نامعتبر است');
     let valid=false;
-    if(/^\\d{6}$/.test(code)&&row.totp_secret_encrypted) {
+    if(/^\d{6}$/.test(code)&&row.totp_secret_encrypted) {
       valid=verifyTotp(decryptTotpSecret(row.totp_secret_encrypted),code);
     } else {
       const digest=hashRecoveryCode(code);
