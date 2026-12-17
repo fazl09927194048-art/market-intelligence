@@ -3,12 +3,13 @@ import React,{useCallback,useEffect,useMemo,useState} from 'react';
 import styles from './markets.module.css';
 
 type Candle={time:number;open:number;high:number;low:number;close:number;volume:number;trades?:number};
-type Asset={symbol:string;name:string;price:number;change24h:number;volume24h?:number;source?:string;quality?:string};
+type Asset={symbol:string;name:string;price:number;change24h:number;volume24h?:number;high24h?:number;low24h?:number;source?:string;quality?:string};
+type BookLevel={price:number;quantity:number;value:number};
+type OrderBook={symbol:string;bids:BookLevel[];asks:BookLevel[];buyValue:number;sellValue:number;buyPct:number;sellPct:number;imbalance:number;latencyMs:number;fetchedAt:string;dataValid:boolean};
 const intervals=['1m','5m','15m','30m','1h','4h','1d','1w'];
 const fmt=(v:number)=>Number.isFinite(v)?new Intl.NumberFormat('en-US',{maximumFractionDigits:v>=100?2:v>=1?4:8}).format(v):'—';
 const money=(v:number)=>Number.isFinite(v)?'$'+fmt(v):'—';
 const percent=(v:number)=>Number.isFinite(v)?(v>=0?'+':'')+v.toFixed(2)+'%':'—';
-const symbols=['BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT','ADAUSDT','DOGEUSDT','TRXUSDT','LINKUSDT','AVAXUSDT','LTCUSDT','DOTUSDT','TONUSDT','SHIBUSDT'];
 
 export default function MarketsTerminal(){
  const [market,setMarket]=useState<'SPOT'|'FUTURES'>('FUTURES');
@@ -26,7 +27,7 @@ export default function MarketsTerminal(){
  const [selectedTab,setSelectedTab]=useState<'ALL'|'GAINERS'|'LOSERS'>('ALL');
  const [lastUpdate,setLastUpdate]=useState<number|null>(null);
  const [ticker,setTicker]=useState<any>(null);
- const [book,setBook]=useState<any>(null);
+ const [book,setBook]=useState<OrderBook|null>(null);
  const [bookError,setBookError]=useState('');
 
  const loadMarkets=useCallback(async()=>{
@@ -39,7 +40,7 @@ export default function MarketsTerminal(){
   }catch(e){setError(e instanceof Error?e.message:'Exchange markets unavailable');}
  },[market,assets.length]);
  const loadCandles=useCallback(async()=>{
-  setLoading(true);setError('');
+  setLoading(true);setError('');setCandles([]);
   try{const endpoint=market==='SPOT'?'/api/spot-klines':'/api/klines';
    const r=await fetch(endpoint+'?symbol='+encodeURIComponent(symbol)+'&interval='+encodeURIComponent(interval)+'&limit=180',{cache:'no-store'});
    const d=await r.json();if(!r.ok||!Array.isArray(d.candles))throw new Error(d.error||'Candle feed unavailable');
@@ -51,6 +52,7 @@ export default function MarketsTerminal(){
  useEffect(()=>{loadCandles()},[loadCandles]);
  useEffect(()=>{
   let dead=false,ws:WebSocket|null=null,retry:number|undefined,attempt=0;
+  setTicker(null);setFeed('CONNECTING');
   const connect=()=>{if(dead)return;setFeed('CONNECTING');const stream=symbol.toLowerCase();
    const base=market==='SPOT'?'wss://stream.binance.com:9443/ws/':'wss://fstream.binance.com/ws/';
    try{ws=new WebSocket(base+stream+'@kline_'+interval)}catch{schedule();return}
@@ -101,6 +103,20 @@ export default function MarketsTerminal(){
    </section>
    <aside className={styles.orderPanel}><div className={styles.panelTitle}>MARKET WATCH <small>{filtered.length.toLocaleString()} / {assets.length.toLocaleString()} PAIRS</small></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search asset…"/><div className={styles.filters}>{(['ALL','GAINERS','LOSERS'] as const).map(x=><button key={x} onClick={()=>setSelectedTab(x)} className={selectedTab===x?styles.activeTool:''}>{x}</button>)}</div><div className={styles.assetList}>{filtered.map(a=>{const s=a.symbol;const p=prices[s]||a.price;return <button key={s} onClick={()=>setSymbol(s)} className={symbol===s?styles.selectedAsset:''}><span><b>{s.replace('USDT','')}</b><small>{a.name}</small></span><span><b>{money(p)}</b><small className={a.change24h>=0?styles.up:styles.down}>{percent(a.change24h)}</small></span></button>})}</div></aside>
   </div>
+  <section className={styles.orderBookPanel}>
+   <div className={styles.panelTitle}>FUTURES ORDER BOOK <small>{market==='FUTURES'?(book?.dataValid?'LIVE SNAPSHOT':'AWAITING DATA'):'FUTURES ONLY'}</small></div>
+   {market==='FUTURES'&&book?.dataValid? <>
+    <div className={styles.depthSummary}><span>BUY DEPTH <b className={styles.up}>{money(book.buyValue)}</b></span><span>SELL DEPTH <b className={styles.down}>{money(book.sellValue)}</b></span><span>IMBALANCE <b className={book.imbalance>=0?styles.up:styles.down}>{percent(book.imbalance)}</b></span></div>
+    <div className={styles.depthBar}><i style={{width:`${Math.max(0,Math.min(100,book.buyPct))}%`}}/></div>
+    <div className={styles.depthRows}>
+     <div><span>PRICE (USDT)</span><span>QUANTITY</span><span>NOTIONAL</span></div>
+     {book.asks.slice(0,10).reverse().map((level,i)=><div key={`ask-${i}`} className={styles.down}><span>{fmt(level.price)}</span><span>{fmt(level.quantity)}</span><span>{money(level.value)}</span></div>)}
+     <div className={styles.depthMid}><span>{fmt((book.asks[0]?.price+book.bids[0]?.price)/2)}</span><small>MID PRICE · SPREAD {fmt(book.asks[0]?.price-book.bids[0]?.price)}</small></div>
+     {book.bids.slice(0,10).map((level,i)=><div key={`bid-${i}`} className={styles.up}><span>{fmt(level.price)}</span><span>{fmt(level.quantity)}</span><span>{money(level.value)}</span></div>)}
+    </div>
+    <div className={styles.bookFoot}>Binance USD-M Futures · {book.symbol} · refreshed every 3 seconds · {book.latencyMs} ms provider latency · {new Date(book.fetchedAt).toLocaleTimeString()}</div>
+   </> : <div className={styles.bookEmpty}>{market==='SPOT'?'Order book depth is currently enabled for Futures markets only.':bookError||'Loading validated order book snapshot…'}</div>}
+  </section>
   <section className={styles.bottomGrid}><article><small>MARKET DATA INTEGRITY</small><b>{error?'DEGRADED / CHECK SOURCE':'VALIDATED EXCHANGE FEED'}</b><p>Only exchange-returned prices and validated OHLC rows are displayed. No synthetic prices or candles are generated.</p></article><article><small>SPOT VS FUTURES</small><b>{market==='FUTURES'?'USDⓈ-M PERPETUAL':'SPOT / CASH'}</b><p>Switching market changes the candle endpoint and WebSocket venue. Trading execution is not triggered from this chart page.</p></article><article><small>DRO INTEGRATION</small><b>ANALYSIS-READY MARKET CONTEXT</b><p>This page is a market terminal. DRO signal generation and order execution remain separate safety-controlled workflows.</p></article></section>
   <footer>© DRO ADVANCED MARKET INTELLIGENCE · REAL-TIME DATA PROVIDED BY BINANCE PUBLIC MARKET STREAMS</footer>
  </main>
