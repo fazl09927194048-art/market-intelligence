@@ -218,7 +218,7 @@ export async function getCurrentUser(cookieHeader: string | null) {
   if (database) await ensureAuthSchema(database);
   if (!database || !token) return null;
   const { rows } = await database.query(
-    `SELECT u.id,u.name,u.email,u.phone,u.email_verified,u.phone_verified,u.created_at,u.last_login_at
+    `SELECT u.id,u.name,u.email,u.phone,u.account_token_hint,u.email_verified,u.phone_verified,u.created_at,u.last_login_at
      FROM auth_sessions s JOIN users u ON u.id=s.user_id
      WHERE s.token_hash=$1 AND s.expires_at>NOW() LIMIT 1`, [tokenHash(token)]
   );
@@ -327,4 +327,23 @@ export async function findUserForVerification(identifier:string) {
   const normalized=identifier.includes('@')?normalizeEmail(identifier):normalizePhone(identifier);
   const {rows}=await database.query(`SELECT id,name,email,phone,email_verified,phone_verified,created_at,last_login_at FROM users WHERE LOWER(email)=LOWER($1) OR phone=$1 LIMIT 1`,[normalized]);
   return rows[0]?userFromRow(rows[0]):null;
+}
+
+export async function changeUserPassword(userId:string,currentPassword:string,newPassword:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  if(typeof newPassword!=='string'||newPassword.length<10||newPassword.length>128) throw new Error('رمز جدید باید حداقل ۱۰ و حداکثر ۱۲۸ کاراکتر باشد');
+  const {rows}=await database.query('SELECT password_hash FROM users WHERE id=$1 LIMIT 1',[userId]);
+  if(!rows[0]||!(await verifyPassword(currentPassword,rows[0].password_hash))) throw new Error('رمز فعلی نادرست است');
+  const hash=await hashPassword(newPassword);
+  await database.query('UPDATE users SET password_hash=$1,updated_at=NOW() WHERE id=$2',[hash,userId]);
+  await database.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+}
+export async function rotateUserAccountToken(userId:string,password:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const {rows}=await database.query('SELECT password_hash FROM users WHERE id=$1 LIMIT 1',[userId]);
+  if(!rows[0]||!(await verifyPassword(password,rows[0].password_hash))) throw new Error('برای تعویض توکن، رمز عبور فعلی را درست وارد کن');
+  const accountToken=createAccountToken();
+  await database.query('UPDATE users SET account_token_hash=$1,account_token_hint=$2,updated_at=NOW() WHERE id=$3',[tokenHash(accountToken),accountToken.slice(-6),userId]);
+  await database.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+  return accountToken;
 }
