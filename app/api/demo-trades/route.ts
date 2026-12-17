@@ -119,6 +119,7 @@ export async function POST(req: NextRequest) {
   const symbol = String(body?.symbol || '').trim().toUpperCase();
   const side = String(body?.side || '').toUpperCase();
   const price = positive(body?.entryPrice);
+  const quantityInputMissing = body?.quantity == null || body.quantity === '';
   let quantity = positive(body?.quantity);
   const leverage = positive(body?.leverage);
   const stopLoss = body?.stopLoss == null || body.stopLoss === '' ? null : positive(body.stopLoss);
@@ -126,7 +127,7 @@ export async function POST(req: NextRequest) {
   const riskPercent = body?.riskPercent == null ? 1 : Number(body.riskPercent);
 
   if (!/^[A-Z0-9]{2,30}$/.test(symbol) || !['LONG', 'SHORT'].includes(side) ||
-      !price || !leverage || leverage > MAX_LEVERAGE || !stopLoss ||
+      !price || !leverage || leverage > MAX_LEVERAGE || !stopLoss || (!quantityInputMissing && !quantity) ||
       !Number.isFinite(riskPercent) || riskPercent < 0.1 || riskPercent > 2 ||
       (body?.stopLoss != null && body.stopLoss !== '' && !stopLoss) ||
       (body?.takeProfit != null && body.takeProfit !== '' && !takeProfit)) {
@@ -157,7 +158,7 @@ export async function POST(req: NextRequest) {
     const qtyByRisk = riskPerUnit > 0 ? riskBudget / riskPerUnit : 0;
     const qtyByMargin = marginPerUnit > 0 ? balance / marginPerUnit : 0;
     const qtyByNotional = MAX_NOTIONAL / price;
-    const autoSized = quantity == null;
+    const autoSized = quantityInputMissing;
     if (autoSized) quantity = Math.min(qtyByRisk, qtyByMargin, qtyByNotional);
     if (!quantity || !Number.isFinite(quantity) || quantity <= 0) {
       await client.query('ROLLBACK');
