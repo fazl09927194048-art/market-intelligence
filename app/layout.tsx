@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import DROBehavior from './components/DROBehavior';
 import LocaleDocument from './components/LocaleDocument';
+import SiteNavigation from './components/SiteNavigation';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://market-intelligence-840b.onrender.com'),
@@ -17,5 +18,5 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: '#06080c', width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="en" dir="ltr"><body><LocaleDocument /><DROBehavior />{children}<footer className="globalAppBar" aria-label="DRO downloads"><span className="globalAppBarBrand">xXx DRO Android</span><a className="globalAppBarPrimary" href="https://github.com/fazl09927194048-art/market-intelligence/releases/latest/download/app-debug.apk">دانلود نسخه اپلیکیشن</a><a className="globalAppBarLink" href="/extension">افزونه</a></footer></body></html>;
+  return <html lang="en" dir="ltr"><body><LocaleDocument /><SiteNavigation /><DROBehavior />{children}<footer className="globalAppBar" aria-label="DRO downloads"><span className="globalAppBarBrand">xXx DRO Android</span><a className="globalAppBarPrimary" href="https://github.com/fazl09927194048-art/market-intelligence/releases/latest/download/app-debug.apk">دانلود نسخه اپلیکیشن</a><a className="globalAppBarLink" href="/extension">افزونه</a></footer></body></html>;
 }
