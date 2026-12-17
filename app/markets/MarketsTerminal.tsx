@@ -1,0 +1,102 @@
+'use client';
+import React,{useCallback,useEffect,useMemo,useState} from 'react';
+import styles from './markets.module.css';
+
+type Candle={time:number;open:number;high:number;low:number;close:number;volume:number;trades?:number};
+type Asset={symbol:string;name:string;price:number;change24h:number;volume24h?:number;source?:string;quality?:string};
+const intervals=['1m','5m','15m','30m','1h','4h','1d','1w'];
+const fmt=(v:number)=>Number.isFinite(v)?new Intl.NumberFormat('en-US',{maximumFractionDigits:v>=100?2:v>=1?4:8}).format(v):'—';
+const money=(v:number)=>Number.isFinite(v)?'$'+fmt(v):'—';
+const percent=(v:number)=>Number.isFinite(v)?(v>=0?'+':'')+v.toFixed(2)+'%':'—';
+const symbols=['BTCUSDT','ETHUSDT','BNBUSDT','SOLUSDT','XRPUSDT','ADAUSDT','DOGEUSDT','TRXUSDT','LINKUSDT','AVAXUSDT','LTCUSDT','DOTUSDT','TONUSDT','SHIBUSDT'];
+
+export default function MarketsTerminal(){
+ const [market,setMarket]=useState<'SPOT'|'FUTURES'>('FUTURES');
+ const [symbol,setSymbol]=useState('BTCUSDT');
+ const [interval,setInterval]=useState('15m');
+ const [assets,setAssets]=useState<Asset[]>([]);
+ const [prices,setPrices]=useState<Record<string,number>>({});
+ const [candles,setCandles]=useState<Candle[]>([]);
+ const [loading,setLoading]=useState(true);
+ const [feed,setFeed]=useState<'CONNECTING'|'LIVE'|'REST'>('CONNECTING');
+ const [error,setError]=useState('');
+ const [search,setSearch]=useState('');
+ const [showVolume,setShowVolume]=useState(true);
+ const [showSma,setShowSma]=useState(false);
+ const [selectedTab,setSelectedTab]=useState<'ALL'|'GAINERS'|'LOSERS'>('ALL');
+ const [lastUpdate,setLastUpdate]=useState<number|null>(null);
+ const [ticker,setTicker]=useState<any>(null);
+
+ const loadMarkets=useCallback(async()=>{
+  try{
+   const [m,p]=await Promise.all([fetch('/api/market',{cache:'no-store'}),fetch('/api/price?symbols='+symbols.join(','),{cache:'no-store'})]);
+   if(m.ok){const d=await m.json();setAssets((d.markets||[]).map((x:any)=>({...x,symbol:x.symbol+'USDT'})));}
+   if(p.ok){const d=await p.json();const next:Record<string,number>={};for(const [k,v] of Object.entries(d)){if(k.endsWith('USDT')&&v&&typeof v==='object'&&'price'in(v as any))next[k]=Number((v as any).price)}setPrices(next)}
+  }catch{}
+ },[]);
+ const loadCandles=useCallback(async()=>{
+  setLoading(true);setError('');
+  try{const endpoint=market==='SPOT'?'/api/spot-klines':'/api/klines';
+   const r=await fetch(endpoint+'?symbol='+encodeURIComponent(symbol)+'&interval='+encodeURIComponent(interval)+'&limit=180',{cache:'no-store'});
+   const d=await r.json();if(!r.ok||!Array.isArray(d.candles))throw new Error(d.error||'Candle feed unavailable');
+   const rows=d.candles.map((c:any)=>({time:Number(c.time),open:Number(c.open),high:Number(c.high),low:Number(c.low),close:Number(c.close),volume:Number(c.volume),trades:Number(c.trades)})).filter((c:Candle)=>[c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite));
+   if(!rows.length)throw new Error('No valid candles');setCandles(rows);setLastUpdate(Date.now());
+  }catch(e){setError(e instanceof Error?e.message:'Market data unavailable')}finally{setLoading(false)}
+ },[market,symbol,interval]);
+ useEffect(()=>{loadMarkets();const id=window.setInterval(loadMarkets,5000);return()=>window.clearInterval(id)},[loadMarkets]);
+ useEffect(()=>{loadCandles()},[loadCandles]);
+ useEffect(()=>{
+  let dead=false,ws:WebSocket|null=null,retry:number|undefined,attempt=0;
+  const connect=()=>{if(dead)return;setFeed('CONNECTING');const stream=symbol.toLowerCase();
+   const base=market==='SPOT'?'wss://stream.binance.com:9443/ws/':'wss://fstream.binance.com/ws/';
+   try{ws=new WebSocket(base+stream+'@kline_'+interval)}catch{schedule();return}
+   ws.onopen=()=>{attempt=0;if(!dead)setFeed('LIVE')};
+   ws.onmessage=e=>{try{const p=JSON.parse(e.data),k=p.k;if(!k)return;const c:Candle={time:Number(k.t),open:Number(k.o),high:Number(k.h),low:Number(k.l),close:Number(k.c),volume:Number(k.v),trades:Number(k.n)};if(![c.time,c.open,c.high,c.low,c.close,c.volume].every(Number.isFinite))return;setCandles(prev=>{const next=prev.slice(),i=next.findIndex(x=>x.time===c.time);if(i>=0)next[i]=c;else next.push(c);return next.slice(-180)});setTicker({price:c.close,high:c.high,low:c.low,volume:c.volume});setLastUpdate(Date.now())}catch{}};
+   ws.onerror=()=>{if(!dead)setFeed('REST')};ws.onclose=()=>schedule();
+  };
+  const schedule=()=>{if(dead||retry)return;setFeed('REST');retry=window.setTimeout(()=>{retry=undefined;attempt++;connect()},Math.min(15000,1000*2**attempt))};
+  connect();return()=>{dead=true;if(retry)window.clearTimeout(retry);ws?.close()};
+ },[market,symbol,interval]);
+ const current=assets.find(x=>x.symbol===symbol)||assets.find(x=>x.symbol===symbol.replace('USDT','')) as any;
+ const livePrice=prices[symbol]||ticker?.price||current?.price;
+ const change=Number(current?.change24h||0);
+ const chart=useMemo(()=>{
+  if(!candles.length)return null;const width=1100,height=430,left=18,right=82,top=18,bottom=showVolume?92:28;
+  const max=Math.max(...candles.map(c=>c.high)),min=Math.min(...candles.map(c=>c.low)),range=Math.max(max-min,Math.abs(max)*0.00001);
+  const plotH=height-top-bottom,step=(width-left-right)/candles.length,y=(v:number)=>top+(max-v)/range*plotH;
+  const maxVol=Math.max(...candles.map(c=>c.volume),1);
+  const sma=candles.map((_,i)=>i>=19?candles.slice(i-19,i+1).reduce((a,c)=>a+c.close,0)/20:null);
+  return{width,height,left,right,top,bottom,plotH,step,y,max,min,maxVol,sma};
+ },[candles,showVolume]);
+ const filtered=useMemo(()=>assets.filter(a=>a.symbol.toLowerCase().includes(search.toLowerCase())||a.name.toLowerCase().includes(search.toLowerCase())).filter(a=>selectedTab==='ALL'||(selectedTab==='GAINERS'?a.change24h>0:a.change24h<0)).sort((a,b)=>Math.abs(b.change24h)-Math.abs(a.change24h)),[assets,search,selectedTab]);
+ const picked=assets.find(a=>a.symbol===symbol)||assets[0];
+ return <main className={styles.page}>
+  <header className={styles.top}><a className={styles.brand} href="/">DRO<span>/</span>MARKETS</a><nav><a href="/">Overview</a><a href="/dro">DRO Intelligence</a><a href="/demo-trading">Demo Trading</a><a href="/wallet">Wallet</a></nav><div className={styles.liveBadge}><i/> {feed==='LIVE'?'LIVE MARKET':'MARKET FEED'}</div></header>
+  <section className={styles.heading}><div><div className={styles.eyebrow}>DRO ADVANCED MARKET TERMINAL</div><h1>Crypto <em>Markets</em></h1><p>Live prices, exchange-grade candlesticks, Spot and USDⓈ-M Futures in one terminal.</p></div><div className={styles.source}>DATA SOURCE <b>BINANCE {market==='SPOT'?'SPOT':'USD-M FUTURES'}</b><small>{feed} · {lastUpdate?new Date(lastUpdate).toLocaleTimeString():'Waiting for tick'}</small></div></section>
+  <section className={styles.marketSwitch}><button className={market==='SPOT'?styles.active:''} onClick={()=>setMarket('SPOT')}>SPOT <small>Cash market</small></button><button className={market==='FUTURES'?styles.active:''} onClick={()=>setMarket('FUTURES')}>FUTURES <small>Perpetual contracts</small></button><span>Futures is the primary market · Spot is complementary</span></section>
+  <section className={styles.stats}>
+   <div><small>SELECTED ASSET</small><b>{symbol.replace('USDT','')} / USDT</b><span>{market} MARKET</span></div>
+   <div><small>LAST PRICE</small><b>{livePrice?money(livePrice):'—'}</b><span className={change>=0?styles.up:styles.down}>{percent(change)} 24H</span></div>
+   <div><small>24H HIGH</small><b>{picked?.high24h?money(picked.high24h):'—'}</b><span>Exchange snapshot</span></div>
+   <div><small>24H LOW</small><b>{picked?.low24h?money(picked.low24h):'—'}</b><span>Exchange snapshot</span></div>
+   <div><small>24H VOLUME</small><b>{picked?.volume24h?money(picked.volume24h):'—'}</b><span>Quote volume</span></div>
+  </section>
+  <div className={styles.layout}>
+   <section className={styles.chartPanel}>
+    <div className={styles.chartHead}><div><b>{symbol.replace('USDT','')} / USDT</b><span>{market} · {interval} · {feed}</span></div><div className={styles.chartPrice}>{livePrice?money(livePrice):'—'} <small className={change>=0?styles.up:styles.down}>{percent(change)}</small></div></div>
+    <div className={styles.toolbar}><div>{intervals.map(v=><button key={v} onClick={()=>setInterval(v)} className={interval===v?styles.activeTool:''}>{v}</button>)}</div><div><button onClick={()=>setShowSma(v=>!v)} className={showSma?styles.activeTool:''}>SMA 20</button><button onClick={()=>setShowVolume(v=>!v)} className={showVolume?styles.activeTool:''}>Volume</button><button onClick={loadCandles}>↻ Refresh</button></div></div>
+    <div className={styles.plot}>{chart?<svg viewBox={`0 0 ${chart.width} ${chart.height}`} role="img" aria-label="Live candlestick chart">
+      {[0,1,2,3,4].map(i=>{const y=chart.top+i*chart.plotH/4;return <g key={i}><line x1={chart.left} x2={chart.width-chart.right} y1={y} y2={y} className={styles.grid}/><text x={chart.width-chart.right+8} y={y+4}>{fmt(chart.max-(chart.max-chart.min)*i/4)}</text></g>})}
+      {candles.map((c,i)=>{const x=chart.left+i*chart.step+chart.step/2,up=c.close>=c.open,top=chart.y(Math.max(c.open,c.close)),bot=chart.y(Math.min(c.open,c.close)),w=Math.max(2,chart.step*.62);return <g key={c.time} className={up?styles.green:styles.red}><line x1={x} x2={x} y1={chart.y(c.high)} y2={chart.y(c.low)}/><rect x={x-w/2} y={top} width={w} height={Math.max(1,bot-top)}/></g>})}
+      {showSma?<polyline points={chart.sma.map((v,i)=>v===null?'':(chart.left+i*chart.step+chart.step/2)+','+chart.y(v)).filter(Boolean).join(' ')} className={styles.sma}/>:null}
+      {showVolume?candles.map((c,i)=>{const x=chart.left+i*chart.step+chart.step/2,h=c.volume/chart.maxVol*52;return <rect key={'v'+c.time} x={x-chart.step*.3} y={chart.height-64-h} width={Math.max(1,chart.step*.6)} height={h} className={c.close>=c.open?styles.volGreen:styles.volRed}/>}):null}
+     </svg>:<div className={styles.chartMessage}>{loading?'Loading validated OHLC candles…':error||'Chart data unavailable'}</div>}</div>
+    <div className={styles.chartFoot}><span>OHLC · {candles.length} candles · {market==='SPOT'?'Binance Spot':'Binance USD-M Futures'}</span><span>{error?'DATA DEGRADED':feed==='LIVE'?'WEBSOCKET LIVE':'REST / RECONNECTING'}</span></div>
+    <div className={styles.chartTools}><b>CHART TOOLS</b><span>Crosshair-ready candles</span><span>20-period SMA</span><span>Volume histogram</span><span>Multiple timeframes</span><span>Live candle updates</span></div>
+   </section>
+   <aside className={styles.orderPanel}><div className={styles.panelTitle}>MARKET WATCH <small>{filtered.length} ASSETS</small></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search asset…"/><div className={styles.filters}>{(['ALL','GAINERS','LOSERS'] as const).map(x=><button key={x} onClick={()=>setSelectedTab(x)} className={selectedTab===x?styles.activeTool:''}>{x}</button>)}</div><div className={styles.assetList}>{filtered.map(a=>{const s=a.symbol;const p=prices[s]||a.price;return <button key={s} onClick={()=>setSymbol(s)} className={symbol===s?styles.selectedAsset:''}><span><b>{s.replace('USDT','')}</b><small>{a.name}</small></span><span><b>{money(p)}</b><small className={a.change24h>=0?styles.up:styles.down}>{percent(a.change24h)}</small></span></button>})}</div></aside>
+  </div>
+  <section className={styles.bottomGrid}><article><small>MARKET DATA INTEGRITY</small><b>{error?'DEGRADED / CHECK SOURCE':'VALIDATED EXCHANGE FEED'}</b><p>Only exchange-returned prices and validated OHLC rows are displayed. No synthetic prices or candles are generated.</p></article><article><small>SPOT VS FUTURES</small><b>{market==='FUTURES'?'USDⓈ-M PERPETUAL':'SPOT / CASH'}</b><p>Switching market changes the candle endpoint and WebSocket venue. Trading execution is not triggered from this chart page.</p></article><article><small>DRO INTEGRATION</small><b>ANALYSIS-READY MARKET CONTEXT</b><p>This page is a market terminal. DRO signal generation and order execution remain separate safety-controlled workflows.</p></article></section>
+  <footer>© DRO ADVANCED MARKET INTELLIGENCE · REAL-TIME DATA PROVIDED BY BINANCE PUBLIC MARKET STREAMS</footer>
+ </main>
+}
