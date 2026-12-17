@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isSameOriginRequest } from '@/lib/origin-guard';
-import { disableTwoFactor, enableTwoFactor, getCurrentUser, getTwoFactorStatus, startTwoFactorSetup } from '@/lib/auth';
+import { disableTwoFactor, enableTwoFactor, getCurrentUser, getTwoFactorStatus, regenerateRecoveryCodes, startTwoFactorSetup } from '@/lib/auth';
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 
 const headers={'Cache-Control':'no-store, private'};
@@ -28,6 +28,10 @@ export async function POST(request:Request) {
     if(action==='enable') {
       const recoveryCodes=await enableTwoFactor(user.id,String(parsed.value.code||''));
       return NextResponse.json({ok:true,recoveryCodes,message:'احراز هویت دومرحله‌ای فعال شد. کدهای بازیابی را ذخیره کن؛ برای ورود دوباره باید با کد دومرحله‌ای وارد شوی.'},{headers});
+    }
+    if(action==='regenerate') {
+      const recoveryCodes=await regenerateRecoveryCodes(user.id,String(parsed.value.password||''),String(parsed.value.code||''));
+      return NextResponse.json({ok:true,recoveryCodes,message:'کدهای بازیابی قبلی باطل و ۱۰ کد تازه صادر شدند. این کدها فقط همین بار نمایش داده می‌شوند.'},{headers});
     }
     if(action==='disable') {
       await disableTwoFactor(user.id,String(parsed.value.password||''),String(parsed.value.code||''));
