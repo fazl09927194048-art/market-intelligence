@@ -21,9 +21,18 @@ async function ensureSchema() {
       amount NUMERIC(18,8) NOT NULL, balance_after NUMERIC(18,8) NOT NULL,
       reference TEXT UNIQUE, description TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
-    ALTER TABLE demo_ledger DROP CONSTRAINT IF EXISTS demo_ledger_entry_type_check;
-    ALTER TABLE demo_ledger ADD CONSTRAINT demo_ledger_entry_type_check
-      CHECK (entry_type IN ('WEEKLY_FUNDING','REALIZED_PNL','FEE','ADJUSTMENT','TRADE_OPEN','TRADE_CLOSE'));
+    DO $migration$
+    DECLARE current_def TEXT;
+    BEGIN
+      SELECT pg_get_constraintdef(oid) INTO current_def
+      FROM pg_constraint
+      WHERE conrelid='demo_ledger'::regclass AND conname='demo_ledger_entry_type_check';
+      IF current_def IS NULL OR position('TRADE_OPEN' IN current_def)=0 THEN
+        ALTER TABLE demo_ledger DROP CONSTRAINT IF EXISTS demo_ledger_entry_type_check;
+        ALTER TABLE demo_ledger ADD CONSTRAINT demo_ledger_entry_type_check
+          CHECK (entry_type IN ('WEEKLY_FUNDING','REALIZED_PNL','FEE','ADJUSTMENT','TRADE_OPEN','TRADE_CLOSE'));
+      END IF;
+    END $migration$;
     CREATE TABLE IF NOT EXISTS demo_trades (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(), user_id TEXT NOT NULL, symbol TEXT NOT NULL,
       side TEXT NOT NULL CHECK (side IN ('LONG','SHORT')),
