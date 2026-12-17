@@ -369,11 +369,12 @@ export async function disableTwoFactor(userId:string,password:string,code:string
   const client=await database.connect();
   try {
     await client.query('BEGIN');
-    const {rows}=await client.query('SELECT password_hash,totp_enabled,totp_secret_encrypted FROM users WHERE id=$1 FOR UPDATE',[userId]);
+    const {rows}=await client.query('SELECT password_hash,totp_enabled,totp_secret_encrypted,totp_last_used_step FROM users WHERE id=$1 FOR UPDATE',[userId]);
     const row=rows[0];
     if(!row||!(await verifyPassword(password,row.password_hash))) throw new Error('رمز عبور نادرست است');
-    if(!row.totp_enabled||!row.totp_secret_encrypted||!verifyTotp(decryptTotpSecret(row.totp_secret_encrypted),code))
-      throw new Error('برای غیرفعال‌سازی، کد معتبر Authenticator لازم است');
+    const disableStep=row?.totp_secret_encrypted?matchTotpStep(decryptTotpSecret(row.totp_secret_encrypted),code):null;
+    if(!row?.totp_enabled||disableStep===null||(row.totp_last_used_step!==null&&row.totp_last_used_step!==undefined&&disableStep<=Number(row.totp_last_used_step)))
+      throw new Error('برای غیرفعال‌سازی، یک کد جدید و معتبر Authenticator لازم است');
     await client.query(
       `UPDATE users SET totp_enabled=FALSE,totp_secret_encrypted=NULL,totp_last_used_step=NULL,totp_pending_secret_encrypted=NULL,totp_pending_expires_at=NULL,updated_at=NOW() WHERE id=$1`,[userId]
     );
