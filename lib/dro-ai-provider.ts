@@ -163,5 +163,5 @@ export async function saveDroAiProviderConfig(userId: string, input: any) {
       temperature=EXCLUDED.temperature,max_tokens=EXCLUDED.max_tokens,
       chat_enabled=EXCLUDED.chat_enabled,vision_enabled=EXCLUDED.vision_enabled,updated_at=NOW()
   `, [userId, encrypted, baseUrl, chatModel, visionModel, temperature, maxTokens, chatEnabled, visionEnabled]);
-  return publicDroAiConfig({ apiKey, baseUrl, chatModel, visionModel, temperature, maxTokens, chatEnabled, visionEnabled, source: apiKey ? 'user' : 'none' });
+  return publicDroAiConfig(await getDroAiProviderConfig(userId));
 }
