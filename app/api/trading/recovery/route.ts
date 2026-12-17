@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
           blockers: Array.isArray(protection?.blockers) ? protection.blockers : []
         },
         findings,
-        safeToResumeAutomation: findings.length === 0 && protection?.complete === true,
+        recoveryClear: findings.length === 0 && protection?.complete === true,
         actionsTaken: []
       };
     });
