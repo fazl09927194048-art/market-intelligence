@@ -11,7 +11,7 @@ export async function POST(request: Request) {
     const parsed=await readBoundedJsonBody<Record<string,unknown>>(request,16_384);
     if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
     const body=parsed.value;
-    const identifier = String(body.identifier || '');
+    const identifier = String(body.identifier || '').trim();
     const password = String(body.password || '');
     const result = await loginUser(identifier, password, {
       ip: request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || undefined,
