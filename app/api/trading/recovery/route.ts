@@ -26,12 +26,19 @@ export async function POST(req: NextRequest) {
     const result = await withExchangeReconciliationLock(userId, exchangeId, async () => {
       await ensureExchangeSchema();
       const exchange = await getExchange(userId, exchangeId);
-      const [positionResponse, openOrders, protection] = await Promise.all([
-        exchangeManager.positions(exchange.record.name, exchange.credentials),
-        exchangeManager.openOrders(exchange.record.name, exchange.credentials),
-        exchangeManager.protectionOrders(exchange.record.name, exchange.credentials),
-      ]);
+      const positionResponse = await exchangeManager.positions(exchange.record.name, exchange.credentials);
       const remotePositions = normalizeRecoveryPositions(positionResponse);
+      const [openOrders, protectionSnapshots] = await Promise.all([
+        exchangeManager.openOrders(exchange.record.name, exchange.credentials),
+        Promise.all([...new Set(remotePositions.map(position => position.symbol))].map(symbol =>
+          exchangeManager.protectionOrders(exchange.record.name, exchange.credentials, symbol)
+        )),
+      ]);
+      const protection = {
+        complete: protectionSnapshots.every(snapshot => snapshot?.complete === true),
+        orders: protectionSnapshots.flatMap(snapshot => Array.isArray(snapshot?.orders) ? snapshot.orders : []),
+        blockers: protectionSnapshots.flatMap(snapshot => Array.isArray(snapshot?.blockers) ? snapshot.blockers : []),
+      };
       const local = await db().query(
         "SELECT id,symbol,side,state,filled_quantity,original_quantity,remaining_quantity,exchange_order_id FROM trades WHERE user_id=$1 AND exchange_id=$2 AND parent_trade_id IS NULL ORDER BY created_at DESC LIMIT 200",
         [userId, exchangeId]
