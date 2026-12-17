@@ -40,7 +40,7 @@ export function buildRecoveryFindings(input: {
   );
   const key = (symbol: string, side: string) => symbol.toUpperCase() + ':' + side.toUpperCase();
   const remoteKeys = new Set(input.remotePositions.map(p => key(p.symbol, p.side)));
-  const localKeys = new Set(localOpen.map(t => key(String(t.symbol), String(t.side).toUpperCase() === 'BUY' ? 'LONG' : 'SHORT')));
+  const localKeys = new Set(localOpen.map(t => { const side = String(t.side).toUpperCase(); return key(String(t.symbol), side === 'BUY' || side === 'LONG' ? 'LONG' : 'SHORT'); }));
 
   for (const remote of input.remotePositions) {
     if (!localKeys.has(key(remote.symbol, remote.side))) {
