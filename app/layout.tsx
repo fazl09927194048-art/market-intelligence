@@ -24,7 +24,8 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const requestHeaders = await headers();
   const pathname = requestHeaders.get('x-dro-pathname') || '/';
   if (!pathname.startsWith('/auth')) {
-    const cookieHeader = (await cookies()).toString();
+    const jar = await cookies();
+    const cookieHeader = jar.getAll().map(cookie => `${cookie.name}=${cookie.value}`).join('; ');
     let user = null;
     try {
       user = await getCurrentUser(cookieHeader);
