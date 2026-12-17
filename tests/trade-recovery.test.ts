@@ -121,3 +121,16 @@ test('does not trust a protective order when native status or closing direction 
   });
   assert.equal(findings[0]?.code, 'POSITION_UNPROTECTED');
 });
+
+
+test('accepts a correctly directed hedge-mode stop for its matching position side', () => {
+  const findings = buildRecoveryFindings({
+    remotePositions: [remote],
+    localTrades: [trade],
+    protection: { complete: true, orders: [{
+      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', positionSide: 'LONG',
+      status: 'NEW', quantity: '0.5', reduceOnly: false,
+    }] },
+  });
+  assert.deepEqual(findings, []);
+});
