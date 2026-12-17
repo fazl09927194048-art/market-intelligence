@@ -35,6 +35,8 @@ Users can rotate recovery codes from Settings → Security by confirming the cur
 
 Login throttling uses separate keyed database buckets for the normalized account identifier (10 failures per 15-minute window) and source IP (30 failures per 15-minute window). A successful login clears the account bucket but deliberately retains the IP bucket so a successful login to one account cannot erase attack history against other accounts.
 
+The account security page also records sign-ins whose browser User-Agent has not previously appeared in that account's session history. IP-only changes are not classified as new devices because mobile networks frequently rotate addresses. These events are displayed in the authenticated security page; this implementation records an in-app event and does not send email/SMS/push notifications. Browser User-Agent strings are client-provided metadata and are a heuristic, not cryptographic device identity.
+
 ## Key management and incident response
 
 Back up `AUTH_ENCRYPTION_KEY` in the hosting provider's secret manager and a separate approved secrets vault. Losing or changing this key without re-encrypting stored TOTP secrets makes authenticator verification impossible for enrolled accounts. Key rotation must be a controlled migration: decrypt each secret with the old key, re-encrypt with the new key, verify the migration, then replace the environment variable. Do not rotate `AUTH_SECRET` casually; it also invalidates existing session signatures and recovery-code hashes.
