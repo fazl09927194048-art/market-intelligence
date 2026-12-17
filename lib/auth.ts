@@ -29,13 +29,14 @@ async function ensureAuthSchema(database: Pool) {
       email TEXT NOT NULL,
       phone TEXT,
       password_hash TEXT NOT NULL,
+      account_token_hash TEXT,
       email_verified BOOLEAN NOT NULL DEFAULT FALSE,
       phone_verified BOOLEAN NOT NULL DEFAULT FALSE,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       last_login_at TIMESTAMPTZ
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx ON users (LOWER(email));
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS account_token_hash TEXT;\n    CREATE UNIQUE INDEX IF NOT EXISTS users_account_token_hash_uidx ON users (account_token_hash) WHERE account_token_hash IS NOT NULL;\n    CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx ON users (LOWER(email));
     ALTER TABLE users ALTER COLUMN phone DROP NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS users_phone_uidx ON users (phone);
     CREATE TABLE IF NOT EXISTS auth_sessions (
@@ -106,6 +107,16 @@ function tokenHash(token: string) {
   return createHash('sha256').update(token).digest('hex');
 }
 
+function accountTokenHash(token: string) {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret) throw new Error('AUTH_SECRET is not configured');
+  return createHmac('sha256', secret).update('dro-account-token:' + token).digest('hex');
+}
+
+function newAccountToken() {
+  return Array.from({ length: 250 }, () => String(randomInt(0, 10))).join('');
+}
+
 function cookieSignature(token: string) {
   const secret = process.env.AUTH_SECRET;
   if (!secret) throw new Error('AUTH_SECRET is not configured');
@@ -165,14 +176,15 @@ export async function registerUser(input: {name:string; email:string; phone?:str
   if (input.password.length < 8 || input.password.length > 128) throw new Error('رمز عبور باید حداقل ۸ کاراکتر باشد');
 
   const passwordHash = await hashPassword(input.password);
+  const accountToken = newAccountToken();
   try {
     const { rows } = await database.query(
-      `INSERT INTO users(name,email,phone,password_hash)
-       VALUES($1,$2,$3,$4)
+      `INSERT INTO users(name,email,phone,password_hash,account_token_hash)
+       VALUES($1,$2,$3,$4,$5)
        RETURNING id,name,email,phone,email_verified,phone_verified,created_at,last_login_at`,
-      [name,email,normalizedPhone,passwordHash]
+      [name,email,normalizedPhone,passwordHash,accountTokenHash(accountToken)]
     );
-    return userFromRow(rows[0]);
+    return { user: await userFromRow(rows[0]), accountToken };
   } catch (e: any) {
     if (e?.code === '23505') throw new Error('این ایمیل یا شماره تلفن قبلاً ثبت شده است');
     throw e;
@@ -184,11 +196,18 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
   if (typeof password !== 'string' || password.length < 1 || password.length > 128) throw new Error('اطلاعات ورود نادرست است');
-  const normalized = identifier.includes('@') ? normalizeEmail(identifier) : normalizePhone(identifier);
-  const { rows } = await database.query(
-    `SELECT id,name,email,phone,password_hash,email_verified,phone_verified,created_at,last_login_at
-     FROM users WHERE LOWER(email)=LOWER($1) OR (phone IS NOT NULL AND phone=$1) LIMIT 1`, [normalized]
-  );
+  const trimmedIdentifier = identifier.trim();
+  const isAccountToken = /^\\d{250}$/.test(trimmedIdentifier);
+  const normalized = trimmedIdentifier.includes('@') ? normalizeEmail(trimmedIdentifier) : normalizePhone(trimmedIdentifier);
+  const { rows } = isAccountToken
+    ? await database.query(
+        `SELECT id,name,email,phone,password_hash,email_verified,phone_verified,created_at,last_login_at
+         FROM users WHERE account_token_hash=$1 LIMIT 1`, [accountTokenHash(trimmedIdentifier)]
+      )
+    : await database.query(
+        `SELECT id,name,email,phone,password_hash,email_verified,phone_verified,created_at,last_login_at
+         FROM users WHERE LOWER(email)=LOWER($1) OR (phone IS NOT NULL AND phone=$1) LIMIT 1`, [normalized]
+      );
   const row = rows[0];
   if (!row || !(await verifyPassword(password, row.password_hash))) throw new Error('اطلاعات ورود نادرست است');
 
