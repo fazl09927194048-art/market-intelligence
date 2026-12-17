@@ -119,14 +119,14 @@ export async function POST(req: NextRequest) {
   const symbol = String(body?.symbol || '').trim().toUpperCase();
   const side = String(body?.side || '').toUpperCase();
   const price = positive(body?.entryPrice);
-  const quantity = positive(body?.quantity);
+  let quantity = positive(body?.quantity);
   const leverage = positive(body?.leverage);
   const stopLoss = body?.stopLoss == null || body.stopLoss === '' ? null : positive(body.stopLoss);
   const takeProfit = body?.takeProfit == null || body.takeProfit === '' ? null : positive(body.takeProfit);
   const riskPercent = body?.riskPercent == null ? 1 : Number(body.riskPercent);
 
   if (!/^[A-Z0-9]{2,30}$/.test(symbol) || !['LONG', 'SHORT'].includes(side) ||
-      !price || !quantity || !leverage || leverage > MAX_LEVERAGE || !stopLoss ||
+      !price || !leverage || leverage > MAX_LEVERAGE || !stopLoss ||
       !Number.isFinite(riskPercent) || riskPercent < 0.1 || riskPercent > 2 ||
       (body?.stopLoss != null && body.stopLoss !== '' && !stopLoss) ||
       (body?.takeProfit != null && body.takeProfit !== '' && !takeProfit)) {
@@ -135,14 +135,6 @@ export async function POST(req: NextRequest) {
   if (side === 'LONG' && ((stopLoss && stopLoss >= price) || (takeProfit && takeProfit <= price)) ||
       side === 'SHORT' && ((stopLoss && stopLoss <= price) || (takeProfit && takeProfit >= price))) {
     return NextResponse.json({ ok: false, error: 'جایگاه حدضرر یا حدسود با جهت معامله سازگار نیست.' }, { status: 400 });
-  }
-
-  const notional = price * quantity;
-  const margin = notional / leverage;
-  const entryFee = notional * ENTRY_FEE_RATE;
-  if (!Number.isFinite(notional) || notional <= 0 || notional > MAX_NOTIONAL ||
-      !Number.isFinite(margin + entryFee)) {
-    return NextResponse.json({ ok: false, error: 'ارزش اسمی معامله باید حداکثر ۱۰٬۰۰۰ دلار باشد.' }, { status: 400 });
   }
 
   const pool = db();
@@ -160,6 +152,24 @@ export async function POST(req: NextRequest) {
     const accountResult = await client.query('SELECT balance FROM demo_accounts WHERE user_id=$1 FOR UPDATE', [userId]);
     const balance = Number(accountResult.rows[0]?.balance || 0);
     const riskBudget = balance * riskPercent / 100;
+    const riskPerUnit = Math.abs(price - stopLoss!) + (price * ENTRY_FEE_RATE) + (stopLoss! * ENTRY_FEE_RATE);
+    const marginPerUnit = price / leverage + price * ENTRY_FEE_RATE;
+    const qtyByRisk = riskPerUnit > 0 ? riskBudget / riskPerUnit : 0;
+    const qtyByMargin = marginPerUnit > 0 ? balance / marginPerUnit : 0;
+    const qtyByNotional = MAX_NOTIONAL / price;
+    const autoSized = quantity == null;
+    if (autoSized) quantity = Math.min(qtyByRisk, qtyByMargin, qtyByNotional);
+    if (!quantity || !Number.isFinite(quantity) || quantity <= 0) {
+      await client.query('ROLLBACK');
+      return NextResponse.json({ ok: false, error: 'با موجودی و سقف ریسک فعلی، حجم ورود معتبری قابل محاسبه نیست.' }, { status: 409 });
+    }
+    const notional = price * quantity;
+    const margin = notional / leverage;
+    const entryFee = notional * ENTRY_FEE_RATE;
+    if (!Number.isFinite(notional) || notional <= 0 || notional > MAX_NOTIONAL + 1e-8) {
+      await client.query('ROLLBACK');
+      return NextResponse.json({ ok: false, error: 'ارزش اسمی معامله باید حداکثر ۱۰٬۰۰۰ دلار باشد.' }, { status: 400 });
+    }
     const grossStopRisk = Math.abs(price - stopLoss!) * quantity;
     const estimatedExitFee = stopLoss! * quantity * ENTRY_FEE_RATE;
     const totalStopRisk = grossStopRisk + entryFee + estimatedExitFee;
@@ -184,7 +194,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ok: true, trade: { id: inserted.rows[0].id, symbol, side, state: 'OPEN', entryPrice: price,
         quantity, leverage, notional, margin, entryFee, stopLoss, takeProfit,
-        risk: totalStopRisk, riskBudget, riskPercent, estimatedExitFee,
+        risk: totalStopRisk, riskBudget, riskPercent, estimatedExitFee, autoSized,
+        sizing: { qtyByRisk, qtyByMargin, qtyByNotional, selectedQuantity: quantity, riskPerUnit, marginPerUnit },
         priceSource: 'MANUAL', openedAt: new Date(inserted.rows[0].opened_at).toISOString() },
       wallet: { availableBalance: Number(updated.rows[0].balance) },
       notice: 'قیمت ورود دستی است و قیمت زنده بازار محسوب نمی‌شود.'
