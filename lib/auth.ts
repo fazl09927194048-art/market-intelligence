@@ -420,8 +420,6 @@ export async function disableTwoFactor(userId:string,password:string,code:string
     await client.query('DELETE FROM auth_recovery_codes WHERE user_id=$1',[userId]);
     await client.query('DELETE FROM auth_login_challenges WHERE user_id=$1',[userId]);
     await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
-    // A pending second-factor challenge was authorized by the old password.
-    await client.query('DELETE FROM auth_login_challenges WHERE user_id=$1',[userId]);
     await client.query('COMMIT');
   } catch(error) {
     await client.query('ROLLBACK').catch(()=>undefined);
@@ -596,6 +594,8 @@ export async function changeUserPassword(userId:string,currentPassword:string,ne
     if(!rows[0]||!(await verifyPassword(currentPassword,rows[0].password_hash))) throw new Error('رمز فعلی نادرست است');
     await client.query('UPDATE users SET password_hash=$1,updated_at=NOW() WHERE id=$2',[hash,userId]);
     await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+    // Pending challenges were issued using the old password; revoke them atomically.
+    await client.query('DELETE FROM auth_login_challenges WHERE user_id=$1',[userId]);
     await client.query('COMMIT');
   } catch(error) {
     await client.query('ROLLBACK').catch(()=>undefined);
