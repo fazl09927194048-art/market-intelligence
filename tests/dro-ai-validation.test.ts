@@ -8,7 +8,7 @@ test('accepts a clean HTTPS provider base URL', () => {
 
 test('rejects insecure, credential-bearing, local, IP and unusual-port provider URLs', () => {
   for (const value of ['http://api.example.com/v1', 'https://user:pass@example.com/v1', 'https://localhost/v1', 'https://127.0.0.1/v1', 'https://10.0.0.2/v1', 'https://api.example.com:8443/v1', 'https://metadata.google.internal/v1']) {
-    assert.throws(() => validateProviderBaseUrl(value), undefined, value);
+    assert.throws(() => validateProviderBaseUrl(value), /must be a clean HTTPS URL|Private, local, IP-literal/);
   }
 });
 
