@@ -26,14 +26,38 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const updateLanguage = (value: boolean) => {
+    setFa(value);
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('fli_settings') || '{}');
+      window.localStorage.setItem('fli_settings', JSON.stringify({ ...saved, language: value ? 'FA' : 'EN' }));
+    } catch {}
+  };
+
+  const updateSymbol = (value: string) => {
+    setSymbol(value);
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('fli_settings') || '{}');
+      window.localStorage.setItem('fli_settings', JSON.stringify({ ...saved, symbol: value }));
+    } catch {}
+  };
+
+  const updateInterval = (value: string) => {
+    setIntervalValue(value);
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('fli_settings') || '{}');
+      window.localStorage.setItem('fli_settings', JSON.stringify({ ...saved, interval: value }));
+    } catch {}
+  };
+
   return (
     <SettingsPanel
       fa={fa}
-      setFa={setFa}
+      setFa={updateLanguage}
       symbol={symbol}
-      setSymbol={setSymbol}
+      setSymbol={updateSymbol}
       interval={interval}
-      setIntervalValue={setIntervalValue}
+      setIntervalValue={updateInterval}
       installEvent={null}
       install={async () => undefined}
       refresh={() => undefined}
