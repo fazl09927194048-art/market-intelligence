@@ -10,7 +10,7 @@ const label:React.CSSProperties={fontSize:11,color:'#a9b9b1'};
 export default function DemoTradingPage(){
  const [trades,setTrades]=useState<Trade[]>([]),[account,setAccount]=useState<Account|null>(null),[prices,setPrices]=useState<Record<string,number>>({}),[priceTime,setPriceTime]=useState('');
  const [symbol,setSymbol]=useState('BTCUSDT'),[side,setSide]=useState<'LONG'|'SHORT'>('LONG');
- const [entryPrice,setEntryPrice]=useState(''),[quantity,setQuantity]=useState(''),[leverage,setLeverage]=useState('3');
+ const [entryPrice,setEntryPrice]=useState(''),[quantity,setQuantity]=useState(''),[leverage,setLeverage]=useState('3'),[riskPercent,setRiskPercent]=useState('1');
  const [stopLoss,setStopLoss]=useState(''),[takeProfit,setTakeProfit]=useState('');
  const [exitPrices,setExitPrices]=useState<Record<string,string>>({}),[closeQuantities,setCloseQuantities]=useState<Record<string,string>>({});
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[error,setError]=useState(''),[message,setMessage]=useState('');
@@ -57,17 +57,21 @@ export default function DemoTradingPage(){
   return()=>{active=false;window.clearInterval(timer)};
  },[refreshMarket,load]);
  const preview=useMemo(()=>{
-  const p=Number(entryPrice),q=Number(quantity),lev=Number(leverage);
-  if(!(p>0&&q>0&&lev>0))return null;
-  const notional=p*q,margin=notional/lev,fee=notional*.0005;
-  return {notional,margin,fee,required:margin+fee};
- },[entryPrice,quantity,leverage]);
+  const p=Number(entryPrice),requested=Number(quantity),lev=Number(leverage),sl=Number(stopLoss);
+  if(!(p>0&&lev>0))return null;
+  const riskBudget=(account?.balance||0)*Number(riskPercent)/100;
+  const riskPerUnit=sl>0?Math.abs(p-sl)+p*.0005+sl*.0005:0;
+  const q=requested>0?requested:(riskPerUnit>0&&account?.balance?Math.min(riskBudget/riskPerUnit,account.balance/(p/lev+p*.0005),10000/p):0);
+  if(!(q>0))return null;
+  const notional=p*q,margin=notional/lev,fee=notional*.0005,risk=sl>0?Math.abs(p-sl)*q+fee+sl*q*.0005:null;
+  return {quantity:q,autoSized:!(requested>0),notional,margin,fee,required:margin+fee,risk};
+ },[entryPrice,quantity,leverage,stopLoss,riskPercent,account]);
  async function openTrade(e:React.FormEvent){
   e.preventDefault();setBusy('open');setError('');setMessage('');
   try{
-   const r=await fetch('/api/demo-trades',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,side,entryPrice:Number(entryPrice),quantity:Number(quantity),leverage:Number(leverage),stopLoss:stopLoss||null,takeProfit:takeProfit||null})});
+   const r=await fetch('/api/demo-trades',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({symbol,side,entryPrice:Number(entryPrice),quantity:quantity.trim()?Number(quantity):null,leverage:Number(leverage),riskPercent:Number(riskPercent),stopLoss:stopLoss||null,takeProfit:takeProfit||null})});
    const j=await r.json();if(!r.ok||!j.ok)throw new Error(j.error||'بازکردن معامله ناموفق بود');
-   setMessage('معامله دمو ثبت شد. قیمت ورود دستی است.');
+   setMessage(`معامله دمو ثبت شد. حجم نهایی: ${j.trade?.quantity ?? '—'} ${j.trade?.autoSized?'(محاسبه خودکار DRO)':'(حجم دستی)'}. قیمت ورود دستی است.`);
    setEntryPrice('');setQuantity('');setStopLoss('');setTakeProfit('');await load();
   }catch(e){setError(e instanceof Error?e.message:'خطا در بازکردن معامله')}
   finally{setBusy('')}
@@ -104,12 +108,13 @@ export default function DemoTradingPage(){
      <label style={label}>نماد<input value={symbol} onChange={e=>setSymbol(e.target.value.toUpperCase())} style={field} required maxLength={30}/></label>
      <label style={label}>جهت<select value={side} onChange={e=>setSide(e.target.value as 'LONG'|'SHORT')} style={field}><option value="LONG">LONG · خرید</option><option value="SHORT">SHORT · فروش</option></select></label>
      <label style={label}>قیمت ورود (USD)<input type="number" min="0" step="any" value={entryPrice} onChange={e=>setEntryPrice(e.target.value)} style={field} required/></label>
-     <label style={label}>حجم (واحد دارایی)<input type="number" min="0" step="any" value={quantity} onChange={e=>setQuantity(e.target.value)} style={field} required/></label>
+     <label style={label}>حجم (خالی = محاسبه خودکار)<input type="number" min="0" step="any" value={quantity} onChange={e=>setQuantity(e.target.value)} style={field} placeholder="خالی بگذار تا DRO محاسبه کند"/></label>
+     <label style={label}>ریسک مجاز حساب (%)<input type="number" min="0.1" max="2" step="0.1" value={riskPercent} onChange={e=>setRiskPercent(e.target.value)} style={field} required/></label>
      <label style={label}>اهرم (حداکثر ۲۰×)<select value={leverage} onChange={e=>setLeverage(e.target.value)} style={field}>{[1,2,3,5,10,15,20].map(v=><option key={v} value={v}>{v}×</option>)}</select></label>
-     <label style={label}>حدضرر اختیاری<input type="number" min="0" step="any" value={stopLoss} onChange={e=>setStopLoss(e.target.value)} style={field} placeholder="قیمت"/></label>
+     <label style={label}>حدضرر الزامی<input type="number" min="0" step="any" value={stopLoss} onChange={e=>setStopLoss(e.target.value)} style={field} placeholder="قیمت" required/></label>
      <label style={label}>حدسود اختیاری<input type="number" min="0" step="any" value={takeProfit} onChange={e=>setTakeProfit(e.target.value)} style={field} placeholder="قیمت"/></label>
     </div>
-    {preview&&<div style={{display:'flex',gap:18,flexWrap:'wrap',padding:13,marginTop:14,borderRadius:10,background:'#0a1411',fontSize:12}}><span>ارزش معامله: <b dir="ltr">{usd(preview.notional)}</b></span><span>مارجین: <b dir="ltr">{usd(preview.margin)}</b></span><span>کارمزد ورود: <b dir="ltr">{usd(preview.fee)}</b></span><span>نیاز موجودی: <b dir="ltr">{usd(preview.required)}</b></span></div>}
+    {preview&&<div style={{display:'flex',gap:18,flexWrap:'wrap',padding:13,marginTop:14,borderRadius:10,background:'#0a1411',fontSize:12}}><span>حجم محاسبه‌شده: <b dir="ltr">{preview.quantity}</b> {preview.autoSized?'· خودکار':''}</span><span>ارزش معامله: <b dir="ltr">{usd(preview.notional)}</b></span><span>مارجین: <b dir="ltr">{usd(preview.margin)}</b></span><span>کارمزد ورود: <b dir="ltr">{usd(preview.fee)}</b></span><span>نیاز موجودی: <b dir="ltr">{usd(preview.required)}</b></span><span>زیان تا حدضرر + کارمزد: <b dir="ltr">{preview.risk===null?'—':usd(preview.risk)}</b></span><span>سقف ریسک: <b>{riskPercent}% موجودی آزاد</b></span></div>}
     <div style={{display:'flex',gap:10,alignItems:'center',flexWrap:'wrap',marginTop:15}}><button type="submit" disabled={busy==='open'} style={{...button,background:'#1c4934',padding:'12px 18px'}}>{busy==='open'?'در حال ثبت…':side==='LONG'?'بازکردن LONG':'بازکردن SHORT'}</button><span style={{fontSize:10,color:'#81958b'}}>فقط حساب دمو · بدون ارسال سفارش به صرافی</span></div>
    </form>
   </section>
