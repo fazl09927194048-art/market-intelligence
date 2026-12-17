@@ -84,7 +84,7 @@ export default function DemoTradingPage(){
   }catch(e){setError(e instanceof Error?e.message:'خطا در بستن معامله')}
   finally{setBusy('')}
  }
- return <main dir="rtl" style={{minHeight:'100vh',background:'radial-gradient(ellipse at 80% 0%,#18372b 0,#0a1214 42%,#080d10 100%)',color:'#eaf3ef',fontFamily:'Tahoma,Arial,sans-serif',padding:'24px clamp(14px,4vw,48px) 60px'}}>
+ return <main className="droDemoTradingPage" dir="rtl" style={{minHeight:'100vh',background:'radial-gradient(ellipse at 80% 0%,#18372b 0,#0a1214 42%,#080d10 100%)',color:'#eaf3ef',fontFamily:'Tahoma,Arial,sans-serif',padding:'24px clamp(14px,4vw,48px) 60px'}}>
  <style jsx global>{'body{margin:0;background:#080d10}*{box-sizing:border-box}input,select,button{font-family:inherit}'}</style>
  <div style={{maxWidth:1120,margin:'0 auto'}}>
   <header style={{display:'flex',justifyContent:'space-between',gap:12,alignItems:'center',flexWrap:'wrap',marginBottom:22}}>
