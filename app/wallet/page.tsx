@@ -39,7 +39,7 @@ export default function WalletPage(){
  <div style={{maxWidth:1120,margin:'0 auto'}}>
   <header style={{display:'flex',justifyContent:'space-between',alignItems:'center',gap:14,flexWrap:'wrap',marginBottom:24}}>
    <div><a href="/" style={{color:'#a7c7b5',fontSize:12,textDecoration:'none'}}>← داشبورد DRO</a><h1 style={{fontSize:'clamp(28px,5vw,40px)',margin:'12px 0 5px'}}>کیف پول DRO</h1><p style={{margin:0,color:'#91a59b',fontSize:13}}>مرکز دارایی‌ها، موجودی دمو، حساب‌های صرافی و گردش حساب</p></div>
-   <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><a href="/demo-account" style={btn}>حساب دمو</a><a href="/settings" style={btn}>تنظیمات</a><button onClick={()=>void load()} disabled={loading} style={{...btn,cursor:'pointer'}}>{loading?'در حال بروزرسانی…':'↻ بروزرسانی'}</button></div>
+   <div style={{display:'flex',gap:8,flexWrap:'wrap'}}><a href="/trading-history" style={btn}>عملکرد معاملات</a><a href="/demo-account" style={btn}>حساب دمو</a><a href="/settings" style={btn}>تنظیمات</a><button onClick={()=>void load()} disabled={loading} style={{...btn,cursor:'pointer'}}>{loading?'در حال بروزرسانی…':'↻ بروزرسانی'}</button></div>
   </header>
   {error&&<div role="alert" style={{...panel,borderColor:'#704141',color:'#ffc0c0',marginBottom:16}}>{error}</div>}
   <section style={{...panel,background:'linear-gradient(125deg,#18372a,#13221f 70%)',borderColor:'#345b47',marginBottom:16}}>
