@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createTotpSecret, decryptTotpSecret, encryptTotpSecret, verifyTotp, createRecoveryCodes, hashRecoveryCode } from '../lib/totp';
+import { createTotpSecret, decryptTotpSecret, encryptTotpSecret, verifyTotp, createRecoveryCodes, hashRecoveryCode, matchTotpStep } from '../lib/totp';
 
 test('verifies RFC 6238 SHA-1 test vector at the 59 second timestamp', () => {
   const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
   assert.equal(verifyTotp(secret, '287082', 59_000), true);
+  assert.equal(matchTotpStep(secret, '287082', 59_000), 1);
   assert.equal(verifyTotp(secret, '287083', 59_000), false);
   assert.equal(verifyTotp(secret, '12x082', 59_000), false);
 });
