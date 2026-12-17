@@ -168,7 +168,7 @@ export async function registerUser(input: {name:string; password:string}) {
   const database = db();
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
-  const name = input.name.trim().replace(/\\s+/g, ' ');
+  const name = input.name.trim().replace(/\s+/g, ' ');
   if (name.length < 2 || name.length > 80) throw new Error('نام باید بین ۲ تا ۸۰ کاراکتر باشد');
   if (typeof input.password !== 'string' || input.password.length < 10 || input.password.length > 128) {
     throw new Error('رمز عبور باید حداقل ۱۰ و حداکثر ۱۲۸ کاراکتر باشد');
@@ -190,7 +190,7 @@ export async function loginUser(identifier: string, password: string, meta?: {ip
   if (!database) throw new Error('Database is not configured');
   await ensureAuthSchema(database);
   if (typeof password !== 'string' || password.length < 1 || password.length > 128) throw new Error('اطلاعات ورود نادرست است');
-  const isAccountToken = /^\\d{250}$/.test(identifier);
+  const isAccountToken = /^\d{250}$/.test(identifier);
   const normalized = isAccountToken ? tokenHash(identifier) : (identifier.includes('@') ? normalizeEmail(identifier) : normalizePhone(identifier));
   const { rows } = await database.query(
     `SELECT id,name,email,phone,account_token_hint,password_hash,email_verified,phone_verified,created_at,last_login_at
