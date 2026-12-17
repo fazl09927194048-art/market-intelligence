@@ -6,7 +6,7 @@ type Candle={time:number;open:number;high:number;low:number;close:number;volume:
 type Asset={symbol:string;name:string;price:number;change24h:number;volume24h?:number;high24h?:number;low24h?:number;source?:string;quality?:string};
 type BookLevel={price:number;quantity:number;value:number};
 type OrderBook={marketType?:'SPOT'|'FUTURES';symbol:string;bids:BookLevel[];asks:BookLevel[];buyValue:number;sellValue:number;buyPct:number;sellPct:number;imbalance:number;latencyMs:number;fetchedAt:string;dataValid:boolean};
-type FuturesMetrics={exchange:string;symbol:string;fundingRate:number;nextFundingTime:number|null;markPrice:number;indexPrice:number|null;openInterest:number;dataValid:boolean;fetchedAt:string};
+type FuturesMetrics={exchange:string;symbol:string;fundingRate:number;nextFundingTime:number|null;markPrice:number;indexPrice:number|null;openInterest:number;longAccountRatio?:number|null;shortAccountRatio?:number|null;longShortRatio?:number|null;longShortUpdatedAt?:number|null;dataValid:boolean;fetchedAt:string};
 const intervals=['1m','5m','15m','30m','1h','4h','1d','1w'];
 const fmt=(v:number)=>Number.isFinite(v)?new Intl.NumberFormat('en-US',{maximumFractionDigits:v>=100?2:v>=1?4:8}).format(v):'—';
 const money=(v:number)=>Number.isFinite(v)?'$'+fmt(v):'—';
@@ -184,6 +184,7 @@ export default function MarketsTerminal(){
     <div><small>FUNDING RATE</small><b className={metrics.fundingRate>=0?styles.up:styles.down}>{(metrics.fundingRate*100).toFixed(4)}%</b><span>Current funding</span></div>
     <div><small>NEXT FUNDING</small><b>{metrics.nextFundingTime?new Date(metrics.nextFundingTime).toLocaleTimeString():'—'}</b><span>{metrics.nextFundingTime?new Date(metrics.nextFundingTime).toLocaleDateString():'Not supplied'}</span></div>
     <div><small>OPEN INTEREST</small><b>{fmt(metrics.openInterest)}</b><span>Base / contract units</span></div>
+    {metrics.exchange==='BYBIT'?<div><small>LONG / SHORT ACCOUNTS</small><b>{metrics.longAccountRatio!==null&&metrics.longAccountRatio!==undefined&&metrics.shortAccountRatio!==null&&metrics.shortAccountRatio!==undefined?(metrics.longAccountRatio*100).toFixed(1)+'% / '+(metrics.shortAccountRatio*100).toFixed(1)+'%':'—'}</b><span>{metrics.longShortRatio!==null&&metrics.longShortRatio!==undefined?'L/S ratio '+metrics.longShortRatio.toFixed(3)+' · '+(metrics.longShortUpdatedAt?new Date(metrics.longShortUpdatedAt).toLocaleTimeString():''):'Bybit 5-minute account ratio unavailable'}</span></div>:null}
    </div>:<div className={styles.bookEmpty}>{market==='SPOT'?'Switch to Futures to view mark price, funding and open interest.':metricsError||'Loading validated Futures metrics…'}</div>}
    {metrics?.dataValid?<div className={styles.bookFoot}>{metrics.exchange} · {metrics.symbol} · updated {new Date(metrics.fetchedAt).toLocaleTimeString()}</div>:null}
   </section>
