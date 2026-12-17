@@ -80,17 +80,7 @@ export async function getSessionUserId() {
     return user.id;
   }
 
-  let anonymousId = jar.get(ANONYMOUS_COOKIE)?.value || '';
-  if (!UUID_PATTERN.test(anonymousId)) {
-    // Preserve pre-auth anonymous exchange data only when the old cookie is a plain UUID.
-    anonymousId = UUID_PATTERN.test(legacyCookieValue) ? legacyCookieValue : crypto.randomUUID();
-    jar.set(ANONYMOUS_COOKIE, anonymousId, {
-      httpOnly: true,
-      sameSite: 'lax',
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 365 * 24 * 60 * 60,
-      path: '/',
-    });
-  }
-  return anonymousId;
+  // Private exchange, order, trade and risk data must never be attached to an
+  // anonymous browser identity. Authenticated requests use the stable users.id UUID.
+  throw new Error('AUTH_REQUIRED');
 }
