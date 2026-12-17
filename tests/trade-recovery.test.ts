@@ -29,7 +29,7 @@ test('does not accept a stop-loss with insufficient quantity coverage', () => {
   const findings = buildRecoveryFindings({
     remotePositions: [remote], localTrades: [trade],
     protection: { complete: true, orders: [{
-      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', reduceOnly: true,
+      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', positionSide: 'BOTH', reduceOnly: true,
       status: 'NEW', quantity: '0.2',
     }] },
   });
@@ -40,7 +40,7 @@ test('accepts a verified active closing stop that covers the full position', () 
   const findings = buildRecoveryFindings({
     remotePositions: [remote], localTrades: [trade],
     protection: { complete: true, orders: [{
-      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', reduceOnly: true,
+      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', positionSide: 'BOTH', reduceOnly: true,
       status: 'NEW', quantity: '0.5',
     }] },
   });
@@ -65,7 +65,7 @@ test('flags exchange and local position quantity mismatches', () => {
     remotePositions: [{ ...remote, quantity: 0.8 }],
     localTrades: [{ ...trade, remaining_quantity: '0.5' }],
     protection: { complete: true, orders: [{
-      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', reduceOnly: true,
+      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', positionSide: 'BOTH', reduceOnly: true,
       status: 'NEW', quantity: '0.8',
     }] },
   });
@@ -78,7 +78,7 @@ test('keeps partially filled canceled trades in exposure reconciliation when rem
     remotePositions: [remote],
     localTrades: [{ ...trade, state: 'CANCELED', filled_quantity: '0.5', closed_quantity: '0', remaining_quantity: '0.5' }],
     protection: { complete: true, orders: [{
-      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', reduceOnly: true,
+      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', positionSide: 'BOTH', reduceOnly: true,
       status: 'NEW', quantity: '0.5',
     }] },
   });
@@ -97,7 +97,7 @@ test('accepts native string booleans from Binance protection snapshots', () => {
     remotePositions: [remote],
     localTrades: [trade],
     protection: { complete: true, orders: [{
-      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL',
+      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL', positionSide: 'BOTH',
       reduceOnly: 'true', closePosition: 'false', status: 'NEW', origQty: '0.5',
     }] },
   });
