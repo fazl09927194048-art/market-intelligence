@@ -75,25 +75,47 @@ const adapter: ExchangeAdapter = {
     if (c.accountType !== 'FUTURES') {
       return { orders: [], complete: true, blockers: [], source: 'BINANCE_SPOT_NO_MARGIN_POSITIONS' };
     }
-    const rows = await request(c, '/fapi/v1/openOrders', 'GET', { symbol: symbol?.toUpperCase() }, true);
-    if (!Array.isArray(rows)) throw new Error('BINANCE_PROTECTION_INVALID_RESPONSE: Open orders response is not an array.');
-    const complete = rows.length < 1000;
+    const [regularRows, algoRows] = await Promise.all([
+      request(c, '/fapi/v1/openOrders', 'GET', { symbol: symbol?.toUpperCase() }, true),
+      request(c, '/fapi/v1/openAlgoOrders', 'GET', { symbol: symbol?.toUpperCase(), algoType: 'CONDITIONAL' }, true),
+    ]);
+    if (!Array.isArray(regularRows) || !Array.isArray(algoRows)) {
+      throw new Error('BINANCE_PROTECTION_INVALID_RESPONSE: Regular or conditional open-orders response is not an array.');
+    }
+    const regular = regularRows.map((row: any) => ({
+      ...row,
+      symbol: String(row?.symbol || '').toUpperCase(),
+      type: String(row?.type || row?.origType || '').toUpperCase(),
+      status: String(row?.status || '').toUpperCase(),
+      side: String(row?.side || '').toUpperCase(),
+      positionSide: String(row?.positionSide || 'BOTH').toUpperCase(),
+      reduceOnly: row?.reduceOnly === true || String(row?.reduceOnly).toLowerCase() === 'true',
+      closePosition: row?.closePosition === true || String(row?.closePosition).toLowerCase() === 'true',
+      quantity: row?.origQty ?? row?.quantity,
+      baseQuantity: row?.origQty ?? row?.quantity,
+      orderSource: 'REGULAR',
+    }));
+    const conditional = algoRows.map((row: any) => ({
+      ...row,
+      symbol: String(row?.symbol || '').toUpperCase(),
+      type: String(row?.orderType || row?.type || '').toUpperCase(),
+      status: String(row?.algoStatus || row?.status || '').toUpperCase(),
+      side: String(row?.side || '').toUpperCase(),
+      positionSide: String(row?.positionSide || 'BOTH').toUpperCase(),
+      reduceOnly: row?.reduceOnly === true || String(row?.reduceOnly).toLowerCase() === 'true',
+      closePosition: row?.closePosition === true || String(row?.closePosition).toLowerCase() === 'true',
+      quantity: row?.quantity ?? row?.origQty,
+      baseQuantity: row?.quantity ?? row?.origQty,
+      orderSource: 'ALGO_CONDITIONAL',
+      algoId: row?.algoId,
+    }));
+    const complete = regularRows.length < 1000 && algoRows.length < 1000;
+    const blockers = complete ? [] : ['Binance returned 1,000 or more regular or conditional open orders; snapshot completeness cannot be verified.'];
     return {
-      orders: rows.map((row: any) => ({
-        ...row,
-        symbol: String(row?.symbol || '').toUpperCase(),
-        type: String(row?.type || row?.origType || '').toUpperCase(),
-        status: String(row?.status || '').toUpperCase(),
-        side: String(row?.side || '').toUpperCase(),
-        positionSide: String(row?.positionSide || 'BOTH').toUpperCase(),
-        reduceOnly: row?.reduceOnly === true || String(row?.reduceOnly).toLowerCase() === 'true',
-        closePosition: row?.closePosition === true || String(row?.closePosition).toLowerCase() === 'true',
-        quantity: row?.origQty ?? row?.quantity,
-        baseQuantity: row?.origQty ?? row?.quantity,
-      })),
+      orders: [...regular, ...conditional],
       complete,
-      blockers: complete ? [] : ['Binance returned 1,000 or more open orders; the unpaginated snapshot may be truncated. Protection completeness cannot be verified.'],
-      source: 'BINANCE_FUTURES_OPEN_ORDERS',
+      blockers,
+      source: 'BINANCE_FUTURES_REGULAR_AND_ALGO_OPEN_ORDERS',
     };
   },
   async createOrder(c, p) {
