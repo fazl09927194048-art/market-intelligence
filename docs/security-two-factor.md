@@ -31,6 +31,10 @@ When 2FA is enabled, token + password creates a five-minute, five-attempt challe
 
 Disabling 2FA requires the current account password and a valid authenticator code. It revokes all sessions and deletes outstanding recovery codes and pending challenges.
 
+Users can rotate recovery codes from Settings → Security by confirming the current password and a fresh TOTP code. Rotation replaces the complete set atomically; all previous recovery codes become invalid immediately, and the ten new codes are shown only once. The TOTP time step is recorded to prevent reusing the same authenticator code for another sensitive action.
+
+Login throttling uses separate keyed database buckets for the normalized account identifier (10 failures per 15-minute window) and source IP (30 failures per 15-minute window). A successful login clears the account bucket but deliberately retains the IP bucket so a successful login to one account cannot erase attack history against other accounts.
+
 ## Key management and incident response
 
 Back up `AUTH_ENCRYPTION_KEY` in the hosting provider's secret manager and a separate approved secrets vault. Losing or changing this key without re-encrypting stored TOTP secrets makes authenticator verification impossible for enrolled accounts. Key rotation must be a controlled migration: decrypt each secret with the old key, re-encrypt with the new key, verify the migration, then replace the environment variable. Do not rotate `AUTH_SECRET` casually; it also invalidates existing session signatures and recovery-code hashes.
