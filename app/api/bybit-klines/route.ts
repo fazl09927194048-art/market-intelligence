@@ -1,4 +1,5 @@
 import { consumeRateLimit } from '@/lib/request-guard';
+import { validateBybitKlineRows } from '@/lib/market-feed-validation';
 import { NextRequest, NextResponse } from 'next/server';
 export const dynamic='force-dynamic';
 const intervals:Record<string,string>={'1m':'1','3m':'3','5m':'5','15m':'15','30m':'30','1h':'60','2h':'120','4h':'240','6h':'360','12h':'720','1d':'D','1w':'W','1M':'M'};
@@ -14,8 +15,9 @@ export async function GET(req:NextRequest){
   const url='https://api.bybit.com/v5/market/kline?'+new URLSearchParams({category,symbol,interval:intervals[interval],start:String(start),end:String(end),limit:String(limit)});
   const res=await fetch(url,{signal:controller.signal,cache:'no-store'});if(!res.ok)throw new Error('Bybit kline HTTP '+res.status);
   const body=await res.json();if(body?.retCode!==0||!Array.isArray(body?.result?.list))throw new Error(body?.retMsg||'Malformed Bybit kline response');
-  const rejected:number[]=[];const rows=body.result.list.map((r:unknown)=>{if(!Array.isArray(r)||r.length<6)return null;const [time,open,high,low,close,volume]=r.map(n);if([time,open,high,low,close,volume].some((x:number|null)=>x===null)||!Number.isSafeInteger(time)||time!<=0||open!<=0||low!<=0||high!<Math.max(open!,close!,low!)||low!>Math.min(open!,close!)||volume!<0){rejected.push(1);return null}return{time,open,high,low,close,volume}}).filter(Boolean).sort((a:any,b:any)=>a.time-b.time);
+  const validated=validateBybitKlineRows(body.result.list,interval);
+  const rows=validated.candles;
   if(!rows.length)throw new Error('Bybit returned no valid candles');
-  return NextResponse.json({symbol,interval,candles:rows,source:'Bybit V5',marketType:market,dataValid:true,rejectedRows:rejected.length,fetchedAt:new Date().toISOString()},{headers:{'Cache-Control':'no-store','X-Data-Quality':rejected.length?'partial':'validated'}});
+  return NextResponse.json({symbol,interval,candles:rows,source:'Bybit V5',marketType:market,dataValid:true,rejectedRows:validated.rejected,fetchedAt:new Date().toISOString()},{headers:{'Cache-Control':'no-store','X-Data-Quality':validated.rejected?'partial':'validated'}});
  }catch(e){return NextResponse.json({error:e instanceof Error?e.message:'Bybit candles unavailable',dataValid:false},{status:503,headers:{'Cache-Control':'no-store'}})}finally{clearTimeout(timer)}
 }
