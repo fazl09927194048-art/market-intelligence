@@ -8,7 +8,7 @@ const field:React.CSSProperties={display:'block',width:'100%',marginTop:7,paddin
 const button:React.CSSProperties={border:'1px solid #36554a',background:'#142820',color:'#baf2ce',padding:'10px 14px',borderRadius:9,fontWeight:700,cursor:'pointer'};
 const label:React.CSSProperties={fontSize:11,color:'#a9b9b1'};
 export default function DemoTradingPage(){
- const [trades,setTrades]=useState<Trade[]>([]),[account,setAccount]=useState<Account|null>(null);
+ const [trades,setTrades]=useState<Trade[]>([]),[account,setAccount]=useState<Account|null>(null),[prices,setPrices]=useState<Record<string,number>>({}),[priceTime,setPriceTime]=useState('');
  const [symbol,setSymbol]=useState('BTCUSDT'),[side,setSide]=useState<'LONG'|'SHORT'>('LONG');
  const [entryPrice,setEntryPrice]=useState(''),[quantity,setQuantity]=useState(''),[leverage,setLeverage]=useState('3');
  const [stopLoss,setStopLoss]=useState(''),[takeProfit,setTakeProfit]=useState('');
@@ -26,6 +26,36 @@ export default function DemoTradingPage(){
   finally{setLoading(false)}
  },[]);
  useEffect(()=>{void load()},[load]);
+ const refreshMarket=useCallback(async()=>{
+  const symbols=[...new Set(trades.filter(t=>t.state==='OPEN').map(t=>t.symbol))];
+  if(!symbols.length)return;
+  try{
+   const r=await fetch('/api/demo-market?symbols='+encodeURIComponent(symbols.slice(0,10).join(',')),{cache:'no-store'});
+   const j=await r.json();
+   if(r.ok&&j.ok){
+    const next:Record<string,number>={};
+    for(const item of j.prices||[])if(item.status==='LIVE'&&Number(item.price)>0)next[item.symbol]=Number(item.price);
+    setPrices(old=>({...old,...next}));setPriceTime(j.fetchedAt||'');
+   }
+  }catch{/* Keep the last known quote visible; never replace it with a fake price. */}
+ },[trades]);
+ useEffect(()=>{
+  let active=true;
+  const tick=async()=>{
+   try{
+    const r=await fetch('/api/demo-trades/monitor',{method:'POST',cache:'no-store'});
+    const j=await r.json();
+    if(active&&r.ok&&j.ok&&Array.isArray(j.triggered)&&j.triggered.length){
+     setMessage('حدضرر/حدسود خودکار فعال شد و تسویه دمو ثبت شد.');
+     await load();
+    }
+   }catch{/* Monitor retries on the next interval. */}
+   if(active)await refreshMarket();
+  };
+  void tick();
+  const timer=window.setInterval(()=>{void tick()},5000);
+  return()=>{active=false;window.clearInterval(timer)};
+ },[refreshMarket,load]);
  const preview=useMemo(()=>{
   const p=Number(entryPrice),q=Number(quantity),lev=Number(leverage);
   if(!(p>0&&q>0&&lev>0))return null;
@@ -90,6 +120,8 @@ export default function DemoTradingPage(){
      <div style={{display:'flex',justifyContent:'space-between',gap:10,flexWrap:'wrap',alignItems:'center'}}><div><b style={{fontSize:16}}>{t.symbol}</b><span style={{marginRight:9,fontSize:11,color:t.side==='LONG'?'#a9edc2':'#ffb4a8'}}>{t.side}</span><span style={{marginRight:9,fontSize:10,color:'#91a59b'}}>{t.leverage}×</span></div><b style={{fontSize:11,color:t.state==='OPEN'?'#baf2ce':'#91a59b'}}>{t.state==='OPEN'?'باز':'بسته'}</b></div>
      <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(125px,1fr))',gap:10,marginTop:12,fontSize:11}}>
       <div><span style={{color:'#91a59b'}}>ورود</span><b style={{display:'block',direction:'ltr',textAlign:'right',marginTop:4}}>{t.entryPrice}</b></div>
+      <div><span style={{color:'#91a59b'}}>قیمت زنده</span><b style={{display:'block',direction:'ltr',textAlign:'right',marginTop:4}}>{prices[t.symbol]?prices[t.symbol]:'دریافت نشده'}</b></div>
+      <div><span style={{color:'#91a59b'}}>PnL شناور تقریبی</span><b style={{display:'block',direction:'ltr',textAlign:'right',marginTop:4,color:prices[t.symbol]&&((prices[t.symbol]-t.entryPrice)*(t.side==='LONG'?1:-1))>=0?'#a9edc2':'#ffb4a8'}}>{prices[t.symbol]?usd((prices[t.symbol]-t.entryPrice)*t.remainingQuantity*(t.side==='LONG'?1:-1)):'—'}</b></div>
       <div><span style={{color:'#91a59b'}}>حجم باقی‌مانده</span><b style={{display:'block',direction:'ltr',textAlign:'right',marginTop:4}}>{t.remainingQuantity}</b></div>
       <div><span style={{color:'#91a59b'}}>مارجین اولیه</span><b style={{display:'block',direction:'ltr',textAlign:'right',marginTop:4}}>{usd(t.initialMargin)}</b></div>
       <div><span style={{color:'#91a59b'}}>PnL تحقق‌یافته</span><b style={{display:'block',direction:'ltr',textAlign:'right',marginTop:4,color:t.realizedPnl>=0?'#a9edc2':'#ffb4a8'}}>{usd(t.realizedPnl)}</b></div>
@@ -105,6 +137,6 @@ export default function DemoTradingPage(){
     </article>)}
    </div>}
   </section>
-  <p style={{fontSize:11,color:'#71877c',lineHeight:1.9,marginTop:14}}>این نسخه قیمت زنده، اجرای خودکار حدضرر/حدسود، فاندینگ، اسلیپیج و لیکوییدیشن را شبیه‌سازی نمی‌کند. قیمت خروج دستی است؛ PnL فقط محاسبه آزمایشی است و اجرای صرافی نیست.</p>
+  <p style={{fontSize:11,color:'#71877c',lineHeight:1.9,marginTop:14}}>قیمت زنده از تیکر عمومی Binance USDT-M Futures دریافت می‌شود{priceTime ? ' · آخرین دریافت: '+new Date(priceTime).toLocaleTimeString('fa-IR') : ''}. پایش حدضرر/حدسود هر ۵ ثانیه و فقط تا وقتی این صفحه باز است انجام می‌شود. اجرای واقعی صرافی، اسلیپیج، فاندینگ و لیکوییدیشن در این شبیه‌سازی وجود ندارد؛ قیمت تیکر تضمین قیمت خروج نیست.</p>
  </div></main>
 }
