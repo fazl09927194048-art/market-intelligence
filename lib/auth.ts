@@ -1,5 +1,5 @@
 import { Pool } from 'pg';
-import { createTotpSecret, encryptTotpSecret, decryptTotpSecret, verifyTotp, createRecoveryCodes, hashRecoveryCode, matchTotpStep } from '@/lib/totp';
+import { createTotpSecret, encryptTotpSecret, decryptTotpSecret, createRecoveryCodes, hashRecoveryCode, matchTotpStep } from '@/lib/totp';
 import { createHash, createHmac, randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual } from 'crypto';
 import { promisify } from 'util';
 
