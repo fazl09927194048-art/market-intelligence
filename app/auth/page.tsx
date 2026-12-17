@@ -8,6 +8,7 @@ export default function AuthPage(){
   const [user,setUser]=useState<User|null>(null);
   const [name,setName]=useState(''),[accountToken,setAccountToken]=useState(''),[password,setPassword]=useState('');
   const [issuedToken,setIssuedToken]=useState('');
+  const [challengeToken,setChallengeToken]=useState(''),[twoFactorCode,setTwoFactorCode]=useState('');
   const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false);
   const load=async()=>{try{const r=await fetch('/api/auth/me',{cache:'no-store'});const j=await r.json();if(j.authenticated)setUser(j.user)}catch{}};
   useEffect(()=>{load()},[]);
@@ -24,9 +25,19 @@ export default function AuthPage(){
         setPassword('');
         setMode('login');
         setNotice('حساب ساخته شد. توکن ۲۵۰ رقمی را همین حالا در جای امن ذخیره کن؛ بعداً دوباره نمایش داده نمی‌شود.');
+      }else if(j.challengeRequired){
+        setChallengeToken(j.challengeToken);setPassword('');setNotice('رمز عبور تأیید شد؛ کد Authenticator یا یکی از کدهای بازیابی را وارد کن.');
       }else{
         setUser(j.user);setPassword('');setNotice('ورود امن با موفقیت انجام شد.');
       }
+    }catch(e){setError(e instanceof Error?e.message:'خطای ناشناخته')}finally{setBusy(false)}
+  };
+  const verifySecondFactor=async(e:React.FormEvent)=>{
+    e.preventDefault();setBusy(true);setError('');setNotice('');
+    try{
+      const r=await fetch('/api/auth/login/verify-2fa',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({challengeToken,code:twoFactorCode})});
+      const j=await r.json();if(!r.ok)throw new Error(j.error||'تأیید دومرحله‌ای انجام نشد');
+      setUser(j.user);setChallengeToken('');setTwoFactorCode('');setNotice('ورود دومرحله‌ای با موفقیت انجام شد.');
     }catch(e){setError(e instanceof Error?e.message:'خطای ناشناخته')}finally{setBusy(false)}
   };
   const logout=async()=>{setBusy(true);try{await fetch('/api/auth/logout',{method:'POST'});setUser(null);setNotice('از حساب خارج شدی.')}finally{setBusy(false)}};
@@ -44,6 +55,14 @@ export default function AuthPage(){
         <div style={{padding:14,border:'1px solid #263747',borderRadius:12}}><small style={{color:'#94a1af'}}>شناسه حساب</small><div style={{direction:'ltr',textAlign:'left',fontFamily:'monospace',letterSpacing:2,marginTop:7}}>••••••••••••{user.accountTokenHint||'••••••'}</div><small style={{color:'#778696'}}>فقط ۶ رقم پایانی نمایش داده می‌شود.</small></div>
         <Link href="/settings" style={{...action,textAlign:'center',textDecoration:'none'}}>مدیریت امنیت در تنظیمات</Link>
         <button onClick={logout} disabled={busy} style={{...action,background:'#222d38',color:'#f4f7fb'}}>خروج از حساب</button>
+      </div>:challengeToken?<div style={{display:'grid',gap:14,marginTop:20}}>
+        <h2 style={{margin:0}}>تأیید دومرحله‌ای</h2>
+        <p style={{color:'#96a3b2',lineHeight:1.8}}>کد ۶ رقمی اپ Authenticator یا یک کد بازیابی استفاده‌نشده را وارد کن. این درخواست پس از ۵ دقیقه منقضی می‌شود.</p>
+        <form onSubmit={verifySecondFactor} style={{display:'grid',gap:13}}>
+          <input required autoComplete="one-time-code" maxLength={32} placeholder="کد Authenticator یا بازیابی" value={twoFactorCode} onChange={e=>setTwoFactorCode(e.target.value.replace(/[^a-zA-Z0-9-]/g,'').slice(0,32))} style={{...field,direction:'ltr',textAlign:'left',fontFamily:'monospace'}}/>
+          <button disabled={busy||twoFactorCode.length<6} style={action}>{busy?'در حال بررسی…':'تأیید و ورود'}</button>
+        </form>
+        <button onClick={()=>{setChallengeToken('');setTwoFactorCode('');setNotice('برای ورود دوباره توکن و رمز را وارد کن.')}} style={{...action,background:'#222d38',color:'#f4f7fb'}}>لغو و بازگشت</button>
       </div>:<>
         <div style={{display:'flex',gap:8,margin:'22px 0 16px'}}>
           <button onClick={()=>{setMode('register');setError('');setNotice('');setIssuedToken('')}} style={{flex:1,padding:12,borderRadius:11,border:'1px solid #34463d',background:mode==='register'?'#183426':'#0a1017',color:'#fff'}}>ساخت حساب جدید</button>
