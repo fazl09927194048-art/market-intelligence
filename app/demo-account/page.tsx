@@ -54,7 +54,7 @@ export default function DemoAccountPage() {
     button: { border: '1px solid #3b5550', background: '#18332a', color: '#c4f6d7', borderRadius: 11, padding: '10px 14px', cursor: 'pointer', fontWeight: 700 }
   };
 
-  return <main dir="rtl" style={{ minHeight: '100dvh', background: 'radial-gradient(ellipse at 85% 0%, #142d27 0, #0b1115 42%, #090d10 100%)', color: '#edf4f2', fontFamily: 'Tahoma,Arial,sans-serif', padding: '22px clamp(14px,4vw,48px) 60px' }}>
+  return <main className="droDemoAccountPage" dir="rtl" style={{ minHeight: '100dvh', background: 'radial-gradient(ellipse at 85% 0%, #142d27 0, #0b1115 42%, #090d10 100%)', color: '#edf4f2', fontFamily: 'Tahoma,Arial,sans-serif', padding: '22px clamp(14px,4vw,48px) 60px' }}>
     <style jsx global>{'body{margin:0;background:#090d10}*{box-sizing:border-box}a{color:inherit;text-decoration:none}'}</style>
     <div style={{ maxWidth: 1180, margin: '0 auto' }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap', marginBottom: 28 }}>
