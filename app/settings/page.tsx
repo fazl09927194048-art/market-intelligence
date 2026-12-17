@@ -1,3 +1,43 @@
 'use client';
+
+import { useEffect, useState } from 'react';
 import SettingsPanel from './SettingsPanel';
-export default function SettingsPage(){return <SettingsPanel fa={false} setFa={()=>{}} symbol="BTCUSDT" setSymbol={()=>{}} interval="15m" setIntervalValue={()=>{}} installEvent={null} install={async()=>{}} refresh={()=>{}} loading={false}/>}
+
+const DEFAULT_SETTINGS = { language: 'EN', symbol: 'BTCUSDT', interval: '15m' };
+
+export default function SettingsPage() {
+  const [fa, setFa] = useState(false);
+  const [symbol, setSymbol] = useState(DEFAULT_SETTINGS.symbol);
+  const [interval, setIntervalValue] = useState(DEFAULT_SETTINGS.interval);
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem('fli_settings') || '{}');
+      const language = saved.language === 'FA' ? 'FA' : saved.language === 'EN' ? 'EN' : DEFAULT_SETTINGS.language;
+      setFa(language === 'FA');
+      if (typeof saved.symbol === 'string' && /^[A-Z0-9]{2,20}$/.test(saved.symbol)) {
+        setSymbol(saved.symbol);
+      }
+      if (typeof saved.interval === 'string' && /^(1m|3m|5m|15m|30m|1h|2h|4h|6h|12h|1d|1w)$/.test(saved.interval)) {
+        setIntervalValue(saved.interval);
+      }
+    } catch {
+      // Keep safe defaults when local preferences are missing or malformed.
+    }
+  }, []);
+
+  return (
+    <SettingsPanel
+      fa={fa}
+      setFa={setFa}
+      symbol={symbol}
+      setSymbol={setSymbol}
+      interval={interval}
+      setIntervalValue={setIntervalValue}
+      installEvent={null}
+      install={async () => undefined}
+      refresh={() => undefined}
+      loading={false}
+    />
+  );
+}
