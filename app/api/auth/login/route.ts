@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     const password=String(parsed.value.password||'');
     const blockedSeconds=await isLoginTemporarilyBlocked(identifier,ip);
     if(blockedSeconds>0)return NextResponse.json({ok:false,error:'به‌دلیل تلاش‌های ناموفق، ورود موقتاً مسدود شده است.'},{status:429,headers:{'Retry-After':String(blockedSeconds),'Cache-Control':'no-store'}});
-    const result=await loginUser(identifier,password,{ip,userAgent:request.headers.get('user-agent')||undefined});
+    const result=await loginUser(identifier,password,{ip:ip??undefined,userAgent:request.headers.get('user-agent')||undefined});
     await clearLoginFailures(identifier,ip);
     if ('challengeRequired' in result && result.challengeRequired) {
       return NextResponse.json({ok:true,challengeRequired:true,challengeToken:result.challengeToken,expiresIn:result.expiresIn},{headers:{'Cache-Control':'no-store'}});
