@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isSameOriginRequest } from '@/lib/origin-guard';
-import { registerUser, loginUser, sessionCookie } from '@/lib/auth';
+import { registerUserWithSession, sessionCookie } from '@/lib/auth';
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 
 export async function POST(request: Request) {
@@ -11,22 +11,17 @@ export async function POST(request: Request) {
     const parsed=await readBoundedJsonBody<Record<string,unknown>>(request,16_384);
     if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
     const body=parsed.value;
-    const email = String(body.email || '');
-    const password = String(body.password || '');
-    const registration = await registerUser({
+    // Account, unique 250-digit token hash, and first session are committed atomically.
+    // A failed session insert rolls back registration instead of stranding an inaccessible account.
+    const registration = await registerUserWithSession({
       name: String(body.name || ''),
-      email,
-      phone: undefined,
-      password
-    });
-    // Create the first account session immediately so registration unlocks the site.
-    // Email verification remains available after sign-up and does not lose the account.
-    const session = await loginUser(email, password, {
+      email: String(body.email || ''),
+      password: String(body.password || ''),
       ip: request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || undefined,
       userAgent: request.headers.get('user-agent') || undefined
     });
-    const response = NextResponse.json({ ok: true, user: session.user, accountToken: registration.accountToken }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
-    response.headers.append('Set-Cookie', sessionCookie(session.token, session.expires));
+    const response = NextResponse.json({ ok: true, user: registration.user, accountToken: registration.accountToken }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
+    response.headers.append('Set-Cookie', sessionCookie(registration.token, registration.expires));
     return response;
   } catch (e) {
     const message = e instanceof Error ? e.message : 'ثبت‌نام انجام نشد';
