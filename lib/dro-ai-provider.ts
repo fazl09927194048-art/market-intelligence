@@ -1,4 +1,5 @@
 import { db } from '@/lib/exchange/db';
+import { isIP } from 'node:net';
 import { encryptSecret, decryptSecret } from '@/lib/exchange/crypto';
 
 export type DroAiProviderConfig = {
@@ -47,11 +48,12 @@ function safeBaseUrl(value: unknown) {
   const raw = String(value || DEFAULTS.baseUrl).trim().replace(/\/+$/, '');
   let url: URL;
   try { url = new URL(raw); } catch { throw new Error('Provider Base URL is invalid.'); }
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
     throw new Error('Provider Base URL must be a clean HTTPS URL.');
   }
-  if (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '::1') {
-    throw new Error('Local provider URLs are not allowed in production settings.');
+  if (isIP(host) || (url.port && url.port !== '443') || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home.arpa') || host === 'metadata.google.internal') {
+    throw new Error('Private, local, IP-literal, and non-standard-port provider URLs are not allowed.');
   }
   return raw;
 }
