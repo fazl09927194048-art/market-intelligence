@@ -87,8 +87,11 @@ export async function getDroAiProviderConfig(userId: string): Promise<DroAiProvi
     const row = result.rows[0];
     if (!row) return environmentConfig;
     const encrypted = row.encrypted_api_key ? String(row.encrypted_api_key) : '';
+    // Never let per-user endpoint settings redirect a server-wide environment key.
+    // Custom provider URLs are honored only when this user supplied an encrypted key.
+    if (!encrypted) return environmentConfig;
     return {
-      apiKey: encrypted ? decryptSecret(encrypted) : environmentKey,
+      apiKey: decryptSecret(encrypted),
       baseUrl: String(row.base_url || environmentConfig.baseUrl),
       chatModel: String(row.chat_model || environmentConfig.chatModel),
       visionModel: String(row.vision_model || environmentConfig.visionModel),
@@ -96,7 +99,7 @@ export async function getDroAiProviderConfig(userId: string): Promise<DroAiProvi
       maxTokens: Number(row.max_tokens ?? DEFAULTS.maxTokens),
       chatEnabled: Boolean(row.chat_enabled),
       visionEnabled: Boolean(row.vision_enabled),
-      source: encrypted ? 'user' : environmentKey ? 'environment' : 'none',
+      source: 'user',
     };
   } catch {
     return environmentConfig;
@@ -127,6 +130,9 @@ export async function saveDroAiProviderConfig(userId: string, input: any) {
   if (suppliedKey && (suppliedKey.length < 12 || suppliedKey.length > 500)) throw new Error('API key length is invalid.');
   const apiKey = input.clearApiKey === true ? '' : suppliedKey || current.apiKey;
   const baseUrl = safeBaseUrl(input.baseUrl ?? current.baseUrl);
+  if (!suppliedKey && input.clearApiKey !== true && current.source === 'environment' && baseUrl !== current.baseUrl) {
+    throw new Error('To use a custom provider URL, enter your own API key first. Server-wide keys cannot be redirected.');
+  }
   const chatModel = safeModel(input.chatModel ?? current.chatModel, DEFAULTS.chatModel);
   const visionModel = safeModel(input.visionModel ?? current.visionModel, chatModel);
   const temperature = Number(input.temperature ?? current.temperature);
