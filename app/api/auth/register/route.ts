@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { isSameOriginRequest } from '@/lib/origin-guard';
-import { registerUser } from '@/lib/auth';
+import { registerUser, loginUser, sessionCookie } from '@/lib/auth';
 import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
 
 export async function POST(request: Request) {
@@ -11,13 +11,23 @@ export async function POST(request: Request) {
     const parsed=await readBoundedJsonBody<Record<string,unknown>>(request,16_384);
     if(!parsed.ok)return NextResponse.json({ok:false,error:parsed.error},{status:parsed.status});
     const body=parsed.value;
+    const email = String(body.email || '');
+    const password = String(body.password || '');
     const user = await registerUser({
       name: String(body.name || ''),
-      email: String(body.email || ''),
+      email,
       phone: undefined,
-      password: String(body.password || '')
+      password
     });
-    return NextResponse.json({ ok: true, user }, { status: 201 });
+    // Create the first account session immediately so registration unlocks the site.
+    // Email verification remains available after sign-up and does not lose the account.
+    const session = await loginUser(email, password, {
+      ip: request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || undefined,
+      userAgent: request.headers.get('user-agent') || undefined
+    });
+    const response = NextResponse.json({ ok: true, user: session.user }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
+    response.headers.append('Set-Cookie', sessionCookie(session.token, session.expires));
+    return response;
   } catch (e) {
     const message = e instanceof Error ? e.message : 'ثبت‌نام انجام نشد';
     const status = message.includes('قبلاً') ? 409 : message.includes('Database') ? 503 : 400;
