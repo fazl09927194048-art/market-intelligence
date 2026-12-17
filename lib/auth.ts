@@ -93,16 +93,19 @@ function normalizePhone(v: string) {
 function validEmail(v: string) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v); }
 function validPhone(v: string) { return /^\+?[0-9]{8,16}$/.test(v); }
 
+const SCRYPT_V2 = { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+
 async function hashPassword(password: string) {
   const salt = randomBytes(16).toString('hex');
-  const key = (await scrypt(password, salt, 64)) as Buffer;
-  return `scrypt:${salt}:${key.toString('hex')}`;
+  const key = (await scrypt(password, salt, 64, SCRYPT_V2)) as Buffer;
+  return `scrypt-v2:${salt}:${key.toString('hex')}`;
 }
 
 async function verifyPassword(password: string, stored: string) {
   const [scheme, salt, hex] = stored.split(':');
-  if (scheme !== 'scrypt' || !salt || !hex) return false;
-  const key = (await scrypt(password, salt, 64)) as Buffer;
+  if (!['scrypt','scrypt-v2'].includes(scheme) || !salt || !hex) return false;
+  // Preserve compatibility with accounts created before the stronger work factor.
+  const key = (await scrypt(password, salt, 64, scheme === 'scrypt-v2' ? SCRYPT_V2 : undefined)) as Buffer;
   const expected = Buffer.from(hex, 'hex');
   return expected.length === key.length && timingSafeEqual(expected, key);
 }
