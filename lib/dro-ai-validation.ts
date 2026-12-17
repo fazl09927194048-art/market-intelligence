@@ -3,10 +3,10 @@ import { isIP } from 'node:net';
 const DEFAULT_BASE_URL = 'https://api.openai.com/v1';
 
 export function validateProviderBaseUrl(value: unknown): string {
-  const raw = String(value || DEFAULT_BASE_URL).trim().replace(/\\/+$/, '');
+  const raw = String(value || DEFAULT_BASE_URL).trim().replace(/\/+$/, '');
   let url: URL;
   try { url = new URL(raw); } catch { throw new Error('Provider Base URL is invalid.'); }
-  const host = url.hostname.toLowerCase().replace(/^\\[|\\]$/g, '');
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
     throw new Error('Provider Base URL must be a clean HTTPS URL.');
   }
