@@ -2,12 +2,13 @@ import { consumeRateLimit } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 export const dynamic='force-dynamic';
 const intervals:Record<string,string>={'1m':'1','3m':'3','5m':'5','15m':'15','30m':'30','1h':'60','2h':'120','4h':'240','6h':'360','12h':'720','1d':'D','1w':'W','1M':'M'};
+const intervalMinutes:Record<string,number>={'1':1,'3':3,'5':5,'15':15,'30':30,'60':60,'120':120,'240':240,'360':360,'720':720,'D':1440,'W':10080,'M':43200};
 function n(v:unknown){const x=typeof v==='number'?v:typeof v==='string'&&v.trim()?Number(v):NaN;return Number.isFinite(x)?x:null}
 export async function GET(req:NextRequest){
  const rate=consumeRateLimit(req,'bybit-klines',90);if(!rate.allowed)return NextResponse.json({error:'Too many requests.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  const symbol=(req.nextUrl.searchParams.get('symbol')||'BTCUSDT').toUpperCase(),market=(req.nextUrl.searchParams.get('market')||'FUTURES').toUpperCase(),interval=req.nextUrl.searchParams.get('interval')||'15m';
  if(!/^[A-Z0-9]{2,24}$/.test(symbol)||!['SPOT','FUTURES'].includes(market)||!intervals[interval])return NextResponse.json({error:'Invalid Bybit market, symbol or interval.'},{status:400});
- const limit=Math.min(1000,Math.max(50,Math.floor(Number(req.nextUrl.searchParams.get('limit')||180))||180)),category=market==='SPOT'?'spot':'linear',end=Date.now(),start=end-60_000*limit*({1:'1','3':3,'5':5,'15':15,'30':30,'60':60,'120':120,'240':240,'360':360,'720':720,D:1440,W:10080,M:43200}[intervals[interval]] as number);
+ const limit=Math.min(1000,Math.max(50,Math.floor(Number(req.nextUrl.searchParams.get('limit')||180))||180)),category=market==='SPOT'?'spot':'linear',end=Date.now(),start=end-60_000*limit*intervalMinutes[intervals[interval]];
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
  try{
   const url='https://api.bybit.com/v5/market/kline?'+new URLSearchParams({category,symbol,interval:intervals[interval],start:String(start),end:String(end),limit:String(limit)});
