@@ -60,6 +60,17 @@ async function ensureAuthSchema(database: Pool) {
     );
     CREATE INDEX IF NOT EXISTS auth_sessions_user_idx ON auth_sessions(user_id);
     CREATE INDEX IF NOT EXISTS auth_sessions_expiry_idx ON auth_sessions(expires_at);
+    CREATE TABLE IF NOT EXISTS auth_security_events (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      event_type TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      ip TEXT,
+      user_agent TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS auth_security_events_user_created_idx ON auth_security_events(user_id,created_at DESC);
+
     CREATE TABLE IF NOT EXISTS auth_login_attempts (
       bucket_key TEXT PRIMARY KEY,
       failures INTEGER NOT NULL DEFAULT 0,
@@ -259,6 +270,21 @@ async function createAuthenticatedSession(database:Pool,row:any,meta?:{ip?:strin
   await database.query('UPDATE users SET last_login_at=NOW(),updated_at=NOW() WHERE id=$1',[row.id]);
   const token=randomBytes(32).toString('base64url');
   const expires=new Date(Date.now()+SESSION_DAYS*86400000);
+  const safeIp=meta?.ip?.slice(0,128)||null;
+  const safeAgent=meta?.userAgent?.slice(0,512)||null;
+  // IP-only changes are not flagged: mobile networks commonly rotate addresses.
+  if(safeAgent) {
+    const known=await database.query(
+      'SELECT 1 FROM auth_sessions WHERE user_id=$1 AND user_agent=$2 LIMIT 1',[row.id,safeAgent]
+    );
+    if(known.rowCount===0) {
+      await database.query(
+        `INSERT INTO auth_security_events(user_id,event_type,summary,ip,user_agent)
+         VALUES($1,'new_device','ورود از مرورگر یا دستگاهی که قبلاً برای این حساب ثبت نشده است',$2,$3)`,
+        [row.id,safeIp,safeAgent]
+      );
+    }
+  }
   await database.query(
     `INSERT INTO auth_sessions(user_id,token_hash,expires_at,ip,user_agent) VALUES($1,$2,$3,$4,$5)`,
     [row.id,tokenHash(token),expires,meta?.ip?.slice(0,128)||null,meta?.userAgent?.slice(0,512)||null]
@@ -586,6 +612,19 @@ export async function rotateUserAccountToken(userId:string,password:string) {
     throw error;
   } finally { client.release(); }
 }
+export async function listUserSecurityEvents(userId:string) {
+  const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
+  const {rows}=await database.query(
+    `SELECT id,event_type,summary,ip,user_agent,created_at
+     FROM auth_security_events WHERE user_id=$1 ORDER BY created_at DESC LIMIT 30`,[userId]
+  );
+  return rows.map((row:any)=>({
+    id:String(row.id),type:String(row.event_type),summary:String(row.summary),
+    ip:row.ip?String(row.ip):null,userAgent:row.user_agent?String(row.user_agent):null,
+    createdAt:new Date(row.created_at).toISOString()
+  }));
+}
+
 export async function listUserSessions(userId:string,cookieHeader:string|null) {
   const database=db(); if(!database) throw new Error('Database is not configured'); await ensureAuthSchema(database);
   const currentToken=readSessionToken(cookieHeader);
