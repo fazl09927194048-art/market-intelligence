@@ -4,6 +4,7 @@ import MarketChart from '@/app/components/MarketChart';
 
 type MarketType='FUTURES'|'SPOT';
 type Quote={symbol:string;baseAsset:string;price:number;change24h:number;quoteVolume:number;high24h:number;low24h:number;trades:number;marketType:string;source:string;quality:string};
+type SignalSnapshot={dataValid:boolean;fetchedAt?:string;signal?:{signal:'LONG'|'SHORT'|'NEUTRAL'|'NO TRADE';score:number;confidence:number;entry:number|null;stopLoss:number|null;takeProfits:number[];riskReward:number|null;regime:string;invalidation:string;evidence:string[];conflicts:string[];dataFresh:boolean};forecast?:{bias:string;horizon:string;confidence:number;expectedLow:number|null;expectedHigh:number|null;evidence:string[];risks:string[];invalidation:string};warnings?:string[];error?:string};
 const money=(n:number)=>Number.isFinite(n)?new Intl.NumberFormat('en-US',{maximumFractionDigits:n>=100?2:n>=1?4:8}).format(n):'—';
 const usd=(n:number)=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format(Number.isFinite(n)?n:0);
 const intervals=['1m','3m','5m','15m','30m','1h','2h','4h','6h','12h','1d','3d','1w','1M'];
@@ -11,8 +12,10 @@ const panel:React.CSSProperties={background:'#0c1513',border:'1px solid #263b35'
 const field:React.CSSProperties={width:'100%',padding:'11px 12px',borderRadius:9,border:'1px solid #2a4038',background:'#080f0e',color:'#eaf3ef',fontSize:13};
 export default function TradingLabClient(){
  const [marketType,setMarketType]=useState<MarketType>('FUTURES'),[quotes,setQuotes]=useState<Quote[]>([]),[symbol,setSymbol]=useState('BTCUSDT'),[interval,setInterval]=useState('15m'),[search,setSearch]=useState(''),[sort,setSort]=useState<'volume'|'change'|'price'>('volume'),[loading,setLoading]=useState(true),[error,setError]=useState(''),[updatedAt,setUpdatedAt]=useState(''),[side,setSide]=useState<'LONG'|'SHORT'>('LONG'),[quantity,setQuantity]=useState(''),[leverage,setLeverage]=useState('3'),[stopLoss,setStopLoss]=useState(''),[takeProfit,setTakeProfit]=useState(''),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
+ const [signalSnapshot,setSignalSnapshot]=useState<SignalSnapshot|null>(null),[signalLoading,setSignalLoading]=useState(false),[signalError,setSignalError]=useState('');
  const load=useCallback(async()=>{try{const r=await fetch('/api/market-universe?market='+marketType.toLowerCase()+'&limit=200',{cache:'no-store'});const d=await r.json();if(!r.ok||!d.ok)throw new Error(d.error||'دریافت بازار ناموفق بود');const rows=(d.markets||[]) as Quote[];setQuotes(rows);setUpdatedAt(d.fetchedAt||new Date().toISOString());setError('');if(!rows.some(x=>x.symbol===symbol))setSymbol(rows[0]?.symbol||'BTCUSDT')}catch(e){setError(e instanceof Error?e.message:'اتصال بازار ناموفق بود')}finally{setLoading(false)}},[marketType,symbol]);
  useEffect(()=>{void load();const timer=window.setInterval(()=>void load(),15000);return()=>window.clearInterval(timer)},[load]);
+ useEffect(()=>{if(marketType!=='FUTURES'){setSignalSnapshot(null);setSignalError('تحلیل سیگنال این پنل فقط برای داده‌های Futures است.');return}const controller=new AbortController();let active=true;setSignalLoading(true);setSignalError('');fetch(`/api/signal?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=200`,{cache:'no-store',signal:controller.signal}).then(async r=>{const d=await r.json();if(!r.ok&&!d.signal)throw new Error(d.error||'تحلیل بازار در دسترس نیست');if(active)setSignalSnapshot(d as SignalSnapshot)}).catch(e=>{if(active&&e?.name!=='AbortError'){setSignalSnapshot(null);setSignalError(e instanceof Error?e.message:'خطای تحلیل بازار')}}).finally(()=>{if(active)setSignalLoading(false)});return()=>{active=false;controller.abort()}},[marketType,symbol,interval]);
  const selected=quotes.find(x=>x.symbol===symbol)||null;
  const visible=useMemo(()=>quotes.filter(x=>x.symbol.toLowerCase().includes(search.trim().toLowerCase())||x.baseAsset.toLowerCase().includes(search.trim().toLowerCase())).sort((a,b)=>sort==='change'?b.change24h-a.change24h:sort==='price'?b.price-a.price:b.quoteVolume-a.quoteVolume),[quotes,search,sort]);
  const preview=useMemo(()=>{const q=Number(quantity),p=selected?.price||0,lev=Number(leverage);if(!(q>0&&p>0&&lev>0))return null;const notional=q*p,margin=notional/lev,fee=notional*.0005;return{notional,margin,fee,required:margin+fee}},[quantity,selected,leverage]);
@@ -54,6 +57,29 @@ export default function TradingLabClient(){
     </section>
    </div>
    <aside style={{display:'grid',gap:12}}>
+    <section style={panel}>
+     <div style={{display:'flex',justifyContent:'space-between',gap:8,alignItems:'center',flexWrap:'wrap'}}><b>تحلیل ساختاری DRO · Futures</b><span style={{fontSize:10,color:'#82968a'}}>{signalLoading?'در حال تحلیل…':signalSnapshot?.fetchedAt?new Date(signalSnapshot.fetchedAt).toLocaleTimeString('fa-IR'):'—'}</span></div>
+     <p style={{fontSize:10,color:'#8fa398',lineHeight:1.8,margin:'7px 0'}}>هسته قطعی تحلیل از قیمت، کندل، دفتر سفارش، جریان معاملات و داده مشتقات استفاده می‌کند؛ بدون نیاز به کلید هوش مصنوعی خارجی.</p>
+     {signalError&&<div role="alert" style={{fontSize:11,color:'#ffb5b5'}}>{signalError}</div>}
+     {signalSnapshot?.signal&&<div style={{display:'grid',gap:8}}>
+      <div style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:8,background:'#08110e',borderRadius:9,padding:10}}>
+       <b style={{fontSize:18,color:!signalSnapshot.dataValid||signalSnapshot.signal.signal==='NO TRADE'?'#e6c98a':signalSnapshot.signal.signal==='LONG'?'#75e49a':signalSnapshot.signal.signal==='SHORT'?'#ff8996':'#b8c7c0'}}>{!signalSnapshot.dataValid?'NO TRADE · DATA GATE':signalSnapshot.signal.signal}</b>
+       <span style={{fontSize:11,color:'#a8b9af'}}>امتیاز {signalSnapshot.signal.score} · اطمینان {signalSnapshot.signal.confidence}%</span>
+      </div>
+      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:7,fontSize:11}}>
+       <div style={{background:'#0a120f',padding:8,borderRadius:8}}>ورود مرجع<br/><b dir="ltr">{signalSnapshot.signal.entry==null?'—':money(signalSnapshot.signal.entry)}</b></div>
+       <div style={{background:'#0a120f',padding:8,borderRadius:8}}>حد ابطال / ضرر<br/><b dir="ltr">{signalSnapshot.signal.stopLoss==null?'—':money(signalSnapshot.signal.stopLoss)}</b></div>
+       <div style={{background:'#0a120f',padding:8,borderRadius:8}}>هدف ۱<br/><b dir="ltr">{signalSnapshot.signal.takeProfits?.[0]==null?'—':money(signalSnapshot.signal.takeProfits[0])}</b></div>
+       <div style={{background:'#0a120f',padding:8,borderRadius:8}}>هدف ۲<br/><b dir="ltr">{signalSnapshot.signal.takeProfits?.[1]==null?'—':money(signalSnapshot.signal.takeProfits[1])}</b></div>
+      </div>
+      <div style={{fontSize:10,color:'#a7b8ad'}}>ساختار: {signalSnapshot.signal.regime} · نسبت ریسک به بازده: {signalSnapshot.signal.riskReward??'—'}R · داده تازه: {signalSnapshot.signal.dataFresh?'بله':'خیر'}</div>
+      <div style={{fontSize:11,lineHeight:1.8,color:'#a9c5b3'}}><b>شواهد</b>{signalSnapshot.signal.evidence?.length? <ul style={{margin:'4px 0',paddingRight:18}}>{signalSnapshot.signal.evidence.slice(0,5).map((x,i)=><li key={i}>{x}</li>)}</ul>:' هنوز شواهد کافی ثبت نشده است.'}</div>
+      {signalSnapshot.signal.conflicts?.length>0&&<div style={{fontSize:11,lineHeight:1.8,color:'#e6c98a'}}><b>تعارض‌ها و ریسک‌ها</b><ul style={{margin:'4px 0',paddingRight:18}}>{signalSnapshot.signal.conflicts.slice(0,5).map((x,i)=><li key={i}>{x}</li>)}</ul></div>}
+      {signalSnapshot.forecast&&<div style={{borderTop:'1px solid #263a32',paddingTop:8,fontSize:11,lineHeight:1.8}}><b>سناریوی {signalSnapshot.forecast.horizon}</b><div>جهت: {signalSnapshot.forecast.bias} · اطمینان: {signalSnapshot.forecast.confidence}%</div><div>بازه سناریویی: <b dir="ltr">{signalSnapshot.forecast.expectedLow==null?'—':money(signalSnapshot.forecast.expectedLow)} – {signalSnapshot.forecast.expectedHigh==null?'—':money(signalSnapshot.forecast.expectedHigh)}</b></div><div style={{color:'#e4c98e'}}>ابطال: {signalSnapshot.forecast.invalidation}</div></div>}
+      {signalSnapshot.warnings?.length>0&&<div style={{fontSize:10,color:'#e6c98a',lineHeight:1.7}}>هشدار داده: {signalSnapshot.warnings.slice(0,3).join(' · ')}</div>}
+     </div>}
+     <div style={{marginTop:8,fontSize:9,color:'#71877b',lineHeight:1.7}}>سیگنال فقط یک ارزیابی الگوریتمی است؛ درصد اطمینان احتمال سود یا نرخ برد اثبات‌شده نیست. در داده ناکافی، خروجی باید NO TRADE باشد.</div>
+    </section>
     <section style={panel}>
      <b>پنل تمرین خرید و فروش</b><p style={{fontSize:11,color:'#91a59b',lineHeight:1.8}}>ثبت سفارش فقط در حساب آزمایشی Futures انجام می‌شود. قیمت مرجع از فید بازار گرفته می‌شود؛ اجرای واقعی صرافی نیست.</p>
      {marketType==='SPOT'?<div style={{padding:12,borderRadius:9,background:'#201b10',color:'#e7cb8b',fontSize:11,lineHeight:1.8}}>معاملات Spot هنوز به موتور کاغذی متصل نشده‌اند. برای جلوگیری از ثبت سفارش در بازار اشتباه، فرم سفارش Spot غیرفعال است.</div>:<form onSubmit={openPaper} style={{display:'grid',gap:10}}>
