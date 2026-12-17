@@ -96,6 +96,26 @@ function multiplyDecimalStrings(left: unknown, right: unknown): string {
   const fraction = padded.slice(-scale).replace(/0+$/, '');
   return fraction ? whole + '.' + fraction : whole;
 }
+function canonicalDecimal(value: unknown): string {
+  if (typeof value !== 'string' && typeof value !== 'number') {
+    throw new Error('Toobit quantity is missing or is not a primitive decimal; reconciliation is blocked.');
+  }
+  const text = String(value).trim();
+  if (!/^\\d+(?:\\.\\d+)?$/.test(text)) {
+    throw new Error('Toobit quantity is missing or malformed; reconciliation is blocked.');
+  }
+  const [whole, fraction = ''] = text.split('.');
+  const normalizedFraction = fraction.replace(/0+$/, '');
+  return normalizedFraction ? BigInt(whole).toString() + '.' + normalizedFraction : BigInt(whole).toString();
+}
+function sumDecimalStrings(values: unknown[]): string {
+  const parts = values.map(value => canonicalDecimal(value).split('.'));
+  const scale = Math.max(0, ...parts.map(([, fraction = '']) => fraction.length));
+  const total = parts.reduce((sum, [whole, fraction = '']) =>
+    sum + BigInt(whole + fraction.padEnd(scale, '0')), 0n);
+  const padded = total.toString().padStart(scale + 1, '0');
+  return canonicalDecimal(scale ? padded.slice(0, -scale) + '.' + padded.slice(-scale) : padded);
+}
 function normalizeOrder(row: any) {
   const multiplier = Number(row?.contractMultiplier);
   const originalContracts = Number(row?.origQty ?? row?.quantity);
@@ -465,7 +485,24 @@ const adapter: ExchangeAdapter = {
         executionOrder: executionRaw, positionSnapshot: null, fills: null,
         blockers: ['Execution-order contract multiplier conflicts with current exchange contract metadata.'] };
     }
-    const executionOrder = normalizeOrder({ ...executionRaw, contractMultiplier: multiplierText });
+    const executionStatus = String(executionRaw.status || '').toUpperCase();
+    const knownExecutionStatuses = ['NEW', 'ORDER_NEW', 'PARTIALLY_FILLED', 'FILLED', 'ORDER_FILLED',
+      'CANCELED', 'ORDER_CANCELED', 'REJECTED', 'ORDER_REJECTED', 'EXPIRED', 'ORDER_EXPIRED'];
+    if (!knownExecutionStatuses.includes(executionStatus)) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder: executionRaw, positionSnapshot: null, fills: null,
+        blockers: ['Toobit returned an unknown regular execution-order status; lifecycle cannot be certified.'] };
+    }
+    const rawExecutedQty = executionRaw.executedQty ?? executionRaw.executeQty;
+    let executedQtyCanonical: string;
+    try {
+      executedQtyCanonical = canonicalDecimal(rawExecutedQty);
+    } catch (error) {
+      return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
+        executionOrder: executionRaw, positionSnapshot: null, fills: null,
+        blockers: [error instanceof Error ? error.message : 'Toobit execution quantity is unavailable.'] };
+    }
+    const executionOrder = normalizeOrder({ ...executionRaw, executedQty: executedQtyCanonical, contractMultiplier: multiplierText });
     if (normalizeToobitSymbol(executionOrder.symbol) !== expectedSymbol ||
         String(executionOrder.side || '').toUpperCase() !== String(algo.side || '').toUpperCase() ||
         String(executionOrder.positionSide || '').toUpperCase() !== String(algo.positionSide || '').toUpperCase()) {
@@ -489,10 +526,19 @@ const adapter: ExchangeAdapter = {
     const positionSnapshot = positions.find((row: any) =>
       normalizeToobitSymbol(row?.symbol) === expectedSymbol &&
       String(row?.positionSide || '').toUpperCase() === String(algo.positionSide || '').toUpperCase());
-    if (!positionSnapshot || !Number.isFinite(Number(positionSnapshot.contractQuantity))) {
+    let positionQuantityCanonical: string | null = null;
+    if (positionSnapshot) {
+      try {
+        positionQuantityCanonical = canonicalDecimal(positionSnapshot.position);
+      } catch {
+        positionQuantityCanonical = null;
+      }
+    }
+    if (!positionSnapshot || positionQuantityCanonical === null ||
+        !Number.isFinite(Number(positionSnapshot.contractQuantity))) {
       return { complete: false, state: 'RECONCILIATION_REQUIRED', triggered: true, algoOrder: algo,
-        executionOrder, positionSnapshot: null, fills,
-        blockers: ['No explicit matching Toobit position row was returned; absence is not proof of a flat position.'] };
+        executionOrder, positionSnapshot: positionSnapshot ?? null, fills,
+        blockers: ['Toobit did not return an explicit matching position row with a valid numeric quantity; absence or malformed quantity is not proof of a flat position.'] };
     }
     const fillBlockers = Number(executionOrder.executedContracts) > 0
       ? [...(fills?.blockers || []), ...(!fills?.complete ? ['Toobit execution fill history is incomplete.'] : []),
@@ -501,7 +547,7 @@ const adapter: ExchangeAdapter = {
     if (Number(executionOrder.executedContracts) > 0 && fillBlockers.length === 0) {
       try {
         const filledContracts = sumDecimalStrings((fills?.rows || []).map((row: any) => row.contractQty));
-        if (filledContracts !== canonicalDecimal(executionRaw.executedQty)) {
+        if (filledContracts !== executedQtyCanonical) {
           fillBlockers.push('Summed Toobit trade fills do not equal the regular execution order executedQty.');
         }
       } catch (error) {
