@@ -420,6 +420,8 @@ export async function disableTwoFactor(userId:string,password:string,code:string
     await client.query('DELETE FROM auth_recovery_codes WHERE user_id=$1',[userId]);
     await client.query('DELETE FROM auth_login_challenges WHERE user_id=$1',[userId]);
     await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+    // A pending second-factor challenge was authorized by the old password.
+    await client.query('DELETE FROM auth_login_challenges WHERE user_id=$1',[userId]);
     await client.query('COMMIT');
   } catch(error) {
     await client.query('ROLLBACK').catch(()=>undefined);
@@ -610,6 +612,8 @@ export async function rotateUserAccountToken(userId:string,password:string) {
     if(!rows[0]||!(await verifyPassword(password,rows[0].password_hash))) throw new Error('برای تعویض توکن، رمز عبور فعلی را درست وارد کن');
     await client.query('UPDATE users SET account_token_hash=$1,account_token_hint=$2,updated_at=NOW() WHERE id=$3',[tokenHash(accountToken),accountToken.slice(-6),userId]);
     await client.query('DELETE FROM auth_sessions WHERE user_id=$1',[userId]);
+    // Invalidate challenges issued before the account token was rotated.
+    await client.query('DELETE FROM auth_login_challenges WHERE user_id=$1',[userId]);
     await client.query('COMMIT');
     return accountToken;
   } catch(error) {
