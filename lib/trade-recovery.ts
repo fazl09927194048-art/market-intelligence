@@ -17,13 +17,26 @@ export function normalizeRecoveryPositions(response: any) {
   if (!rows) throw new Error('Exchange position snapshot has an unknown shape; recovery cannot be marked complete.');
   return rows.flatMap((row: any) => {
     const symbol = String(row?.symbol || '').trim().toUpperCase();
-    const signed = n(row?.positionAmt ?? row?.positionAmount);
+    if (!symbol) throw new Error('Exchange position row is missing its symbol; recovery cannot be marked complete.');
+    const rawSigned = row?.positionAmt ?? row?.positionAmount;
+    const rawQuantity = row?.quantity;
+    const hasSigned = rawSigned !== undefined && rawSigned !== null && rawSigned !== '';
+    const hasQuantity = rawQuantity !== undefined && rawQuantity !== null && rawQuantity !== '';
+    if (!hasSigned && !hasQuantity) throw new Error('Exchange position row is missing a verifiable quantity for ' + symbol + '.');
+    const signed = hasSigned ? Number(rawSigned) : Number(rawQuantity);
     const explicitSide = String(row?.positionSide || '').toUpperCase();
-    const quantity = Math.abs(n(row?.quantity) || signed);
-    const side = explicitSide === 'LONG' || explicitSide === 'SHORT'
-      ? explicitSide
-      : signed > 0 ? 'LONG' : signed < 0 ? 'SHORT' : '';
-    if (!symbol || !side || quantity <= 1e-12) return [];
+    const quantityValue = hasQuantity ? Number(rawQuantity) : Math.abs(signed);
+    if (!Number.isFinite(signed) || !Number.isFinite(quantityValue) || quantityValue < 0) {
+      throw new Error('Exchange position quantity is malformed for ' + symbol + '; recovery is inconclusive.');
+    }
+    const quantity = Math.abs(quantityValue);
+    const signedSide = signed > 0 ? 'LONG' : signed < 0 ? 'SHORT' : '';
+    if (explicitSide === 'LONG' || explicitSide === 'SHORT') {
+      if (signedSide && signedSide !== explicitSide) throw new Error('Exchange position side conflicts with its signed quantity for ' + symbol + '.');
+    }
+    const side = explicitSide === 'LONG' || explicitSide === 'SHORT' ? explicitSide : signedSide;
+    if (quantity <= 1e-12 || (!side && quantity <= 1e-12)) return [];
+    if (!side) throw new Error('Exchange position side is unknown for non-zero position ' + symbol + '.');
     return [{ symbol, side: side as 'LONG' | 'SHORT', quantity, raw: row }];
   });
 }
@@ -76,9 +89,11 @@ export function buildRecoveryFindings(input: {
         (remote.side === 'SHORT' && orderDirection === 'BUY');
       const status = String(order?.status || '').toUpperCase();
       const active = !status || ['NEW', 'OPEN', 'WORKING', 'ACCEPTED', 'PARTIALLY_FILLED'].includes(status);
-      const closing = order?.reduceOnly === true || order?.closePosition === true;
+      const reduceOnly = order?.reduceOnly === true || String(order?.reduceOnly).toLowerCase() === 'true';
+      const closePosition = order?.closePosition === true || String(order?.closePosition).toLowerCase() === 'true';
+      const closing = reduceOnly || closePosition;
       const qty = n(order?.baseQuantity ?? order?.quantity ?? order?.origQty);
-      const coversPosition = order?.closePosition === true || qty + 1e-12 >= remote.quantity;
+      const coversPosition = closePosition || qty + 1e-12 >= remote.quantity;
       return symbolMatches && stopKind && sideMatches && directionMatches && active && closing && coversPosition;
     });
     const protective = matchingStops.length > 0;
