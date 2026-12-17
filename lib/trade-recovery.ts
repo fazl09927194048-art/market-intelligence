@@ -62,8 +62,8 @@ export function buildRecoveryFindings(input: {
     const protective = (input.protection.orders || []).some((order: any) => {
       const symbolMatches = String(order?.symbol || '').toUpperCase() === remote.symbol;
       const type = String(order?.type || order?.origType || '').toUpperCase();
-      const isProtective = order?.reduceOnly === true || order?.closePosition === true ||
-        type.includes('STOP') || type.includes('TAKE_PROFIT');
+      const stopKind = type.includes('STOP') || String(order?.stopOrderType || '').toUpperCase() === 'STOP_LOSS';
+      const isProtective = stopKind && (order?.reduceOnly === true || order?.closePosition === true || stopKind);
       const orderSide = String(order?.positionSide || '').toUpperCase();
       return symbolMatches && isProtective && (!orderSide || orderSide === 'BOTH' || orderSide === remote.side);
     });
@@ -71,7 +71,7 @@ export function buildRecoveryFindings(input: {
       findings.push({
         code: 'POSITION_UNPROTECTED', severity: 'CRITICAL',
         symbol: remote.symbol, side: remote.side, quantity: remote.quantity,
-        message: 'No matching native protective order was found in a complete exchange snapshot. Manual review is required; DRO will not place a replacement automatically.'
+        message: 'No matching native stop-loss order was found in a complete exchange snapshot. Manual review is required; DRO will not place a replacement automatically.'
       });
     }
   }
