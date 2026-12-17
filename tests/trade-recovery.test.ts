@@ -84,3 +84,28 @@ test('keeps partially filled canceled trades in exposure reconciliation when rem
   });
   assert.deepEqual(findings, []);
 });
+
+
+test('fails closed when a non-empty exchange position has malformed quantity', () => {
+  assert.throws(() => normalizeRecoveryPositions({ positions: [
+    { symbol: 'BTCUSDT', positionAmt: 'not-a-number' },
+  ] }), /malformed/);
+});
+
+test('accepts native string booleans from Binance protection snapshots', () => {
+  const findings = buildRecoveryFindings({
+    remotePositions: [remote],
+    localTrades: [trade],
+    protection: { complete: true, orders: [{
+      symbol: 'BTCUSDT', type: 'STOP_MARKET', side: 'SELL',
+      reduceOnly: 'true', closePosition: 'false', status: 'NEW', origQty: '0.5',
+    }] },
+  });
+  assert.deepEqual(findings, []);
+});
+
+test('does not mark a malformed position row as flat', () => {
+  assert.throws(() => normalizeRecoveryPositions({ positions: [
+    { symbol: 'ETHUSDT', positionAmt: '', quantity: 'bad', positionSide: 'LONG' },
+  ] }), /malformed/);
+});
