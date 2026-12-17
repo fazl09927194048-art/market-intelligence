@@ -1,7 +1,7 @@
 import { consumeRateLimit } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 export const dynamic='force-dynamic';
-type MarketType='SPOT'|'FUTURES';type Exchange='BINANCE'|'TOOBIT';
+type MarketType='SPOT'|'FUTURES';type Exchange='BINANCE'|'TOOBIT'|'BYBIT';
 type MarketRow={symbol:string;name:string;baseAsset:string;quoteAsset:string;price:number;change24h:number;volume24h:number;high24h:number;low24h:number;source:string;marketType:MarketType;exchange:Exchange;quality:'live'};
 const TIMEOUT_MS=7000,CACHE_MS=10000;
 const cache=new Map<string,{at:number;markets:MarketRow[]}>();
@@ -11,7 +11,7 @@ export async function GET(request:NextRequest){
  if(!rate.allowed)return NextResponse.json({error:'Too many market-universe requests.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  const marketType=(request.nextUrl.searchParams.get('type')||'FUTURES').toUpperCase() as MarketType;
  const exchange=(request.nextUrl.searchParams.get('exchange')||'BINANCE').toUpperCase() as Exchange;
- if(!['SPOT','FUTURES'].includes(marketType)||!['BINANCE','TOOBIT'].includes(exchange))return NextResponse.json({error:'Unsupported exchange or market type.'},{status:400});
+ if(!['SPOT','FUTURES'].includes(marketType)||!['BINANCE','TOOBIT','BYBIT'].includes(exchange))return NextResponse.json({error:'Unsupported exchange or market type.'},{status:400});
  const key=exchange+':'+marketType,now=Date.now(),cached=cache.get(key);
  if(cached&&now-cached.at<=CACHE_MS)return NextResponse.json({markets:cached.markets,count:cached.markets.length,exchange,marketType,dataValid:true,cached:true,fetchedAt:new Date(cached.at).toISOString()},{headers:{'Cache-Control':'no-store'}});
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),TIMEOUT_MS);
@@ -31,6 +31,34 @@ export async function GET(request:NextRequest){
     const price=num(t.lastPrice),change24h=num(t.priceChangePercent),volume24h=num(t.quoteVolume),high24h=num(t.highPrice),low24h=num(t.lowPrice);
     if(price===null||price<=0||change24h===null||volume24h===null||volume24h<0||high24h===null||low24h===null||low24h<=0||high24h<low24h)continue;
     markets.push({symbol:item.symbol,name:item.baseAsset,baseAsset:item.baseAsset,quoteAsset:'USDT',price,change24h,volume24h,high24h,low24h,source:marketType==='SPOT'?'Binance Spot':'Binance USD-M Futures',marketType,exchange,quality:'live'});
+   }
+  }else if(exchange==='BYBIT'){
+   const base='https://api.bybit.com/v5/market',category=marketType==='SPOT'?'spot':'linear';
+   const [tickerResponse,instruments]=await Promise.all([
+    fetch(base+'/tickers?category='+category,{signal:controller.signal,cache:'no-store'}),
+    (async()=>{
+     const all:any[]=[];let cursor='';
+     for(let page=0;page<20;page++){
+      const params=new URLSearchParams({category,limit:'1000',status:'Trading'});if(cursor)params.set('cursor',cursor);
+      const response=await fetch(base+'/instruments-info?'+params.toString(),{signal:controller.signal,cache:'no-store'});
+      if(!response.ok)throw new Error('Bybit instrument catalogue HTTP '+response.status);
+      const payload=await response.json();if(payload?.retCode!==0||!Array.isArray(payload?.result?.list))throw new Error(payload?.retMsg||'Malformed Bybit instruments response');
+      all.push(...payload.result.list);cursor=String(payload.result.nextPageCursor||'');if(!cursor||marketType==='SPOT')break;
+     }
+     return all;
+    })()
+   ]);
+   if(!tickerResponse.ok)throw new Error('Bybit ticker feed HTTP '+tickerResponse.status);
+   const tickerBody=await tickerResponse.json();if(tickerBody?.retCode!==0||!Array.isArray(tickerBody?.result?.list))throw new Error(tickerBody?.retMsg||'Malformed Bybit ticker response');
+   const tm=new Map<string,any>();for(const t of tickerBody.result.list)if(typeof t?.symbol==='string')tm.set(t.symbol,t);
+   for(const item of instruments){
+    if(item?.status!=='Trading'||item.quoteCoin!=='USDT'||typeof item.symbol!=='string')continue;
+    if(marketType==='SPOT'?item.symbol.endsWith('USDT')!==true:item.contractType!=='LinearPerpetual'||item.settleCoin!=='USDT')continue;
+    const t=tm.get(item.symbol);if(!t)continue;
+    const price=num(t.lastPrice),changeRaw=num(t.price24hPcnt),volumeRaw=num(marketType==='SPOT'?t.turnover24h:t.turnover24h),high24h=num(t.highPrice24h),low24h=num(t.lowPrice24h);
+    if(price===null||price<=0||changeRaw===null||volumeRaw===null||volumeRaw<0||high24h===null||low24h===null||low24h<=0||high24h<low24h)continue;
+    const volume24h=volumeRaw;
+    markets.push({symbol:item.symbol,name:String(item.baseCoin||item.baseAsset||item.symbol.replace(/USDT$/,'')),baseAsset:String(item.baseCoin||item.baseAsset||''),quoteAsset:'USDT',price,change24h:changeRaw*100,volume24h,high24h,low24h,source:marketType==='SPOT'?'Bybit Spot':'Bybit USDT Linear Perpetual',marketType,exchange,quality:'live'});
    }
   }else{
    const base='https://api.toobit.com';
