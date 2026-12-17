@@ -65,18 +65,19 @@ export function buildImageTradePlan(vision: VisionResult): ImageTradePlan {
   return {available:true,side,entry:p,stopLoss:sl,takeProfits:tps,stopLossPct:stopPct,takeProfitPcts:tpp,stopLossPnlPer1000Usd:stopPct*10,takeProfitPnlPer1000Usd:tpp.map(x=>x*10),riskReward:rr,basis:'IMAGE_VISIBLE_LEVELS',warnings};
 }
 
-export async function analyzeChartImage(imageData:string,liveContext:unknown):Promise<VisionResult>{
-  const endpoint=(process.env.DRO_VISION_ENDPOINT||'https://api.openai.com/v1/chat/completions').replace(/\/$/,'');
-  const key=process.env.DRO_VISION_API_KEY||process.env.OPENAI_API_KEY||'';
-  const model=process.env.DRO_VISION_MODEL||process.env.OPENAI_VISION_MODEL||'gpt-4o-mini';
+export async function analyzeChartImage(imageData:string,liveContext:unknown,providerConfig?:{apiKey?:string;baseUrl?:string;visionModel?:string;visionEnabled?:boolean}):Promise<VisionResult>{
+  const endpoint=(providerConfig?.baseUrl||'https://api.openai.com/v1').replace(/\/$/,'')+'/chat/completions';
+  const key=providerConfig?.apiKey||process.env.DRO_VISION_API_KEY||process.env.OPENAI_API_KEY||'';
+  const model=providerConfig?.visionModel||process.env.DRO_VISION_MODEL||process.env.OPENAI_VISION_MODEL||'gpt-4o-mini';
+  if(providerConfig?.visionEnabled===false)return {available:false,direction:'UNKNOWN',confidence:0,visualQuality:0,uncertainty:['Chart vision is disabled in DRO AI settings.'],error:'VISION_DISABLED'};
   if(!key)return {available:false,direction:'UNKNOWN',confidence:0,visualQuality:0,uncertainty:['No server-side vision provider is configured. Image bytes were received but semantic visual extraction cannot be truthfully claimed.'],error:'VISION_PROVIDER_NOT_CONFIGURED'};
 
   const system=`You are the chart-vision evidence extractor for FLI/DRO. Inspect ONLY what is actually visible in the uploaded image. Do not invent unreadable values. Extract every useful chart fact: symbol, timeframe, current/last visible price, price scale, candle structure, trend, market structure, swing highs/lows, support/resistance, breakouts/fakeouts, liquidity sweeps, gaps, visible volume/order-flow overlays, indicators and their visible values, divergences, chart patterns, annotations, and visual quality. Distinguish observed facts from inference. Return STRICT JSON only with keys: symbol,timeframe,lastVisiblePrice,direction,confidence,visualQuality,trend,marketStructure,support,resistance,patterns,liquidity,volumeContext,indicatorContext,invalidation,evidence,uncertainty,observations. direction must be BULLISH/BEARISH/NEUTRAL/UNKNOWN. support/resistance are arrays of numbers only when readable. confidence and visualQuality 0-100. Never fabricate hidden values.`;
 
   const userPayload={liveContext,task:'Extract a complete visual evidence packet from THIS chart. Cross-check only as a consistency aid; live context is not permission to invent image facts.',image:imageData};
   try{
-    const r=await fetch(endpoint+'/chat/completions',{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${key}`},body:JSON.stringify({model,messages:[{role:'system',content:system},{role:'user',content:[{type:'text',text:JSON.stringify(userPayload)},{type:'image_url',image_url:{url:imageData,detail:'high'}}]}],temperature:0,max_tokens:2400}),cache:'no-store',signal:AbortSignal.timeout(15_000)});
-    if(!r.ok){const t=await r.text().catch(()=> '');throw new Error(`Vision provider ${r.status}: ${t.slice(0,300)}`)}
+    const r=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization:`Bearer ${key}`},body:JSON.stringify({model,messages:[{role:'system',content:system},{role:'user',content:[{type:'text',text:JSON.stringify(userPayload)},{type:'image_url',image_url:{url:imageData,detail:'high'}}]}],temperature:0,max_tokens:2400}),cache:'no-store',signal:AbortSignal.timeout(15_000)});
+    if(!r.ok){const t=await r.text().catch(()=> '');const safeDetail=t.slice(0,300).split(key).join('[REDACTED]');throw new Error(`Vision provider ${r.status}: ${safeDetail}`)}
     const j:any=await r.json();
     const text=typeof j?.choices?.[0]?.message?.content==='string'?j.choices[0].message.content:'';
     const x=parseJson(text);

@@ -8,6 +8,7 @@ import { persistPrediction, getPersistentConversation, persistConversationMessag
 import { getSessionUserId } from '@/lib/exchange/session';
 import { resolveActiveTrades, executeCloseCommand as executeTrackedClose } from '@/lib/trade-command-engine';
 import { analyzeChartImage, buildImageTradePlan } from '@/lib/chart-vision';
+import { getDroAiProviderConfig, publicDroAiConfig } from '@/lib/dro-ai-provider';
 
 export const dynamic = 'force-dynamic';
 
@@ -182,15 +183,32 @@ function buildIndependentReply(cycle: any, message: string, imageAttached: boole
   return lines.join('\n');
 }
 
-async function generateConversationalReply(message:string,history:any[],cycle:any,chartVision:any,imageTradePlan:any):Promise<{text:string|null;mode:'provider'|'rules';provider?:string;error?:string}> {
-  const key=process.env.DRO_CHAT_API_KEY||process.env.OPENAI_API_KEY||'';
-  if(!key)return {text:null,mode:'rules',error:'CHAT_PROVIDER_NOT_CONFIGURED'};
-  const endpoint=(process.env.DRO_CHAT_ENDPOINT||'https://api.openai.com/v1/chat/completions').replace(/\/$/, '');
-  const model=process.env.DRO_CHAT_MODEL||process.env.OPENAI_CHAT_MODEL||'gpt-4o-mini';
-  const system='You are DRO, the conversational intelligence interface for a crypto market-analysis platform. Answer the actual user message directly in the user’s language. Maintain multi-turn context, ask a concise clarification if needed, and never repeat a generic report unless asked. Treat supplied market data and chart-vision output as evidence, not guaranteed truth. Do not invent image readings, prices, trades, or probabilities. Never claim a trade was executed unless execution data explicitly confirms it. Distinguish market scenario P/L percentages from actual account P/L. For trade ideas, respect the risk gate and say NO TRADE when it blocks entry. You may discuss general topics beyond trading; be clear about the limits of the internal market engine.';
-  const payload={symbol:cycle?.symbol,interval:cycle?.interval,liveMarket:{price:cycle?.marketData?.futures?.price??cycle?.marketData?.spot?.price,regime:cycle?.intelligenceScore?.regime,dataValid:cycle?.dataValid,signal:cycle?.signal,tradePlan:cycle?.tradePlan,forecast:cycle?.forecast,consensus:cycle?.consensus,risk:cycle?.risk,invalidation:cycle?.invalidation,warnings:cycle?.warnings},chartVision:chartVision?{available:chartVision.available,direction:chartVision.direction,confidence:chartVision.confidence,visualQuality:chartVision.visualQuality,symbol:chartVision.symbol,timeframe:chartVision.timeframe,lastVisiblePrice:chartVision.lastVisiblePrice,trend:chartVision.trend,marketStructure:chartVision.marketStructure,support:chartVision.support,resistance:chartVision.resistance,patterns:chartVision.patterns,evidence:chartVision.evidence,uncertainty:chartVision.uncertainty,error:chartVision.error}:null,imageTradePlan};
+async function generateConversationalReply(message:string,history:any[],cycle:any,chartVision:any,imageTradePlan:any,providerConfig:any):Promise<{text:string|null;mode:'provider'|'rules';provider?:string;error?:string}> {
+  const key=providerConfig?.apiKey||'';
+  if(!key||providerConfig?.chatEnabled===false)return {text:null,mode:'rules',error:providerConfig?.chatEnabled===false?'CHAT_PROVIDER_DISABLED':'CHAT_PROVIDER_NOT_CONFIGURED'};
+  const endpoint=(providerConfig?.baseUrl||'https://api.openai.com/v1').replace(/\/$/, '')+'/chat/completions';
+  const model=providerConfig?.chatModel||'gpt-4o-mini';
+  const system='You are DRO, the conversational intelligence interface for a crypto market-analysis platform. Answer the actual user message directly in the user’s language. Maintain multi-turn context, ask a concise clarification if needed, and never repeat a generic report unless asked. You are given a structured evidence packet from the independent DRO engine: live Futures-first market data, technical structure, derivatives and microstructure, 33 specialist reports, analyst disagreements, scenarios, cognitive governance, risk and invalidation gates, news, and optional chart vision. Synthesize these sources; identify agreement, disagreement, missing evidence and freshness limits. Distinguish observed facts, engine outputs and your own inference. Do not invent image readings, prices, trades, analyst reports, or probabilities. Never claim a trade was executed unless execution data explicitly confirms it. Distinguish market scenario P/L percentages from actual account P/L. For trade ideas, respect the risk gate, cognitive veto, strategy selection and invalidation; say NO TRADE whenever any required gate blocks entry. Do not override DRO safety gates. You may discuss general topics beyond trading; be clear about the limits of the available evidence.';
+  const futures=cycle?.marketData?.futures||{};
+  const spot=cycle?.marketData?.spot||{};
+  const payload={
+    symbol:cycle?.symbol,interval:cycle?.interval,generatedAt:cycle?.generatedAt,dataValid:cycle?.dataValid,
+    liveMarket:{
+      futures:{price:futures.price,fundingRate:futures.fundingRate,openInterest:futures.openInterest,volume24h:futures.volume24h,high24h:futures.high24h,low24h:futures.low24h,candles:Array.isArray(futures.candles)?futures.candles.slice(-8):[],orderBook:{bids:Array.isArray(futures.orderBook?.bids)?futures.orderBook.bids.slice(0,8):[],asks:Array.isArray(futures.orderBook?.asks)?futures.orderBook.asks.slice(0,8):[]},trades:Array.isArray(futures.trades)?futures.trades.slice(-20):[]},
+      spot:{price:spot.price,volume24h:spot.volume24h,high24h:spot.high24h,low24h:spot.low24h},
+      microstructure:cycle?.marketData?.microstructure,derivatives:cycle?.marketData?.derivatives,sourceHealth:cycle?.sourceHealth||cycle?.marketData?.sourceHealth,
+      regime:cycle?.intelligenceScore?.regime,
+    },
+    decision:{signal:cycle?.signal,tradePlan:cycle?.tradePlan,forecast:cycle?.forecast,consensus:cycle?.consensus,scenarios:cycle?.scenarios,risk:cycle?.risk,invalidation:cycle?.invalidation,confidenceGate:cycle?.confidenceGate,decisionTrace:cycle?.decisionTrace,cognitiveGovernance:cycle?.cognitiveCore?.decision,strategySelection:cycle?.strategySelection,warnings:cycle?.warnings},
+    specialistReports:Array.isArray(cycle?.analysts)?cycle.analysts.slice(0,33).map((a:any)=>({id:a.id,name:a.name,specialty:a.specialty,direction:a.direction,score:a.score,confidence:a.confidence,thesis:a.thesis,independentMethod:a.independentMethod,conflicts:a.conflicts,evidence:a.evidence,memory:a.memory})):[],
+    technical:cycle?.technical,multiTimeframe:cycle?.multiTimeframe,newsImpact:cycle?.newsImpact,
+    news:Array.isArray(cycle?.news)?cycle.news.slice(0,12).map((n:any)=>({title:n.title,source:n.source,category:n.category,publishedAt:n.publishedAt,summary:n.summary,url:n.url})):[],
+    events:Array.isArray(cycle?.events)?cycle.events.slice(0,8):[],
+    chartVision:chartVision?{available:chartVision.available,direction:chartVision.direction,confidence:chartVision.confidence,visualQuality:chartVision.visualQuality,symbol:chartVision.symbol,timeframe:chartVision.timeframe,lastVisiblePrice:chartVision.lastVisiblePrice,trend:chartVision.trend,marketStructure:chartVision.marketStructure,support:chartVision.support,resistance:chartVision.resistance,patterns:chartVision.patterns,evidence:chartVision.evidence,uncertainty:chartVision.uncertainty,error:chartVision.error}:null,
+    imageTradePlan,
+  };
   try{
-    const response=await fetch(endpoint+'/chat/completions',{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({model,temperature:0.3,max_tokens:1200,messages:[{role:'system',content:system},{role:'system',content:'Current structured context: '+JSON.stringify(payload)},...history.slice(-10).map((m:any)=>({role:m.role==='assistant'?'assistant':'user',content:String(m.text||'').slice(0,3000)})),{role:'user',content:message||'Please analyze the uploaded chart using the supplied vision evidence.'}]}),cache:'no-store',signal:AbortSignal.timeout(18000)});
+    const response=await fetch(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+key},body:JSON.stringify({model,temperature:providerConfig?.temperature??0.3,max_tokens:providerConfig?.maxTokens??1400,messages:[{role:'system',content:system},{role:'system',content:'Current structured context (bounded snapshot): '+safeText(payload,48000)},...history.slice(-8).map((m:any)=>({role:m.role==='assistant'?'assistant':'user',content:String(m.text||'').slice(0,1500)})),{role:'user',content:safeText(message||'Please analyze the uploaded chart using the supplied vision evidence.',6000)}]}),cache:'no-store',signal:AbortSignal.timeout(18000)});
     if(!response.ok)throw new Error('chat provider returned HTTP '+response.status);
     const data:any=await response.json();const text=typeof data?.choices?.[0]?.message?.content==='string'?data.choices[0].message.content.trim():'';
     if(!text)throw new Error('chat provider returned an empty answer');
@@ -199,6 +217,7 @@ async function generateConversationalReply(message:string,history:any[],cycle:an
 }
 
 export async function GET(request: NextRequest) {
+  const providerConfig = await getDroAiProviderConfig(await getSessionUserId());
   const symbol = safeText(request.nextUrl.searchParams.get('symbol') || 'BTCUSDT', 20);
   const interval = safeText(request.nextUrl.searchParams.get('interval') || '15m', 10);
   return NextResponse.json({
@@ -206,8 +225,9 @@ export async function GET(request: NextRequest) {
     service: 'DRO Independent Intelligence',
     provider: 'internal-engine',
     configured: true,
-    chatProviderConfigured: Boolean(process.env.DRO_CHAT_API_KEY || process.env.OPENAI_API_KEY),
-    visionProviderConfigured: Boolean(process.env.DRO_VISION_API_KEY || process.env.OPENAI_API_KEY),
+    chatProviderConfigured: Boolean(providerConfig.apiKey && providerConfig.chatEnabled),
+    visionProviderConfigured: Boolean(providerConfig.apiKey && providerConfig.visionEnabled),
+    aiProvider: publicDroAiConfig(providerConfig),
     apiKeyRequired: false,
     symbol,
     interval,
@@ -287,13 +307,14 @@ export async function POST(request: NextRequest) {
 
     const clientHistory = normalizeHistory(body?.history);
     const sessionUserId = await getSessionUserId();
+    const providerConfig = await getDroAiProviderConfig(sessionUserId);
     let persistedHistory: any[] = [];
     if (!clientHistory.length) {
       try { persistedHistory = await getPersistentConversation(sessionUserId, 12); } catch { persistedHistory = []; }
     }
     // Never fall back to process-global memory: it can mix different sessions on a shared server.
     const history = clientHistory.length ? clientHistory : persistedHistory;
-    const chartVision = imageData ? await analyzeChartImage(imageData,{symbol,interval,chartData,clientContext:context}) : null;
+    const chartVision = imageData ? await analyzeChartImage(imageData,{symbol,interval,chartData,clientContext:context},providerConfig) : null;
     const imageTradePlan = chartVision ? buildImageTradePlan(chartVision) : null;
     const centralIntelligence = await runIntelligenceCycle(symbol, interval, null, chartVision);
     if (imageTradePlan?.available) {
@@ -338,7 +359,7 @@ export async function POST(request: NextRequest) {
     const work = (async () => {
       const responseCycle=imageData?{...centralIntelligence,chartVision,imageTradePlan}:centralIntelligence;
       if (message) await persistConversationMessage(sessionUserId, 'user', message).catch(() => false);
-      const generated = await generateConversationalReply(message, history, responseCycle, chartVision, imageTradePlan);
+      const generated = await generateConversationalReply(message, history, responseCycle, chartVision, imageTradePlan, providerConfig);
       const text = generated.text || buildIndependentReply(responseCycle, message, Boolean(imageData), history);
       await persistConversationMessage(sessionUserId, 'assistant', text).catch(() => false);
       return {
