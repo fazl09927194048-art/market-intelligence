@@ -52,6 +52,33 @@ async function migrateLegacySession(databaseUserId: string, legacyCookieValue: s
       AND NOT EXISTS (SELECT 1 FROM risk_settings current WHERE current.user_id=$1)`, [databaseUserId, legacyCookieValue]);
     await client.query('UPDATE trading_profiles SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
     await client.query('UPDATE audit_logs SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
+
+    // Preserve legacy demo-wallet funds and ledger history when an anonymous browser
+    // identity is first linked to a real account. Merge rather than discard either side.
+    const demoAccountsTable = await client.query("SELECT to_regclass('public.demo_accounts') AS table_name");
+    if (demoAccountsTable.rows[0]?.table_name) {
+      const legacyAccount = await client.query('SELECT balance,total_funded,next_funding_at FROM demo_accounts WHERE user_id=$1 FOR UPDATE', [legacyCookieValue]);
+      if (legacyAccount.rows[0]) {
+        const currentAccount = await client.query('SELECT user_id FROM demo_accounts WHERE user_id=$1 FOR UPDATE', [databaseUserId]);
+        if (currentAccount.rows[0]) {
+          await client.query(`UPDATE demo_accounts current SET
+            balance=current.balance+legacy.balance,
+            total_funded=current.total_funded+legacy.total_funded,
+            next_funding_at=LEAST(current.next_funding_at,legacy.next_funding_at),
+            updated_at=NOW()
+            FROM demo_accounts legacy
+            WHERE current.user_id=$1 AND legacy.user_id=$2`, [databaseUserId, legacyCookieValue]);
+          await client.query('DELETE FROM demo_accounts WHERE user_id=$1', [legacyCookieValue]);
+        } else {
+          await client.query('UPDATE demo_accounts SET user_id=$1,updated_at=NOW() WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
+        }
+      }
+    }
+    const demoLedgerTable = await client.query("SELECT to_regclass('public.demo_ledger') AS table_name");
+    if (demoLedgerTable.rows[0]?.table_name) {
+      await client.query('UPDATE demo_ledger SET user_id=$1 WHERE user_id=$2', [databaseUserId, legacyCookieValue]);
+    }
+
     await client.query('INSERT INTO exchange_identity_migrations(legacy_cookie_hash,user_id) VALUES($1,$2) ON CONFLICT(legacy_cookie_hash) DO UPDATE SET user_id=EXCLUDED.user_id,migrated_at=NOW()', [legacyHash, databaseUserId]);
     await client.query('COMMIT');
   } catch (error) {
