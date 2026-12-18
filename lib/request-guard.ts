@@ -4,9 +4,13 @@ const WINDOW_MS=60_000;
 const MAX_KEYS=5000;
 
 function clientKey(request:Request,scope:string){
+  // Forwarded IP headers are client-controlled unless the deployment's trusted
+  // reverse proxy overwrites them and TRUST_PROXY_HEADERS is explicitly enabled.
+  if(process.env.TRUST_PROXY_HEADERS!=='true') return `${scope}:untrusted-proxy-disabled`;
   const forwarded=request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
   const real=request.headers.get('x-real-ip')?.trim();
-  return `${scope}:${forwarded||real||'unknown'}`;
+  const address=forwarded||real||'unknown';
+  return `${scope}:${address}`;
 }
 
 export function consumeRateLimit(request:Request,scope:string,limit:number){
