@@ -28,7 +28,6 @@ try {
     await client.query("INSERT INTO dro_schema_migrations(version,checksum) VALUES($1,$2)", ["001_dro_test_baseline", checksum]);
     console.log("Baseline migration applied successfully to dro_test_db.");
   }
-  await client.query("COMMIT");
   const expectedTables = [
   "users",
   "auth_sessions",
@@ -97,6 +96,8 @@ try {
     if (!found.rowCount) throw new Error(`Schema verification failed; missing column ${table}.${column}`);
   }
   console.log(`Schema verified: ${expectedTables.length} required tables and ${criticalColumns.length} critical columns.`);
+  // Commit only after every schema check passes, so failures roll back the baseline DDL.
+  await client.query("COMMIT");
 } catch (error) {
   await client.query("ROLLBACK").catch(() => {});
   throw error;
