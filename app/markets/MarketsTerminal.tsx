@@ -56,7 +56,7 @@ export default function MarketsTerminal(){
  useEffect(()=>{loadMarkets();const id=window.setInterval(loadMarkets,15000);return()=>window.clearInterval(id)},[loadMarkets]);
  useEffect(()=>{loadCandles()},[loadCandles]);
  useEffect(()=>{
-  let dead=false,ws:WebSocket|null=null,retry:number|undefined,attempt=0;
+  let dead=false,ws:WebSocket|null=null,retry:number|undefined,attempt=0,lastMessageAt=Date.now(),pongTimeout:number|undefined;
   setTicker(null);setFeed('CONNECTING');setCandles([]);
   const schedule=()=>{if(dead||retry)return;setFeed('REST');retry=window.setTimeout(()=>{retry=undefined;attempt++;connect()},Math.min(15000,1000*2**attempt))};
   const connect=()=>{
@@ -79,7 +79,26 @@ export default function MarketsTerminal(){
       const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());
      }catch{}};
     }else if(exchange==='OKX'){
-     setFeed('REST');return;
+     const okxInterval:Record<string,string>={'1m':'candle1m','5m':'candle5m','15m':'candle15m','30m':'candle30m','1h':'candle1H','4h':'candle4H','1d':'candle1D','1w':'candle1W'};
+     ws=new WebSocket('wss://wseea.okx.com/ws/v5/business');
+     ws.onopen=()=>{attempt=0;lastMessageAt=Date.now();if(!dead)ws?.send(JSON.stringify({op:'subscribe',args:[{channel:okxInterval[interval]||'candle15m',instId:symbol}]}))};
+     ws.onmessage=e=>{
+      lastMessageAt=Date.now();
+      if(e.data==='pong'){if(pongTimeout)window.clearTimeout(pongTimeout);pongTimeout=undefined;return}
+      try{
+       const payload=JSON.parse(e.data);
+       if(payload?.event||payload?.arg?.channel?.indexOf('candle')!==0||!Array.isArray(payload?.data))return;
+       const rows=payload.data.map((row:any)=>{
+        if(!Array.isArray(row)||row.length<9)return null;
+        const time=Number(row[0]),open=Number(row[1]),high=Number(row[2]),low=Number(row[3]),close=Number(row[4]),volume=Number(market==='FUTURES'?row[6]:row[5]),confirm=String(row[8]);
+        if(![time,open,high,low,close,volume].every(Number.isFinite)||!Number.isSafeInteger(time)||time<=0||open<=0||high<Math.max(open,close,low)||low>Math.min(open,close)||volume<0||!['0','1'].includes(confirm))return null;
+        return {time,open,high,low,close,volume};
+       }).filter((row:Candle|null):row is Candle=>row!==null);
+       if(!rows.length)return;
+       setCandles(prev=>{const next=prev.slice();for(const candle of rows){const i=next.findIndex(x=>x.time===candle.time);if(i>=0)next[i]=candle;else next.push(candle)}return next.sort((a,b)=>a.time-b.time).slice(-180)});
+       const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());setFeed('LIVE');setError('');
+      }catch{}
+     };
     }else{
      const stream=symbol.toLowerCase(),base=market==='SPOT'?'wss://stream.binance.com:9443/ws/':'wss://fstream.binance.com/ws/';
      ws=new WebSocket(base+stream+'@kline_'+interval);
@@ -90,8 +109,18 @@ export default function MarketsTerminal(){
    }catch{schedule()}
   };
   connect();
-  const heartbeat=window.setInterval(()=>{if(ws?.readyState===WebSocket.OPEN)try{ws.send(JSON.stringify(exchange==='BYBIT'?{op:'ping'}:{ping:Date.now()}))}catch{}},20000);
-  return()=>{dead=true;window.clearInterval(heartbeat);if(retry)window.clearTimeout(retry);ws?.close()};
+  const heartbeat=window.setInterval(()=>{
+   if(ws?.readyState!==WebSocket.OPEN)return;
+   try{
+    if(exchange==='OKX'){
+     if(Date.now()-lastMessageAt>=20000&&!pongTimeout){
+      ws.send('ping');
+      pongTimeout=window.setTimeout(()=>{pongTimeout=undefined;if(!dead&&ws?.readyState===WebSocket.OPEN)ws.close()},8000);
+     }
+    }else ws.send(JSON.stringify(exchange==='BYBIT'?{op:'ping'}:{ping:Date.now()}));
+   }catch{if(exchange==='OKX')ws?.close()}
+  },5000);
+  return()=>{dead=true;window.clearInterval(heartbeat);if(retry)window.clearTimeout(retry);if(pongTimeout)window.clearTimeout(pongTimeout);ws?.close()};
  },[market,exchange,symbol,interval]);
  useEffect(()=>{
   if(exchange==='BINANCE'||feed==='LIVE')return;
