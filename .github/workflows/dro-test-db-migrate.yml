@@ -14,8 +14,15 @@ jobs:
       - name: Require explicit test-only confirmation
         env:
           CONFIRMATION: ${{ inputs.confirm_test_database }}
+        shell: bash
         run: |
-          test "$CONFIRMATION" = "APPLY-DRO-TEST-DB" || { echo "Confirmation mismatch; refusing to run."; exit 1; }
+          # Trim only leading/trailing whitespace from the manually entered token.
+          CONFIRMATION="${CONFIRMATION#"${CONFIRMATION%%[![:space:]]*}"}"
+          CONFIRMATION="${CONFIRMATION%"${CONFIRMATION##*[![:space:]]}"}"
+          if [[ "$CONFIRMATION" != "APPLY-DRO-TEST-DB" ]]; then
+            echo "Confirmation mismatch; refusing to run."
+            exit 1
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
