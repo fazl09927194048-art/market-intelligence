@@ -8,3 +8,23 @@
 .metricGrid article b{font-size:clamp(16px,2vw,22px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .metricGrid article span{font-size:11px;color:#8da0b7}
 @media(max-width:760px){.metricGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* Interactive chart and watchlist controls */
+.plot{touch-action:none;user-select:none}
+.plot:fullscreen{height:100vh;width:100vw;background:#05080c;padding:18px;box-sizing:border-box}
+.plot:fullscreen svg{height:calc(100vh - 36px)}
+.toolbar button{white-space:nowrap}
+.favoriteStar{display:inline-grid!important;place-items:center;min-width:28px;color:#e8c66e!important;font-size:19px!important;cursor:pointer;border-radius:6px;padding:3px}
+.favoriteStar:hover{background:#242017}
+.assetList button{gap:8px}
+.assetList button>span:nth-child(2){margin-left:auto}
+.chartTools{min-height:42px}
+@media(max-width:650px){
+ .toolbar>div:last-child{display:flex;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px;max-width:100%}
+ .toolbar>div:last-child button{flex:0 0 auto}
+ .plot{height:min(58vh,430px);min-height:280px}
+ .plot:fullscreen{height:100vh;min-height:100vh}
+ .chartHead{padding:12px}
+ .chartFoot{gap:8px;flex-wrap:wrap}
+ .assetList{max-height:420px}
+}
