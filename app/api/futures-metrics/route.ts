@@ -7,7 +7,7 @@ export async function GET(request:NextRequest){
  if(!rate.allowed)return NextResponse.json({error:'Too many requests.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  const exchange=(request.nextUrl.searchParams.get('exchange')||'BINANCE').toUpperCase(),symbol=(request.nextUrl.searchParams.get('symbol')||'BTCUSDT').toUpperCase();
  if(!['BINANCE','TOOBIT','BYBIT'].includes(exchange)||!(/^[A-Z0-9-]{2,32}$/.test(symbol)))return NextResponse.json({error:'Invalid exchange or symbol.'},{status:400});
- if(symbol.includes('-')&&exchange!=='TOOBIT'||!symbol.includes('-')&&exchange==='TOOBIT')return NextResponse.json({error:'Symbol format does not match the selected exchange.'},{status:400});
+ if((exchange==='TOOBIT'&&!symbol.includes('-'))||(exchange==='OKX'&&!symbol.endsWith('-USDT-SWAP'))||(['BINANCE','BYBIT'].includes(exchange)&&symbol.includes('-')))return NextResponse.json({error:'Symbol format does not match the selected exchange.'},{status:400});
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4500);
  try{
   let fundingRate:number|null=null,nextFundingTime:number|null=null,markPrice:number|null=null,indexPrice:number|null=null,openInterest:number|null=null,longAccountRatio:number|null=null,shortAccountRatio:number|null=null,longShortRatio:number|null=null,longShortUpdatedAt:number|null=null;
@@ -37,6 +37,22 @@ export async function GET(request:NextRequest){
    if(!row)throw new Error(payload?.retMsg||'Bybit returned no Futures metrics');
    fundingRate=num(row.fundingRate);nextFundingTime=num(row.nextFundingTime);markPrice=num(row.markPrice);indexPrice=num(row.indexPrice);openInterest=num(row.openInterest);
    if(ratioResponse?.ok){try{const ratioPayload=await ratioResponse.json(),ratioRow=ratioPayload?.retCode===0&&Array.isArray(ratioPayload?.result?.list)?ratioPayload.result.list[0]:null;const buy=num(ratioRow?.buyRatio),sell=num(ratioRow?.sellRatio),stamp=num(ratioRow?.timestamp);if(buy!==null&&sell!==null&&buy>0&&sell>0&&buy<=1&&sell<=1&&Math.abs(buy+sell-1)<=0.02&&stamp!==null&&Number.isSafeInteger(stamp)&&stamp>0&&stamp<=Date.now()+30000&&Date.now()-stamp<=15*60*1000){longAccountRatio=buy;shortAccountRatio=sell;longShortRatio=buy/sell;longShortUpdatedAt=stamp;}}catch{}}
+  }else if(exchange==='OKX'){
+   const base='https://eea.okx.com/api/v5',indexId=symbol.replace(/-SWAP$/,'');
+   const [fr,mr,or,ir]=await Promise.all([
+    fetch(base+'/public/funding-rate?'+new URLSearchParams({instId:symbol}),{signal:controller.signal,cache:'no-store'}),
+    fetch(base+'/public/mark-price?'+new URLSearchParams({instType:'SWAP',instId:symbol}),{signal:controller.signal,cache:'no-store'}),
+    fetch(base+'/public/open-interest?'+new URLSearchParams({instType:'SWAP',instId:symbol}),{signal:controller.signal,cache:'no-store'}),
+    fetch(base+'/market/index-tickers?'+new URLSearchParams({instId:indexId}),{signal:controller.signal,cache:'no-store'}).catch(()=>null)
+   ]);
+   if(!fr.ok||!mr.ok||!or.ok)throw new Error('OKX Futures metrics unavailable.');
+   const [fundingBody,markBody,oiBody]=await Promise.all([fr.json(),mr.json(),or.json()]);
+   const funding=fundingBody?.code==='0'&&Array.isArray(fundingBody?.data)?fundingBody.data[0]:null;
+   const mark=markBody?.code==='0'&&Array.isArray(markBody?.data)?markBody.data[0]:null;
+   const interest=oiBody?.code==='0'&&Array.isArray(oiBody?.data)?oiBody.data.find((x:any)=>x?.instId===symbol):null;
+   if(!funding||!mark||!interest)throw new Error('OKX returned incomplete Futures metrics.');
+   fundingRate=num(funding.fundingRate);nextFundingTime=num(funding.nextFundingTime);markPrice=num(mark.markPx);openInterest=num(interest.oiCcy??interest.oi);
+   if(ir?.ok){try{const indexBody=await ir.json(),index=indexBody?.code==='0'&&Array.isArray(indexBody?.data)?indexBody.data[0]:null;indexPrice=num(index?.idxPx)}catch{}}
   }
   const valid=fundingRate!==null&&markPrice!==null&&markPrice>0&&openInterest!==null&&openInterest>=0;
   if(!valid)throw new Error('Futures metrics response failed validation.');
