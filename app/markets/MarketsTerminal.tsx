@@ -271,7 +271,7 @@ export default function MarketsTerminal(){
    <div className={styles.bookPanelSubhead}>TOP OF BOOK · {bookCompareStatus}</div>
    {executableComparison.books.length?<div className={styles.crossTable}>
     <div><span>EXCHANGE</span><span>BEST BID</span><span>BID SIZE</span><span>BEST ASK</span><span>ASK SIZE</span></div>
-    {executableComparison.books.map(b=><div key={'book-'+b.exchange}><span>{b.exchange}<small>{b.symbol}</small></span><b className={styles.up}>{money(b.bid)}</b><span>{fmt(b.bidQty)}</span><b className={styles.down}>{money(b.ask)}</b><span>{fmt(b.askQty)}</span></div>)}
+    {executableComparison.books.map(b=><div key={'book-'+b.exchange}><span>{b.exchange}<small>{b.symbol} · {b.latencyMs} ms</small></span><b className={styles.up}>{money(b.bid)}</b><span>{fmt(b.bidQty)}</span><b className={styles.down}>{money(b.ask)}</b><span>{fmt(b.askQty)}</span></div>)}
    </div>:<div className={styles.bookEmpty}>{bookCompareStatus} · At least two fresh valid order books are required.</div>}
    <div className={styles.crossSummary}>
     <div><small>CHEAPEST ASK · BUY SIDE</small><b>{executableComparison.buy?executableComparison.buy.exchange+' · '+money(executableComparison.buy.ask):'—'}</b></div>
