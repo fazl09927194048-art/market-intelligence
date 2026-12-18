@@ -90,6 +90,23 @@ export function marketKlineWindowStart(interval: string, limit: number, endTime:
   return duration ? endTime - duration * limit : null;
 }
 
+export type ValidatedOkxCandle = { time:number; open:number; high:number; low:number; close:number; volume:number };
+
+/** Validates OKX V5 candle arrays [ts,o,h,l,c,vol,volCcy,volCcyQuote,confirm]. */
+export function validateOkxKlineRows(rows:unknown, interval:string, market:'SPOT'|'FUTURES', now=Date.now()): {candles:ValidatedOkxCandle[];rejected:number} {
+ const allowed=['1m','5m','15m','30m','1h','4h','1d','1w'];
+ if(!Array.isArray(rows)||!allowed.includes(interval)||!['SPOT','FUTURES'].includes(market)||!Number.isFinite(now)||now<=0)return {candles:[],rejected:Array.isArray(rows)?rows.length:0};
+ const candles:ValidatedOkxCandle[]=[];let rejected=0;
+ for(const row of rows){
+  if(!Array.isArray(row)||row.length<9){rejected++;continue;}
+  const time=finite(row[0]),open=finite(row[1]),high=finite(row[2]),low=finite(row[3]),close=finite(row[4]),volume=finite(market==='FUTURES'?row[6]:row[5]),confirm=row[8];
+  if(time===null||open===null||high===null||low===null||close===null||volume===null||!Number.isSafeInteger(time)||time<=0||time>now+30000||open<=0||high<=0||low<=0||close<=0||volume<0||high<Math.max(open,close,low)||low>Math.min(open,close,high)||!['0','1',0,1].includes(confirm)){rejected++;continue;}
+  candles.push({time,open,high,low,close,volume});
+ }
+ candles.sort((a,b)=>a.time-b.time);const unique=candles.filter((x,i)=>i===0||candles[i-1].time!==x.time);
+ return {candles:unique,rejected:rejected+candles.length-unique.length};
+}
+
 export type ValidatedBybitCandle = { time:number; open:number; high:number; low:number; close:number; volume:number };
 
 /** Validates Bybit V5 kline arrays (reverse chronological at source) and returns sorted unique candles. */
