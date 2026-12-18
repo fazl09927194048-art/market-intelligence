@@ -14,7 +14,7 @@ export async function GET(req:NextRequest){
   const response=await fetch(url,{signal:controller.signal,cache:'no-store',headers:{accept:'application/json'}});
   if(!response.ok)throw new Error('OKX candles HTTP '+response.status);
   const body=await response.json();if(body?.code!=='0'||!Array.isArray(body?.data))throw new Error(body?.msg||'Malformed OKX candles response');
-  const validated=validateOkxKlineRows(body.data,interval,market);
+  const validated=validateOkxKlineRows(body.data,interval,market as 'SPOT'|'FUTURES');
   if(!validated.candles.length)throw new Error('OKX returned no valid candles');
   return NextResponse.json({symbol,interval,candles:validated.candles,source:'OKX V5',marketType:market,dataValid:true,rejectedRows:validated.rejected,fetchedAt:new Date().toISOString()},{headers:{'Cache-Control':'no-store','X-Data-Quality':validated.rejected?'partial':'validated'}});
  }catch(e){return NextResponse.json({error:e instanceof Error?e.message:'OKX candles unavailable',dataValid:false},{status:503,headers:{'Cache-Control':'no-store'}})}finally{clearTimeout(timer)}
