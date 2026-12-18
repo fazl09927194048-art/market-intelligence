@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS auth_verification_codes (
  expires_at TIMESTAMPTZ NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, consumed_at TIMESTAMPTZ,
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE INDEX IF NOT EXISTS auth_verification_user_channel_idx ON auth_verification_codes(user_id,channel,created_at DESC);
 CREATE TABLE IF NOT EXISTS auth_verification_sends (
  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  channel TEXT NOT NULL CHECK (channel IN ('email','phone')), last_sent_at TIMESTAMPTZ NOT NULL,
@@ -200,6 +201,7 @@ CREATE TABLE IF NOT EXISTS device_pairings (
  code_hash TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL, used_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS device_pairings_user_idx ON device_pairings(user_id,expires_at);
+CREATE INDEX IF NOT EXISTS device_pairings_user_idx ON device_pairings(user_id,expires_at);
 CREATE TABLE IF NOT EXISTS device_sessions (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), device_id UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE,
@@ -248,6 +250,7 @@ CREATE TABLE IF NOT EXISTS phone_webrtc_signals (
  payload JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS phone_webrtc_signals_session_idx ON phone_webrtc_signals(session_id,created_at);
+CREATE INDEX IF NOT EXISTS phone_webrtc_signals_session_idx ON phone_webrtc_signals(session_id,created_at);
 
 -- 007: demo account and paper-trading ledger; no seeded balance or funds.
 CREATE TABLE IF NOT EXISTS demo_accounts (
@@ -256,7 +259,8 @@ CREATE TABLE IF NOT EXISTS demo_accounts (
  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE TABLE IF NOT EXISTS demo_ledger (
- id BIGSERIAL PRIMARY KEY, user_id TEXT NOT NULL, entry_type TEXT NOT NULL,
+ id BIGSERIAL PRIMARY KEY, user_id TEXT NOT NULL,
+ entry_type TEXT NOT NULL CHECK (entry_type IN ('WEEKLY_FUNDING','REALIZED_PNL','FEE','ADJUSTMENT','TRADE_OPEN','TRADE_CLOSE')),
  amount NUMERIC(18,8) NOT NULL, balance_after NUMERIC(18,8) NOT NULL,
  reference TEXT UNIQUE, description TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
