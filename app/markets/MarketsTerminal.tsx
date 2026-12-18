@@ -82,7 +82,7 @@ export default function MarketsTerminal(){
      const bybitInterval:Record<string,string>={'1m':'1','5m':'5','15m':'15','30m':'30','1h':'60','4h':'240','1d':'D','1w':'W'};
      ws=new WebSocket(market==='SPOT'?'wss://stream.bybit.com/v5/public/spot':'wss://stream.bybit.com/v5/public/linear');
      ws.onopen=()=>{attempt=0;if(!dead){ws?.send(JSON.stringify({op:'subscribe',args:['kline.'+(bybitInterval[interval]||'15')+'.'+symbol]}))}};
-     ws.onmessage=e=>{try{const p=JSON.parse(e.data);if(!Array.isArray(p.data))return;const rows=p.data.map((r:any)=>({time:Number(r.start),open:Number(r.open),high:Number(r.high),low:Number(r.low),close:Number(r.close),volume:Number(r.volume)})).filter((r:Candle)=>[r.time,r.open,r.high,r.low,r.close,r.volume].every(Number.isFinite)&&Number.isSafeInteger(r.time)&&r.time>0&&r.open>0&&r.high>=Math.max(r.open,r.close,r.low)&&r.low<=Math.min(r.open,r.close)&&r.volume>=0);if(!rows.length)return;setCandles(prev=>{const next=prev.slice();for(const candle of rows){const i=next.findIndex(x=>x.time===candle.time);if(i>=0)next[i]=candle;else next.push(candle)}return next.sort((a,b)=>a.time-b.time).slice(-180)});const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());setFeed('LIVE');setError('')}catch{}};
+     ws.onmessage=e=>{try{const p=JSON.parse(e.data);if(!Array.isArray(p.data))return;const rows=p.data.map((r:any)=>({time:Number(r.start),open:Number(r.open),high:Number(r.high),low:Number(r.low),close:Number(r.close),volume:Number(r.volume)})).filter((r:Candle)=>[r.time,r.open,r.high,r.low,r.close,r.volume].every(Number.isFinite)&&Number.isSafeInteger(r.time)&&r.time>0&&r.open>0&&r.high>=Math.max(r.open,r.close,r.low)&&r.low<=Math.min(r.open,r.close)&&r.volume>=0);if(!rows.length)return;setCandles(prev=>{const next=prev.slice();for(const candle of rows){const i=next.findIndex(x=>x.time===candle.time);if(i>=0)next[i]=candle;else next.push(candle)}return next.sort((a,b)=>a.time-b.time).slice(-180)});const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());setFeed('LIVE');setError('');setFeed('LIVE');setError('')}catch{}};
     }else if(exchange==='TOOBIT'){
      ws=new WebSocket('wss://stream.toobit.com/quote/ws/v1');
      ws.onopen=()=>{attempt=0;if(!dead){ws?.send(JSON.stringify({symbol,topic:'kline_'+interval,event:'sub',params:{binary:false}}))}};
@@ -92,7 +92,7 @@ export default function MarketsTerminal(){
        .filter((row:Candle)=>[row.time,row.open,row.high,row.low,row.close,row.volume].every(Number.isFinite)&&Number.isSafeInteger(row.time)&&row.time>0&&row.open>0&&row.high>=Math.max(row.open,row.close,row.low)&&row.low<=Math.min(row.open,row.close)&&row.volume>=0);
       if(!rows.length)return;
       setCandles(prev=>{const next=prev.slice();for(const candle of rows){const i=next.findIndex(x=>x.time===candle.time);if(i>=0)next[i]=candle;else next.push(candle)}return next.sort((a,b)=>a.time-b.time).slice(-180)});
-      const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());
+      const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());setFeed('LIVE');setError('');
      }catch{}};
     }else if(exchange==='OKX'){
      const okxInterval:Record<string,string>={'1m':'candle1m','5m':'candle5m','15m':'candle15m','30m':'candle30m','1h':'candle1H','4h':'candle4H','1d':'candle1D','1w':'candle1W'};
@@ -112,7 +112,7 @@ export default function MarketsTerminal(){
        }).filter((row:Candle|null):row is Candle=>row!==null);
        if(!rows.length)return;
        setCandles(prev=>{const next=prev.slice();for(const candle of rows){const i=next.findIndex(x=>x.time===candle.time);if(i>=0)next[i]=candle;else next.push(candle)}return next.sort((a,b)=>a.time-b.time).slice(-180)});
-       const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());setFeed('LIVE');setError('');
+       const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());setFeed('LIVE');setError('');setFeed('LIVE');setError('');
       }catch{}
      };
     }else{
@@ -148,7 +148,7 @@ export default function MarketsTerminal(){
     const data=await response.json();
     if(!response.ok||data.dataValid!==true||!Array.isArray(data.candles))throw new Error(data.error||exchange+' REST feed unavailable');
     const rows=data.candles.map((row:any)=>({time:Number(row.time),open:Number(row.open),high:Number(row.high),low:Number(row.low),close:Number(row.close),volume:Number(row.volume),trades:Number(row.trades)})).filter((row:Candle)=>[row.time,row.open,row.high,row.low,row.close,row.volume].every(Number.isFinite));
-    if(active&&rows.length){setCandles(rows.slice(-180));const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());setError('');}
+    if(active&&rows.length){setCandles(rows.slice(-180));const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());setFeed('LIVE');setError('');setError('');}
    }catch(e){if(active)setError(e instanceof Error?e.message:exchange+' market data unavailable');}
   };
   refresh();const timer=window.setInterval(refresh,10000);
