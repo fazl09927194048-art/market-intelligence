@@ -79,7 +79,7 @@ export default function MarketsTerminal(){
       const last=rows[rows.length-1];setTicker({price:last.close,high:last.high,low:last.low,volume:last.volume});setLastUpdate(Date.now());
      }catch{}};
     }else if(exchange==='OKX'){
-     schedule();return;
+     setFeed('REST');return;
     }else{
      const stream=symbol.toLowerCase(),base=market==='SPOT'?'wss://stream.binance.com:9443/ws/':'wss://fstream.binance.com/ws/';
      ws=new WebSocket(base+stream+'@kline_'+interval);
