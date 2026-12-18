@@ -169,9 +169,9 @@ export default function MarketsTerminal(){
      if(!response.ok||data.dataValid!==true||!Array.isArray(data.markets))throw new Error(ex+' unavailable');
      const fetchedAt=Date.parse(String(data.fetchedAt||''));if(!Number.isFinite(fetchedAt))throw new Error(ex+' timestamp missing');
      return data.markets.map((row:any):CrossQuote|null=>{
-      const price=Number(row.price),volume24h=Number(row.volume24h),change24h=Number(row.change24h),base=String(row.baseAsset||row.name||baseAssetLabel(String(row.symbol||''))).toUpperCase();
-      if(!base||!Number.isFinite(price)||price<=0||!Number.isFinite(volume24h)||volume24h<0||!Number.isFinite(change24h))return null;
-      return {exchange:ex,symbol:String(row.symbol),base,price,volume24h,change24h,fetchedAt,source:String(row.source||ex)};
+      const price=Number(row.price),volume24h=Number(row.volume24h),change24h=Number(row.change24h),base=baseAssetLabel(String(row.baseAsset||row.name||row.symbol||'')).toUpperCase(),quoteSymbol=String(row.symbol||'');
+      if(!base||!quoteSymbol||!Number.isFinite(price)||price<=0||!Number.isFinite(volume24h)||volume24h<0||!Number.isFinite(change24h))return null;
+      return {exchange:ex,symbol:quoteSymbol,base,price,volume24h,change24h,fetchedAt,source:String(row.source||ex)};
      }).filter((row:CrossQuote|null):row is CrossQuote=>row!==null);
     }catch{return [] as CrossQuote[]}
    }));
@@ -181,22 +181,25 @@ export default function MarketsTerminal(){
   refresh();const timer=window.setInterval(refresh,15000);return()=>{active=false;window.clearInterval(timer)};
  },[market]);
  useEffect(()=>{
-  let active=true;const base=baseAssetLabel(symbol).toUpperCase();
+  let active=true,loading=false;const base=baseAssetLabel(symbol).toUpperCase();
   const refresh=async()=>{
+   if(loading||!active)return;loading=true;
    const selected=crossQuotes.filter(q=>q.base===base);
    const results=await Promise.all(selected.map(async q=>{
     try{
-     const endpoint=q.exchange==='BINANCE'?'/api/orderbook':q.exchange==='TOOBIT'?'/api/toobit-orderbook':q.exchange==='BYBIT'?'/api/bybit-orderbook':'/api/okx-orderbook';
+     const endpoint=q.exchange==='BINANCE'?(market==='SPOT'?'/api/spot-orderbook':'/api/orderbook'):q.exchange==='TOOBIT'?'/api/toobit-orderbook':q.exchange==='BYBIT'?'/api/bybit-orderbook':'/api/okx-orderbook';
      const response=await fetch(endpoint+'?market='+market+'&symbol='+encodeURIComponent(q.symbol)+'&limit=20',{cache:'no-store'});
      const data=await response.json();
-     if(!response.ok||data.dataValid!==true||!Array.isArray(data.bids)||!Array.isArray(data.asks)||!data.bids.length||!data.asks.length)throw new Error('Invalid order book');
+     if(!response.ok||data.dataValid!==true||data.marketType!==market||!Array.isArray(data.bids)||!Array.isArray(data.asks)||!data.bids.length||!data.asks.length)throw new Error('Invalid or mismatched-market order book');
      const bid=Number(data.bids[0].price),ask=Number(data.asks[0].price),bidQty=Number(data.bids[0].quantity),askQty=Number(data.asks[0].quantity),fetchedAt=Date.parse(String(data.fetchedAt||''));
-     if(![bid,ask,bidQty,askQty,fetchedAt].every(Number.isFinite)||bid<=0||ask<=bid||bidQty<0||askQty<0)throw new Error('Crossed or malformed order book');
-     return {exchange:q.exchange,symbol:q.symbol,bid,ask,bidQty,askQty,fetchedAt,latencyMs:Number(data.latencyMs)||0} as CrossBook;
+     const latencyMs=Number(data.latencyMs);
+     if(![bid,ask,bidQty,askQty,fetchedAt,latencyMs].every(Number.isFinite)||bid<=0||ask<=bid||bidQty<=0||askQty<=0||latencyMs<0||fetchedAt>Date.now()+5000||Date.now()-fetchedAt>15000)throw new Error('Stale, crossed or malformed order book');
+     return {exchange:q.exchange,symbol:q.symbol,bid,ask,bidQty,askQty,fetchedAt,latencyMs} as CrossBook;
     }catch{return null}
    }));
-   if(!active)return;const valid=results.filter((x):x is CrossBook=>x!==null);setCrossBooks(valid);
-   setBookCompareStatus(valid.length+' valid order books · '+market);
+   if(active){const valid=results.filter((x):x is CrossBook=>x!==null);setCrossBooks(valid);
+    setBookCompareStatus(valid.length+' fresh valid order books · '+market);}
+   loading=false;
   };
   if(crossQuotes.length)refresh();else{setCrossBooks([]);setBookCompareStatus('Waiting for market catalogue…')}
   const timer=window.setInterval(refresh,10000);
@@ -210,9 +213,9 @@ export default function MarketsTerminal(){
   return {books:fresh,buy,sell,edgeBps};
  },[crossBooks]);
  const comparison=useMemo(()=>{
-  const base=baseAssetLabel(symbol).toUpperCase(),rows=crossQuotes.filter(q=>q.base===base).sort((a,b)=>a.price-b.price);
-  if(rows.length<2)return {rows,spreadBps:null,bestBuy:null,bestSell:null};
-  const low=rows[0],high=rows[rows.length-1],mid=(low.price+high.price)/2;
+  const base=baseAssetLabel(symbol).toUpperCase(),rows=crossQuotes.filter(q=>q.base===base).sort((a,b)=>a.price-b.price),fresh=rows.filter(q=>Date.now()-q.fetchedAt<=45000&&q.fetchedAt<=Date.now()+5000);
+  if(fresh.length<2)return {rows,spreadBps:null,bestBuy:null,bestSell:null};
+  const low=fresh[0],high=fresh[fresh.length-1],mid=(low.price+high.price)/2;
   return {rows,spreadBps:mid>0?(high.price-low.price)/mid*10000:null,bestBuy:low,bestSell:high};
  },[crossQuotes,symbol]);
  const current=assets.find(x=>x.symbol===symbol) as any;
