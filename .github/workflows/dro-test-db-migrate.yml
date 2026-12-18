@@ -8,16 +8,24 @@ on:
         type: string
 jobs:
   migrate:
-    if: ${{ inputs.confirm_test_database == 'APPLY-DRO-TEST-DB' }}
     runs-on: ubuntu-latest
     environment: dro-test-db
     steps:
+      - name: Require explicit test-only confirmation
+        env:
+          CONFIRMATION: ${{ inputs.confirm_test_database }}
+        run: |
+          test "$CONFIRMATION" = "APPLY-DRO-TEST-DB" || { echo "Confirmation mismatch; refusing to run."; exit 1; }
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Require test database secret
+        env:
+          DRO_TEST_DATABASE_URL: ${{ secrets.DRO_TEST_DATABASE_URL }}
+        run: test -n "$DRO_TEST_DATABASE_URL" || { echo "DRO_TEST_DATABASE_URL secret is missing."; exit 1; }
       - name: Apply guarded test-only migration
         env:
           DRO_TEST_DATABASE_URL: ${{ secrets.DRO_TEST_DATABASE_URL }}
