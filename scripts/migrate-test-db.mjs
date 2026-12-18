@@ -29,8 +29,74 @@ try {
     console.log("Baseline migration applied successfully to dro_test_db.");
   }
   await client.query("COMMIT");
-  const tables = await client.query("SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'");
-  console.log(`Public base tables: ${tables.rows[0].count}`);
+  const expectedTables = [
+  "users",
+  "auth_sessions",
+  "auth_verification_codes",
+  "auth_verification_sends",
+  "exchanges",
+  "orders",
+  "order_events",
+  "trades",
+  "trade_events",
+  "trade_protection",
+  "trade_commands",
+  "trade_alerts",
+  "trade_outcomes",
+  "trading_profiles",
+  "risk_settings",
+  "audit_logs",
+  "analyst_memory",
+  "memory_meta",
+  "analyst_profiles",
+  "forecast_snapshots",
+  "forecast_evaluations",
+  "dro_predictions",
+  "dro_conversation_messages",
+  "strategy_versions",
+  "strategy_runtime",
+  "devices",
+  "device_pairings",
+  "device_sessions",
+  "device_permissions",
+  "dro_phone_sessions",
+  "dro_action_plans",
+  "remote_actions",
+  "remote_action_results",
+  "remote_control_audit_logs",
+  "phone_webrtc_signals",
+  "demo_accounts",
+  "demo_ledger",
+  "demo_trades",
+  "shared_market_watchlist",
+  "dro_historical_futures_candles",
+  "dro_historical_futures_funding",
+  "dro_historical_futures_funding_coverage",
+  "dro_historical_futures_liquidations",
+  "dro_historical_futures_open_interest",
+  "dro_historical_futures_open_interest_coverage",
+  "dro_futures_depth_books"
+];
+  const tableCheck = await client.query(
+    "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_type='BASE TABLE'"
+  );
+  const actualTables = new Set(tableCheck.rows.map((row) => row.table_name));
+  const missingTables = expectedTables.filter((name) => !actualTables.has(name));
+  if (missingTables.length) throw new Error(`Schema verification failed; missing tables: ${missingTables.join(", ")}`);
+  const criticalColumns = [
+    ["users", "phone"], ["trades", "parent_trade_id"], ["risk_settings", "emergency_stop"],
+    ["forecast_evaluations", "strategy_version"], ["demo_ledger", "reference"],
+    ["demo_trades", "remaining_quantity"], ["remote_actions", "idempotency_key"],
+    ["phone_webrtc_signals", "session_id"], ["dro_historical_futures_candles", "open_time"]
+  ];
+  for (const [table, column] of criticalColumns) {
+    const found = await client.query(
+      "SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name=$1 AND column_name=$2",
+      [table, column]
+    );
+    if (!found.rowCount) throw new Error(`Schema verification failed; missing column ${table}.${column}`);
+  }
+  console.log(`Schema verified: ${expectedTables.length} required tables and ${criticalColumns.length} critical columns.`);
 } catch (error) {
   await client.query("ROLLBACK").catch(() => {});
   throw error;
