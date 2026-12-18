@@ -6,7 +6,7 @@ export async function GET(request:NextRequest){
  const rate=consumeRateLimit(request,'futures-market-metrics',60);
  if(!rate.allowed)return NextResponse.json({error:'Too many requests.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  const exchange=(request.nextUrl.searchParams.get('exchange')||'BINANCE').toUpperCase(),symbol=(request.nextUrl.searchParams.get('symbol')||'BTCUSDT').toUpperCase();
- if(!['BINANCE','TOOBIT','BYBIT'].includes(exchange)||!(/^[A-Z0-9-]{2,32}$/.test(symbol)))return NextResponse.json({error:'Invalid exchange or symbol.'},{status:400});
+ if(!['BINANCE','TOOBIT','BYBIT','OKX'].includes(exchange)||!(/^[A-Z0-9-]{2,32}$/.test(symbol)))return NextResponse.json({error:'Invalid exchange or symbol.'},{status:400});
  if((exchange==='TOOBIT'&&!symbol.includes('-'))||(exchange==='OKX'&&!symbol.endsWith('-USDT-SWAP'))||(['BINANCE','BYBIT'].includes(exchange)&&symbol.includes('-')))return NextResponse.json({error:'Symbol format does not match the selected exchange.'},{status:400});
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4500);
  try{
