@@ -1,16 +1,24 @@
+import { isIP } from 'node:net';
+
 type Bucket={windowStart:number;count:number};
 const buckets=new Map<string,Bucket>();
 const WINDOW_MS=60_000;
 const MAX_KEYS=5000;
 
+/**
+ * Render routes inbound web-service traffic through Cloudflare. Only use the
+ * single-address CF-Connecting-IP header when that deployment trust is
+ * explicitly enabled; never trust caller-controlled X-Forwarded-For/X-Real-IP.
+ */
+export function trustedClientIp(request:Pick<Request,'headers'>):string|null {
+  if(process.env.TRUST_PROXY_HEADERS!=='true') return null;
+  const candidate=request.headers.get('cf-connecting-ip')?.trim();
+  return candidate && isIP(candidate)!==0 ? candidate.toLowerCase() : null;
+}
+
 function clientKey(request:Request,scope:string){
-  // Forwarded IP headers are client-controlled unless the deployment's trusted
-  // reverse proxy overwrites them and TRUST_PROXY_HEADERS is explicitly enabled.
-  if(process.env.TRUST_PROXY_HEADERS!=='true') return `${scope}:untrusted-proxy-disabled`;
-  const forwarded=request.headers.get('x-forwarded-for')?.split(',')[0]?.trim();
-  const real=request.headers.get('x-real-ip')?.trim();
-  const address=forwarded||real||'unknown';
-  return `${scope}:${address}`;
+  const address=trustedClientIp(request);
+  return address ? `${scope}:${address}` : `${scope}:untrusted-proxy-disabled`;
 }
 
 export function consumeRateLimit(request:Request,scope:string,limit:number){
