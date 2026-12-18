@@ -1,7 +1,7 @@
 import { consumeRateLimit } from '@/lib/request-guard';
 import { NextRequest, NextResponse } from 'next/server';
 export const dynamic='force-dynamic';
-type MarketType='SPOT'|'FUTURES';type Exchange='BINANCE'|'TOOBIT'|'BYBIT';
+type MarketType='SPOT'|'FUTURES';type Exchange='BINANCE'|'TOOBIT'|'BYBIT'|'OKX';
 type MarketRow={symbol:string;name:string;baseAsset:string;quoteAsset:string;price:number;change24h:number;volume24h:number;high24h:number;low24h:number;source:string;marketType:MarketType;exchange:Exchange;quality:'live'};
 const TIMEOUT_MS=7000,CACHE_MS=10000;
 const cache=new Map<string,{at:number;markets:MarketRow[]}>();
@@ -11,7 +11,7 @@ export async function GET(request:NextRequest){
  if(!rate.allowed)return NextResponse.json({error:'Too many market-universe requests.'},{status:429,headers:{'Retry-After':String(rate.retryAfter),'Cache-Control':'no-store'}});
  const marketType=(request.nextUrl.searchParams.get('type')||'FUTURES').toUpperCase() as MarketType;
  const exchange=(request.nextUrl.searchParams.get('exchange')||'BINANCE').toUpperCase() as Exchange;
- if(!['SPOT','FUTURES'].includes(marketType)||!['BINANCE','TOOBIT','BYBIT'].includes(exchange))return NextResponse.json({error:'Unsupported exchange or market type.'},{status:400});
+ if(!['SPOT','FUTURES'].includes(marketType)||!['BINANCE','TOOBIT','BYBIT','OKX'].includes(exchange))return NextResponse.json({error:'Unsupported exchange or market type.'},{status:400});
  const key=exchange+':'+marketType,now=Date.now(),cached=cache.get(key);
  if(cached&&now-cached.at<=CACHE_MS)return NextResponse.json({markets:cached.markets,count:cached.markets.length,exchange,marketType,dataValid:true,cached:true,fetchedAt:new Date(cached.at).toISOString()},{headers:{'Cache-Control':'no-store'}});
  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),TIMEOUT_MS);
@@ -59,6 +59,26 @@ export async function GET(request:NextRequest){
     if(price===null||price<=0||changeRaw===null||volumeRaw===null||volumeRaw<0||high24h===null||low24h===null||low24h<=0||high24h<low24h)continue;
     const volume24h=volumeRaw;
     markets.push({symbol:item.symbol,name:String(item.baseCoin||item.baseAsset||item.symbol.replace(/USDT$/,'')),baseAsset:String(item.baseCoin||item.baseAsset||''),quoteAsset:'USDT',price,change24h:changeRaw*100,volume24h,high24h,low24h,source:marketType==='SPOT'?'Bybit Spot':'Bybit USDT Linear Perpetual',marketType,exchange,quality:'live'});
+   }
+  }else if(exchange==='OKX'){
+   const base='https://eea.okx.com/api/v5',instType=marketType==='SPOT'?'SPOT':'SWAP';
+   const [ir,tr]=await Promise.all([
+    fetch(base+'/public/instruments?'+new URLSearchParams({instType}),{signal:controller.signal,cache:'no-store'}),
+    fetch(base+'/market/tickers?'+new URLSearchParams({instType}),{signal:controller.signal,cache:'no-store'})
+   ]);
+   if(!ir.ok||!tr.ok)throw new Error('OKX market catalogue is temporarily unavailable.');
+   const [info,tickers]=await Promise.all([ir.json(),tr.json()]);
+   if(info?.code!=='0'||tickers?.code!=='0'||!Array.isArray(info?.data)||!Array.isArray(tickers?.data))throw new Error(info?.msg||tickers?.msg||'Malformed OKX market catalogue.');
+   const tm=new Map<string,any>();for(const t of tickers.data)if(typeof t?.instId==='string')tm.set(t.instId,t);
+   for(const item of info.data){
+    if(item?.state!=='live'||typeof item.instId!=='string')continue;
+    if(marketType==='SPOT'?(item.quoteCcy!=='USDT'||!item.instId.endsWith('-USDT')):(item.ctType!=='linear'||item.settleCcy!=='USDT'||!item.instId.endsWith('-USDT-SWAP')))continue;
+    const t=tm.get(item.instId);if(!t)continue;
+    const price=num(t.last),open=num(t.open24h),volumeRaw=num(t.volCcy24h),high24h=num(t.high24h),low24h=num(t.low24h);
+    if(price===null||price<=0||open===null||open<=0||volumeRaw===null||volumeRaw<0||high24h===null||low24h===null||low24h<=0||high24h<low24h)continue;
+    const change24h=(price/open-1)*100,baseAsset=String(item.baseCcy||item.ctValCcy||item.uly?.split('-')[0]||item.instId.split('-')[0]),volume24h=marketType==='SPOT'?volumeRaw:volumeRaw*price;
+    if(!Number.isFinite(change24h)||!Number.isFinite(volume24h))continue;
+    markets.push({symbol:item.instId,name:baseAsset,baseAsset,quoteAsset:'USDT',price,change24h,volume24h,high24h,low24h,source:marketType==='SPOT'?'OKX Spot':'OKX USDT Linear Swap',marketType,exchange,quality:'live'});
    }
   }else{
    const base='https://api.toobit.com';
