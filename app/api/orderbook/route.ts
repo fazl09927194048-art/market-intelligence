@@ -12,8 +12,9 @@ export async function GET(request: NextRequest) {
     { status: 429, headers: { 'Retry-After': String(rate.retryAfter), 'Cache-Control': 'no-store' } },
   );
 
+  const marketType = (request.nextUrl.searchParams.get('market') || 'FUTURES').toUpperCase();
   const rawSymbol = (request.nextUrl.searchParams.get('symbol') || 'BTCUSDT').toUpperCase();
-  if (!/^[A-Z0-9]{2,20}$/.test(rawSymbol)) {
+  if (!['SPOT', 'FUTURES'].includes(marketType) || !/^[A-Z0-9]{2,20}$/.test(rawSymbol)) {
     return NextResponse.json({ error: 'Invalid market symbol.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
   const parsedLimit = Number(request.nextUrl.searchParams.get('limit') || 50);
@@ -23,7 +24,7 @@ export async function GET(request: NextRequest) {
   try {
     const started = performance.now();
     const response = await fetch(
-      `https://fapi.binance.com/fapi/v1/depth?symbol=${encodeURIComponent(rawSymbol)}&limit=${limit}`,
+      `${marketType === 'SPOT' ? 'https://data-api.binance.vision/api/v3/depth' : 'https://fapi.binance.com/fapi/v1/depth'}?symbol=${encodeURIComponent(rawSymbol)}&limit=${limit}`,
       { signal: controller.signal, cache: 'no-store', headers: { accept: 'application/json' } },
     );
     if (!response.ok) throw new Error(`Futures order book provider returned HTTP ${response.status}.`);
@@ -49,7 +50,7 @@ export async function GET(request: NextRequest) {
       symbol: rawSymbol, bids, asks, buyValue, sellValue, buyPct, sellPct: 100 - buyPct,
       imbalance: imbalanceNotional / total * 100, imbalanceNotional,
       lastUpdateId: book.lastUpdateId, latencyMs: Math.round(performance.now() - started),
-      source: 'Binance USD-M Futures', marketType: 'FUTURES',
+      source: marketType === 'SPOT' ? 'Binance Spot' : 'Binance USD-M Futures', marketType,
       fetchedAt: new Date().toISOString(), dataValid: true,
     }, { headers: { 'Cache-Control': 'no-store', 'X-Data-Quality': 'valid' } });
   } catch (error) {
