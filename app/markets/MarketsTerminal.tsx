@@ -8,6 +8,7 @@ type BookLevel={price:number;quantity:number;value:number};
 type OrderBook={marketType?:'SPOT'|'FUTURES';symbol:string;bids:BookLevel[];asks:BookLevel[];buyValue:number;sellValue:number;buyPct:number;sellPct:number;imbalance:number;latencyMs:number;fetchedAt:string;dataValid:boolean};
 type FuturesMetrics={exchange:string;symbol:string;fundingRate:number;nextFundingTime:number|null;markPrice:number;indexPrice:number|null;openInterest:number;longAccountRatio?:number|null;shortAccountRatio?:number|null;longShortRatio?:number|null;longShortUpdatedAt?:number|null;dataValid:boolean;fetchedAt:string};
 type CrossQuote={exchange:'BINANCE'|'TOOBIT'|'BYBIT'|'OKX';symbol:string;base:string;price:number;change24h:number;volume24h:number;fetchedAt:number;source:string};
+type CrossBook={exchange:CrossQuote['exchange'];symbol:string;bid:number;ask:number;bidQty:number;askQty:number;fetchedAt:number;latencyMs:number};
 const intervals=['1m','5m','15m','30m','1h','4h','1d','1w'];
 const fmt=(v:number)=>Number.isFinite(v)?new Intl.NumberFormat('en-US',{maximumFractionDigits:v>=100?2:v>=1?4:8}).format(v):'—';
 const money=(v:number)=>Number.isFinite(v)?'$'+fmt(v):'—';
@@ -37,6 +38,8 @@ export default function MarketsTerminal(){
  const [metricsError,setMetricsError]=useState('');
  const [crossQuotes,setCrossQuotes]=useState<CrossQuote[]>([]);
  const [crossStatus,setCrossStatus]=useState('Loading exchange comparison…');
+ const [crossBooks,setCrossBooks]=useState<CrossBook[]>([]);
+ const [bookCompareStatus,setBookCompareStatus]=useState('Waiting for order books…');
 
  const loadMarkets=useCallback(async()=>{
   try{
@@ -177,6 +180,35 @@ export default function MarketsTerminal(){
   };
   refresh();const timer=window.setInterval(refresh,15000);return()=>{active=false;window.clearInterval(timer)};
  },[market]);
+ useEffect(()=>{
+  let active=true;const base=baseAssetLabel(symbol).toUpperCase();
+  const refresh=async()=>{
+   const selected=crossQuotes.filter(q=>q.base===base);
+   const results=await Promise.all(selected.map(async q=>{
+    try{
+     const endpoint=q.exchange==='BINANCE'?'/api/orderbook':q.exchange==='TOOBIT'?'/api/toobit-orderbook':q.exchange==='BYBIT'?'/api/bybit-orderbook':'/api/okx-orderbook';
+     const response=await fetch(endpoint+'?market='+market+'&symbol='+encodeURIComponent(q.symbol)+'&limit=20',{cache:'no-store'});
+     const data=await response.json();
+     if(!response.ok||data.dataValid!==true||!Array.isArray(data.bids)||!Array.isArray(data.asks)||!data.bids.length||!data.asks.length)throw new Error('Invalid order book');
+     const bid=Number(data.bids[0].price),ask=Number(data.asks[0].price),bidQty=Number(data.bids[0].quantity),askQty=Number(data.asks[0].quantity),fetchedAt=Date.parse(String(data.fetchedAt||''));
+     if(![bid,ask,bidQty,askQty,fetchedAt].every(Number.isFinite)||bid<=0||ask<=bid||bidQty<0||askQty<0)throw new Error('Crossed or malformed order book');
+     return {exchange:q.exchange,symbol:q.symbol,bid,ask,bidQty,askQty,fetchedAt,latencyMs:Number(data.latencyMs)||0} as CrossBook;
+    }catch{return null}
+   }));
+   if(!active)return;const valid=results.filter((x):x is CrossBook=>x!==null);setCrossBooks(valid);
+   setBookCompareStatus(valid.length+' valid order books · '+market);
+  };
+  if(crossQuotes.length)refresh();else{setCrossBooks([]);setBookCompareStatus('Waiting for market catalogue…')}
+  const timer=window.setInterval(refresh,10000);
+  return()=>{active=false;window.clearInterval(timer)};
+ },[crossQuotes,symbol,market]);
+ const executableComparison=useMemo(()=>{
+  const fresh=crossBooks.filter(b=>Date.now()-b.fetchedAt<=15000);
+  if(fresh.length<2)return {books:fresh,buy:null,sell:null,edgeBps:null};
+  const buy=[...fresh].sort((a,b)=>a.ask-b.ask)[0],sell=[...fresh].sort((a,b)=>b.bid-a.bid)[0];
+  const edgeBps=buy.ask>0?(sell.bid-buy.ask)/buy.ask*10000:null;
+  return {books:fresh,buy,sell,edgeBps};
+ },[crossBooks]);
  const comparison=useMemo(()=>{
   const base=baseAssetLabel(symbol).toUpperCase(),rows=crossQuotes.filter(q=>q.base===base).sort((a,b)=>a.price-b.price);
   if(rows.length<2)return {rows,spreadBps:null,bestBuy:null,bestSell:null};
@@ -233,6 +265,16 @@ export default function MarketsTerminal(){
     <div><span>EXCHANGE</span><span>LAST PRICE</span><span>24H CHANGE</span><span>QUOTE VOLUME</span><span>DATA AGE</span></div>
     {comparison.rows.map(q=>{const age=Math.max(0,Date.now()-q.fetchedAt),stale=age>45000;return <div key={q.exchange}><span>{q.exchange}<small>{q.source}</small></span><b>{money(q.price)}</b><span className={q.change24h>=0?styles.up:styles.down}>{percent(q.change24h)}</span><span>{money(q.volume24h)}</span><span className={stale?styles.down:styles.up}>{Math.round(age/1000)}s {stale?'STALE':'FRESH'}</span></div>})}
    </div>:<div className={styles.bookEmpty}>برای این دارایی هنوز حداقل دو منبع معتبر و هم‌نوع پاسخ نداده‌اند.</div>}
+   <div className={styles.bookPanelSubhead}>TOP OF BOOK · {bookCompareStatus}</div>
+   {executableComparison.books.length?<div className={styles.crossTable}>
+    <div><span>EXCHANGE</span><span>BEST BID</span><span>BID SIZE</span><span>BEST ASK</span><span>ASK SIZE</span></div>
+    {executableComparison.books.map(b=><div key={'book-'+b.exchange}><span>{b.exchange}<small>{b.symbol}</small></span><b className={styles.up}>{money(b.bid)}</b><span>{fmt(b.bidQty)}</span><b className={styles.down}>{money(b.ask)}</b><span>{fmt(b.askQty)}</span></div>)}
+   </div>:<div className={styles.bookEmpty}>{bookCompareStatus} · At least two fresh valid order books are required.</div>}
+   <div className={styles.crossSummary}>
+    <div><small>CHEAPEST ASK · BUY SIDE</small><b>{executableComparison.buy?executableComparison.buy.exchange+' · '+money(executableComparison.buy.ask):'—'}</b></div>
+    <div><small>HIGHEST BID · SELL SIDE</small><b>{executableComparison.sell?executableComparison.sell.exchange+' · '+money(executableComparison.sell.bid):'—'}</b></div>
+    <div><small>GROSS TOP-OF-BOOK EDGE</small><b className={executableComparison.edgeBps!==null&&executableComparison.edgeBps>0?styles.up:styles.down}>{executableComparison.edgeBps===null?'—':executableComparison.edgeBps.toFixed(2)+' bps'}</b></div>
+   </div>
    <p className={styles.crossNote}>مقایسه فقط بین {market==='SPOT'?'بازارهای نقدی':'قراردادهای پرپچوال خطی USDT'} انجام می‌شود. اختلاف نمایش‌داده‌شده خام است؛ کارمزد، لغزش، عمق قابل‌اجرا، محدودیت انتقال و ریسک اجرای هم‌زمان کسر نشده‌اند و سود آربیتراژ محسوب نمی‌شود.</p>
   </section>
   <section className={styles.orderBookPanel}>
