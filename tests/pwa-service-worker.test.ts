@@ -15,9 +15,10 @@ test('service worker does not persist personalized HTML navigation responses', (
   assert.match(navigationHandler, /\[502,503,504\]/, 'server errors should use the generic offline fallback');
 });
 
-test('offline fallback explains that account and trading data are not cached', () => {
+test('offline fallback is Persian, generic and protects account and trading data', () => {
   const offline = readFileSync(new URL('../public/offline.html', import.meta.url), 'utf8');
   assert.match(offline, /ارتباط با DRO موقتاً برقرار نیست/);
+  assert.match(offline, /اطلاعات حساب و معاملات ذخیره یا نمایش داده نمی‌شود/);
   assert.match(offline, /این صفحه به‌تنهایی به معنی آفلاین بودن گوشی نیست/);
   assert.match(offline, /به محض پاسخ‌گویی سرور، صفحه دوباره بارگذاری خواهد شد/);
 });
