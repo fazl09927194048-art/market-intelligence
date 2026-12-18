@@ -201,7 +201,6 @@ CREATE TABLE IF NOT EXISTS device_pairings (
  code_hash TEXT NOT NULL, expires_at TIMESTAMPTZ NOT NULL, used_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS device_pairings_user_idx ON device_pairings(user_id,expires_at);
-CREATE INDEX IF NOT EXISTS device_pairings_user_idx ON device_pairings(user_id,expires_at);
 CREATE TABLE IF NOT EXISTS device_sessions (
  id UUID PRIMARY KEY DEFAULT gen_random_uuid(), device_id UUID NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE,
@@ -249,7 +248,6 @@ CREATE TABLE IF NOT EXISTS phone_webrtc_signals (
  sender TEXT NOT NULL CHECK (sender IN ('web','device')), kind TEXT NOT NULL,
  payload JSONB NOT NULL DEFAULT '{}'::jsonb, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
-CREATE INDEX IF NOT EXISTS phone_webrtc_signals_session_idx ON phone_webrtc_signals(session_id,created_at);
 CREATE INDEX IF NOT EXISTS phone_webrtc_signals_session_idx ON phone_webrtc_signals(session_id,created_at);
 
 -- 007: demo account and paper-trading ledger; no seeded balance or funds.
