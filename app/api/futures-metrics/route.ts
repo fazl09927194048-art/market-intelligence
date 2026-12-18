@@ -27,7 +27,7 @@ export async function GET(request:NextRequest){
    const funding=Array.isArray(f)?f.find((x:any)=>x?.symbol===symbol):f;
    const interest=Array.isArray(o?.openInterestList)?o.openInterestList.find((x:any)=>x?.symbol===symbol):null;
    fundingRate=num(funding?.rate);nextFundingTime=num(funding?.nextFundingTime);markPrice=num(m?.price);openInterest=num(interest?.size);
-  }else{
+  }else if(exchange==='BYBIT'){
    const [response,ratioResponse]=await Promise.all([
     fetch('https://api.bybit.com/v5/market/tickers?category=linear&symbol='+encodeURIComponent(symbol),{signal:controller.signal,cache:'no-store'}),
     fetch('https://api.bybit.com/v5/market/account-ratio?category=linear&symbol='+encodeURIComponent(symbol)+'&period=5min&limit=1',{signal:controller.signal,cache:'no-store'}).catch(()=>null)
