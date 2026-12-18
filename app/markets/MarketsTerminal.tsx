@@ -7,6 +7,7 @@ type Asset={symbol:string;name:string;price:number;change24h:number;volume24h?:n
 type BookLevel={price:number;quantity:number;value:number};
 type OrderBook={marketType?:'SPOT'|'FUTURES';symbol:string;bids:BookLevel[];asks:BookLevel[];buyValue:number;sellValue:number;buyPct:number;sellPct:number;imbalance:number;latencyMs:number;fetchedAt:string;dataValid:boolean};
 type FuturesMetrics={exchange:string;symbol:string;fundingRate:number;nextFundingTime:number|null;markPrice:number;indexPrice:number|null;openInterest:number;longAccountRatio?:number|null;shortAccountRatio?:number|null;longShortRatio?:number|null;longShortUpdatedAt?:number|null;dataValid:boolean;fetchedAt:string};
+type CrossQuote={exchange:'BINANCE'|'TOOBIT'|'BYBIT'|'OKX';symbol:string;base:string;price:number;change24h:number;volume24h:number;fetchedAt:number;source:string};
 const intervals=['1m','5m','15m','30m','1h','4h','1d','1w'];
 const fmt=(v:number)=>Number.isFinite(v)?new Intl.NumberFormat('en-US',{maximumFractionDigits:v>=100?2:v>=1?4:8}).format(v):'—';
 const money=(v:number)=>Number.isFinite(v)?'$'+fmt(v):'—';
@@ -34,6 +35,8 @@ export default function MarketsTerminal(){
  const [bookError,setBookError]=useState('');
  const [metrics,setMetrics]=useState<FuturesMetrics|null>(null);
  const [metricsError,setMetricsError]=useState('');
+ const [crossQuotes,setCrossQuotes]=useState<CrossQuote[]>([]);
+ const [crossStatus,setCrossStatus]=useState('Loading exchange comparison…');
 
  const loadMarkets=useCallback(async()=>{
   try{
@@ -154,6 +157,32 @@ export default function MarketsTerminal(){
   setMetrics(null);load();const timer=window.setInterval(load,30000);
   return()=>{active=false;window.clearInterval(timer)}
  },[market,exchange,symbol]);
+ useEffect(()=>{
+  let active=true;const exchanges=['BINANCE','TOOBIT','BYBIT','OKX'] as const;
+  const refresh=async()=>{
+   const results=await Promise.all(exchanges.map(async ex=>{
+    try{
+     const response=await fetch('/api/exchange-markets?type='+market+'&exchange='+ex,{cache:'no-store'}),data=await response.json();
+     if(!response.ok||data.dataValid!==true||!Array.isArray(data.markets))throw new Error(ex+' unavailable');
+     const fetchedAt=Date.parse(String(data.fetchedAt||''));if(!Number.isFinite(fetchedAt))throw new Error(ex+' timestamp missing');
+     return data.markets.map((row:any):CrossQuote|null=>{
+      const price=Number(row.price),volume24h=Number(row.volume24h),change24h=Number(row.change24h),base=String(row.baseAsset||row.name||baseAssetLabel(String(row.symbol||''))).toUpperCase();
+      if(!base||!Number.isFinite(price)||price<=0||!Number.isFinite(volume24h)||volume24h<0||!Number.isFinite(change24h))return null;
+      return {exchange:ex,symbol:String(row.symbol),base,price,volume24h,change24h,fetchedAt,source:String(row.source||ex)};
+     }).filter((row:CrossQuote|null):row is CrossQuote=>row!==null);
+    }catch{return [] as CrossQuote[]}
+   }));
+   if(!active)return;const merged=results.flat();setCrossQuotes(merged);
+   const available=new Set(merged.map(x=>x.exchange));setCrossStatus(available.size===4?'4 exchanges responding':available.size+' / 4 exchanges responding');
+  };
+  refresh();const timer=window.setInterval(refresh,15000);return()=>{active=false;window.clearInterval(timer)};
+ },[market]);
+ const comparison=useMemo(()=>{
+  const base=baseAssetLabel(symbol).toUpperCase(),rows=crossQuotes.filter(q=>q.base===base).sort((a,b)=>a.price-b.price);
+  if(rows.length<2)return {rows,spreadBps:null,bestBuy:null,bestSell:null};
+  const low=rows[0],high=rows[rows.length-1],mid=(low.price+high.price)/2;
+  return {rows,spreadBps:mid>0?(high.price-low.price)/mid*10000:null,bestBuy:low,bestSell:high};
+ },[crossQuotes,symbol]);
  const current=assets.find(x=>x.symbol===symbol) as any;
  const livePrice=ticker?.price||prices[symbol]||current?.price;
  const change=Number(current?.change24h||0);
@@ -193,6 +222,19 @@ export default function MarketsTerminal(){
    </section>
    <aside className={styles.orderPanel}><div className={styles.panelTitle}>MARKET WATCH <small>{filtered.length.toLocaleString()} / {assets.length.toLocaleString()} PAIRS</small></div><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search asset…"/><div className={styles.filters}>{(['ALL','GAINERS','LOSERS'] as const).map(x=><button key={x} onClick={()=>setSelectedTab(x)} className={selectedTab===x?styles.activeTool:''}>{x}</button>)}</div><div className={styles.assetList}>{filtered.map(a=>{const s=a.symbol;const p=prices[s]||a.price;return <button key={s} onClick={()=>setSymbol(s)} className={symbol===s?styles.selectedAsset:''}><span><b>{baseAssetLabel(s)}</b><small>{a.name}</small></span><span><b>{money(p)}</b><small className={a.change24h>=0?styles.up:styles.down}>{percent(a.change24h)}</small></span></button>})}</div></aside>
   </div>
+  <section className={styles.crossExchangePanel}>
+   <div className={styles.panelTitle}>CROSS-EXCHANGE COMPARISON <small>{crossStatus} · {market} / USDT</small></div>
+   <div className={styles.crossSummary}>
+    <div><small>LOWEST QUOTE</small><b>{comparison.bestBuy?comparison.bestBuy.exchange+' · '+money(comparison.bestBuy.price):'—'}</b></div>
+    <div><small>HIGHEST QUOTE</small><b>{comparison.bestSell?comparison.bestSell.exchange+' · '+money(comparison.bestSell.price):'—'}</b></div>
+    <div><small>GROSS PRICE SPREAD</small><b>{comparison.spreadBps===null?'—':comparison.spreadBps.toFixed(2)+' bps'}</b></div>
+   </div>
+   {comparison.rows.length?<div className={styles.crossTable}>
+    <div><span>EXCHANGE</span><span>LAST PRICE</span><span>24H CHANGE</span><span>QUOTE VOLUME</span><span>DATA AGE</span></div>
+    {comparison.rows.map(q=>{const age=Math.max(0,Date.now()-q.fetchedAt),stale=age>45000;return <div key={q.exchange}><span>{q.exchange}<small>{q.source}</small></span><b>{money(q.price)}</b><span className={q.change24h>=0?styles.up:styles.down}>{percent(q.change24h)}</span><span>{money(q.volume24h)}</span><span className={stale?styles.down:styles.up}>{Math.round(age/1000)}s {stale?'STALE':'FRESH'}</span></div>})}
+   </div>:<div className={styles.bookEmpty}>برای این دارایی هنوز حداقل دو منبع معتبر و هم‌نوع پاسخ نداده‌اند.</div>}
+   <p className={styles.crossNote}>مقایسه فقط بین {market==='SPOT'?'بازارهای نقدی':'قراردادهای پرپچوال خطی USDT'} انجام می‌شود. اختلاف نمایش‌داده‌شده خام است؛ کارمزد، لغزش، عمق قابل‌اجرا، محدودیت انتقال و ریسک اجرای هم‌زمان کسر نشده‌اند و سود آربیتراژ محسوب نمی‌شود.</p>
+  </section>
   <section className={styles.orderBookPanel}>
    <div className={styles.panelTitle}>{market} ORDER BOOK <small>{book?.dataValid?'VALIDATED SNAPSHOT':'AWAITING DATA'}</small></div>
    {book?.dataValid? <>
