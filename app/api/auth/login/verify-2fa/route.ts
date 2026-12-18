@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { isSameOriginRequest } from '@/lib/origin-guard';
 import { completeTwoFactorLogin, sessionCookie } from '@/lib/auth';
-import { consumeRateLimit, readBoundedJsonBody } from '@/lib/request-guard';
+import { consumeRateLimit, readBoundedJsonBody, trustedClientIp } from '@/lib/request-guard';
 
 export async function POST(request:Request) {
   if(!isSameOriginRequest(request)) return NextResponse.json({ok:false,error:'CROSS_ORIGIN_BLOCKED'},{status:403,headers:{'Cache-Control':'no-store'}});
@@ -13,7 +13,7 @@ export async function POST(request:Request) {
     const result=await completeTwoFactorLogin(
       String(parsed.value.challengeToken||''),
       String(parsed.value.code||''),
-      {ip:process.env.TRUST_PROXY_HEADERS==='true' ? ((request.headers.get('x-real-ip')||request.headers.get('x-forwarded-for')||'').split(',')[0].trim().slice(0,128)||undefined) : undefined,userAgent:request.headers.get('user-agent')||undefined}
+      {ip:trustedClientIp(request)??undefined,userAgent:request.headers.get('user-agent')||undefined}
     );
     const response=NextResponse.json({ok:true,user:result.user},{headers:{'Cache-Control':'no-store'}});
     response.headers.append('Set-Cookie',sessionCookie(result.token,result.expires));
