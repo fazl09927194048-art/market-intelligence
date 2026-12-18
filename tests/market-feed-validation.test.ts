@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateFuturesKlineRows, validateToobitKlineRows, validateBybitKlineRows, marketKlineWindowStart, validateOrderBookLevels, hasContiguousFuturesCandles } from '../lib/market-feed-validation';
+import { validateFuturesKlineRows, validateToobitKlineRows, validateBybitKlineRows, validateOkxKlineRows, marketKlineWindowStart, validateOrderBookLevels, hasContiguousFuturesCandles } from '../lib/market-feed-validation';
 
 const kline = (overrides: Record<number, unknown> = {}) => {
   const row: unknown[] = [60_000, '100', '110', '95', '105', '12', 119_999, '1260', 42, '5', '525', '0'];
@@ -111,4 +111,15 @@ test('calculates Bybit monthly history windows using calendar month boundaries',
   assert.equal(marketKlineWindowStart('15m', 4, end), end - 60 * 60_000);
   assert.equal(marketKlineWindowStart('unknown', 4, end), null);
   assert.equal(marketKlineWindowStart('1M', 0, end), null);
+});
+
+
+const okxKline=(time=60_000,overrides:Record<number,unknown>={})=>{const row:unknown[]=[String(time),'100','110','95','105','12','0.12','12.6','1'];for(const [i,v] of Object.entries(overrides))row[Number(i)]=v;return row};
+test('validates OKX Spot candles using base volume and completed or active candle flags',()=>{
+ const result=validateOkxKlineRows([okxKline(),okxKline(120_000,{8:'0'})],'15m','SPOT',200_000);
+ assert.equal(result.candles.length,2);assert.equal(result.candles[0].volume,12);assert.equal(result.rejected,0);
+});
+test('validates OKX linear swap volume in base currency and rejects malformed rows',()=>{
+ const result=validateOkxKlineRows([okxKline(),okxKline(120_000,{2:'90'}),okxKline(250_000),okxKline(180_000,{8:'2'})],'15m','FUTURES',200_000);
+ assert.equal(result.candles.length,1);assert.equal(result.candles[0].volume,0.12);assert.equal(result.rejected,3);
 });
