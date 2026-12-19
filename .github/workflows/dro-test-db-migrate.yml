@@ -13,9 +13,16 @@ jobs:
     steps:
       - name: Require explicit test-only confirmation
         env:
-          CONFIRMATION: ${{ inputs.confirm_test_database }}
+          CONFIRMATION: ${{ github.event.inputs.confirm_test_database }}
+        shell: bash
         run: |
-          test "$CONFIRMATION" = "APPLY-DRO-TEST-DB" || { echo "Confirmation mismatch; refusing to run."; exit 1; }
+          # Remove accidental surrounding whitespace, but require the exact token.
+          CONFIRMATION="$(printf '%s' "$CONFIRMATION" | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+          if [ "$CONFIRMATION" != "APPLY-DRO-TEST-DB" ]; then
+            echo "Confirmation mismatch; refusing to run."
+            exit 1
+          fi
+          echo "Test-only confirmation accepted."
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
